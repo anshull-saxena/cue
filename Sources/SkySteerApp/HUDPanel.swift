@@ -23,7 +23,7 @@ enum HUDLayout {
 }
 
 /// Non-activating panel. It only accepts key status while the user is typing a task.
-final class HUDPanel: NSPanel {
+class HUDPanel: NSPanel {
     var allowsKey = false
     var place: ((CGSize) -> CGRect)?
 
@@ -48,14 +48,19 @@ final class HUDPanel: NSPanel {
 
 @MainActor final class HUDPanelController: NSObject, NSWindowDelegate {
     private let model: AppModel
+    private let connect: () -> Void
     let state = HUDController()
     private let panel: HUDPanel
     private var watches: Set<AnyCancellable> = []
 
-    init(model: AppModel) {
+    init(model: AppModel, connect: @escaping () -> Void,
+         makePanel: (CGRect, NSWindow.StyleMask) -> HUDPanel = {
+             HUDPanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: false)
+         }) {
         self.model = model
-        panel = HUDPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: HUDLayout.width, height: 56)),
-                         styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        self.connect = connect
+        panel = makePanel(CGRect(origin: .zero, size: CGSize(width: HUDLayout.width, height: 56)),
+                          [.nonactivatingPanel, .borderless])
         super.init()
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -72,7 +77,8 @@ final class HUDPanel: NSPanel {
                 ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
             return HUDLayout.frame(for: size, in: visible)
         }
-        let host = NSHostingController(rootView: HUDView(model: model, hud: state, submit: { [weak self] in self?.submit() }))
+        let host = NSHostingController(rootView: HUDView(model: model, hud: state, type: { [weak self] in self?.typeTask() },
+                                                         submit: { [weak self] in self?.submit() }))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
         updateMaxHeight()
@@ -86,7 +92,15 @@ final class HUDPanel: NSPanel {
             .store(in: &watches)
     }
 
-    func beginTyping() {
+    /// Type a Task, from the capsule or the menu. Opens the field only; nothing is sent until the user presses Send.
+    func typeTask() {
+        guard model.hasLive else { return connect() }
+        // An open field has already warmed up the connection.
+        if !state.typing { model.primeForTask() }
+        beginTyping()
+    }
+
+    private func beginTyping() {
         state.typing = true
         panel.allowsKey = true
         setVisible(true)
@@ -139,6 +153,7 @@ final class HUDPanel: NSPanel {
 struct HUDView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var hud: HUDController
+    let type: () -> Void
     let submit: () -> Void
     @FocusState private var fieldFocused: Bool
 
@@ -230,13 +245,27 @@ struct HUDView: View {
                 .controlSize(.small)
             }
         } else if model.execute {
-            Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.controlSize(.small)
+            HStack {
+                typeButton
+                Spacer()
+                Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.controlSize(.small)
+            }
         } else {
             HStack {
+                typeButton
                 Text("No clicks or keys are sent.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Execute…") { model.executeArmed = true }.controlSize(.small).disabled(model.starting)
             }
+        }
+    }
+
+    @ViewBuilder private var typeButton: some View {
+        if !hud.typing {
+            Button("Type a Task", action: type).controlSize(.small)
+                // An open question keeps the keyboard.
+                .disabled(model.starting || model.hud.phase == .needsApproval)
+                .accessibilityHint("Opens a text field. Nothing is sent until you press Send.")
         }
     }
 

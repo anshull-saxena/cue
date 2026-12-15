@@ -77,8 +77,9 @@ struct ConnectView: View {
                     Spacer()
                     if model.mode != .idle { Button("End Session", action: model.endSession) }
                 }
-                Text("Rehearsal still sends screenshots and your task to OpenAI to plan, and shows where it would act, "
-                     + "but sends no clicks or keys to your Mac. Turn on Execute from the capsule.")
+                Text("After it starts, press Type a Task on the capsule at the top of your screen. Rehearsal sends "
+                     + "screenshots and your task to OpenAI, which may cost money, and shows where it would act. "
+                     + "It never clicks or types on your Mac. For real clicks and keys, turn on Execute from the capsule.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let notice = model.notice { Text(notice).font(.caption) }

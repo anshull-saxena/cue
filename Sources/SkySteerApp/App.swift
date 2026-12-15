@@ -52,7 +52,7 @@ enum SkySteerMain {
         item.button?.image = image
         item.menu = makeMenu()
         statusItem = item
-        hud = HUDPanelController(model: model)
+        hud = HUDPanelController(model: model, connect: { [weak self] in self?.showConnect() })
         let confirm = ConfirmPanelController(broker: model.confirms)
         confirm.onKeyChange = { [weak self] isKey in self?.model.panelKeyChanged(isKey) }
         self.confirm = confirm
@@ -114,11 +114,7 @@ enum SkySteerMain {
         items[.resume]?.isEnabled = model.canResume
     }
 
-    @objc private func typeTask() {
-        guard model.hasLive else { return showConnect() }
-        model.primeForTask()
-        hud?.beginTyping()
-    }
+    @objc private func typeTask() { hud?.typeTask() }
 
     @objc private func talk() {
         guard model.hasLive else { return showConnect() }
