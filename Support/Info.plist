@@ -29,7 +29,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 SkySteer contributors. MIT License.</string>
+	<string>Copyright © 2026 WithAlign AI. MIT License.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>SkySteer listens only while Talk is on. Your speech is sent to api.openai.com to be transcribed into a task. Typing a task works without the microphone.</string>
 	<key>NSScreenCaptureUsageDescription</key>
@@ -37,7 +37,7 @@
 	<key>NSAccessibilityUsageDescription</key>
 	<string>SkySteer uses Accessibility only in Execute mode, to send the clicks and keys you asked for and to check targets such as password fields before acting. Rehearsal sends no input.</string>
 	<key>NSInputMonitoringUsageDescription</key>
-	<string>SkySteer watches for mouse movement and Escape presses only in Execute mode, so you can take over or stop it at any time. It never records what you type.</string>
+	<string>In Execute mode only, SkySteer monitors your mouse and keyboard so that pressing Esc, clicking, dragging or scrolling pauses the task. Moving the mouse does not pause it. SkySteer never records what you type.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>
