@@ -184,6 +184,38 @@ import SkySteerCore
         XCTAssertFalse(text.contains("one two"))
     }
 
+    // MARK: Takeover monitor
+
+    func testExecuteAsksTheModelNothingUntilTheMonitorIsReady() async {
+        for spoken in [false, true] {
+            let sink = MonitoredSink(), events = Collector()
+            sink.listening = false
+            let (brain, calls) = self.brain(lines: [["click 20 20", "done"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
+            if spoken { _ = hear(brain, "Open the", nil, final: false) } else { brain.submit("Open the File menu") }
+            let stopped = await waitUntil { events.kinds().contains(.stopped) && !brain.isTaskOpen }
+            XCTAssertTrue(stopped)
+            XCTAssertEqual(events.events.last?.reason, .listeningLost)
+
+            sink.listening = true
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            XCTAssertEqual(calls.count, 0, "no request, and nothing is sent again by itself")
+            brain.submit("Open the File menu")
+            let finished = await waitUntil { events.kinds().contains(.finished) }
+            XCTAssertTrue(finished)
+            XCTAssertEqual(calls.count, 1)
+        }
+    }
+
+    func testMonitorLostDuringATaskStopsBeforeTheNextRequest() async {
+        let sink = MonitoredSink(), events = Collector()
+        let (brain, calls) = self.brain(lines: [["wait 1"], ["done"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events,
+                                        beforeLines: { _ in sink.listening = false })
+        brain.submit("Open the File menu")
+        let stopped = await waitUntil { events.kinds().contains(.stopped) }
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(calls.count, 1)
+    }
+
     // MARK: Waiting for the screen
 
     private static let calm = [UInt8](repeating: 100, count: 2560)

@@ -261,6 +261,11 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                 else { frames.latest }
             guard let frame else { throw CommandError(message: "no screen frame") }
             if stopRequested { break }
+            // Real input that could not be posted is not worth a request or a screenshot. Posting checks again.
+            do { try (executor.sink as? any PreparedInputSink)?.checkListening() } catch {
+                stopTask(.listeningLost)
+                break
+            }
             takeWords(first: first)
             first = false
             let result = try await turn(frame)

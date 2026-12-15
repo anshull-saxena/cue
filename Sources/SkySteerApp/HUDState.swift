@@ -139,7 +139,7 @@ extension Rejection {
         case .timeout: return "Timed out."
         case .cancelled: return "Cancelled."
         case .takeover: return "You moved the mouse or keyboard. Press Resume when ready."
-        case .listeningLost: return "SkySteer cannot see your mouse and keyboard, so it stopped. Move the mouse once, or turn Execute off and on again."
+        case .listeningLost: return "SkySteer has not seen your mouse or keyboard. Move the mouse or press a key, then send the task again. If that fails, turn Execute off and on."
         }
     }
 }
