@@ -22,7 +22,7 @@ This builds, signs locally, verifies and opens `dist/try/SkySteer.app`. If SkySt
 
 1. **Connect OpenAI** from the welcome screen or open **Settings…** from the cursor icon. Paste your key into **API key** yourself. Choose **Check Model** and look for **Can see and point**. The check uses a synthetic image and may incur API charges.
 2. **Start Rehearsal** with only **Screen Recording** enabled. Hide private windows and notifications first. Rehearsal sends screenshots of your main display to OpenAI during tasks. It sends no mouse or keyboard input to macOS.
-3. Close Settings. Bring a blank TextEdit document to the front on your main display. Check for **REHEARSAL**, choose **Type a Task** from the cursor icon, enter `Click File in the menu bar.` and press **Send**. Look for the preview near File.
+3. Close Settings. Bring a blank TextEdit document to the front on your main display. Check for **REHEARSAL**, choose **Type a Task** from the cursor icon, enter `Click File in the menu bar.` and press **Send**. Look for the preview near File. The panel shows **Preview** and the task ends there. Each rehearsal task previews one step, because the screen never changes to show a second one.
 4. Choose **Settings… → End Session** to stop capture. **Stop** interrupts a task but leaves the session open.
 
 ### Install with your AI agent
@@ -67,14 +67,14 @@ SkySteer reads complete action lines as they arrive from the OpenAI Responses AP
 
 ## What leaves your Mac
 
-- **Setup** uses your key to authenticate with `api.openai.com`. The model check and connection warm-up use synthetic images. Requests can cost money before the first task. The app keeps a pasted key in memory. End the session before choosing **Forget Key** or changing keys. Quitting clears the in-memory copy.
+- **Setup** uses your key to authenticate with `api.openai.com`. The model check and connection warm-up use synthetic images. Requests can cost money before the first task. The app keeps a pasted key in memory. Choosing **Forget Key**, or changing the key or model, ends the session at once. Quitting clears the in-memory copy.
 - **Rehearsal and Execute** capture the main display continuously on your Mac during a session. Each planning turn sends OpenAI one screenshot, task text and recent context, including earlier commands and results. Visible notifications and windows behind the active app can appear in that image. Hide sensitive content before starting.
 - **Talk** sends microphone audio to OpenAI for realtime transcription. Listening can continue across instructions. Use **Stop Talking** or end the session. Typed tasks need no microphone.
 - **Diagnostics** stay in `~/Library/Logs/SkySteer/`. They include timings, action names, counts and refusal codes. Review logs before sharing them. OpenAI's data policies apply to requests.
 
 ## Safety and limits
 
-Rehearsal previews input. Execute can change files and send messages. Watch the target, use a test account and stop if the wrong window comes forward. An interruption cannot undo an action already sent to macOS.
+Rehearsal previews one step per task and sends no input. Execute can change files and send messages. Watch the target, use a test account and stop if the wrong window comes forward. An interruption cannot undo an action already sent to macOS.
 
 SkySteer blocks recognized password fields, listed apps such as Terminal and password managers, and restricted shortcuts. It can ask you to **Allow Once** or **Deny** when it recognizes a risky action, such as clicking a button labeled Delete. A missing label, an embedded terminal or text that tricks the model can defeat these precautions. The screen or keyboard focus can change between a check and the input. Review every approval request before allowing it.
 

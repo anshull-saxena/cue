@@ -306,7 +306,8 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         pending = []
     }
 
-    /// `finished`: the model wrote done. `lastRun`: when the last command ended. `cut`: the screen cancelled the stream.
+    /// `finished`: the model wrote done, or a rehearsal showed its one step. `lastRun`: when the last command
+    /// ended. `cut`: the screen cancelled the stream.
     private func turn(_ frame: LiveFrame) async throws -> (finished: Bool, note: String?, lastRun: Double?, cut: Bool) {
         // While the speaker may still be talking the prompt allows an empty reply; it is not a failure.
         let talking = unfinished != nil
@@ -384,9 +385,19 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                          utterance: utterance, partialAt: partialAt, guardMs: lastGuardMs)
             switch outcome {
             case .executed:
-                emit(LabEvent(executor.dryRun ? .dryRun : .posted, run: run, turn: turn, frameID: frame.id, verb: step.verb,
-                              ms: nowMs() - started, changed: outcome.changed))
-                if case .wait = step.command {} else { acted = true }
+                let isWait = step.name == "wait"
+                if !isWait { acted = true }
+                if executor.dryRun, !isWait {
+                    // Nothing really happened, so the screen will not show a result: the lines after this one, or
+                    // another look, would plan on a step that was never taken.
+                    let preview = "Would \(step.summary)."
+                    emit(LabEvent(.dryRun, run: run, turn: turn, frameID: frame.id, verb: step.verb,
+                                  ms: nowMs() - started, changed: outcome.changed, note: preview))
+                    (finished, note) = (true, preview)
+                } else {
+                    emit(LabEvent(executor.dryRun ? .waitEnded : .posted, run: run, turn: turn, frameID: frame.id, verb: step.verb,
+                                  ms: nowMs() - started, changed: outcome.changed))
+                }
             case .refused(let code, let message, let reason, let changed):
                 // An interruption by the user is not a failure of the action.
                 if !["superseded", "speaking", "stopped", "cancelled"].contains(code) { refusal = reason }
@@ -402,12 +413,13 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             }
             let wokeEarly = step.name == "wait" && outcome.ran && executor.wokeEarly
             results.append("\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
+                                              : finished ? "only previewed in rehearsal; it was not done, so the screen shows no result"
                                               : outcome.forModel))
             commands += 1
             screenReplans = 0
             if outcome.ran { lastRun = nowMs() }
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
-            if !outcome.ran || wokeEarly { break }
+            if !outcome.ran || wokeEarly || finished { break }
         }
         try Task.checkCancellation()
         let cancelled = readerTask.isCancelled
@@ -425,7 +437,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         }
         if !said.isEmpty { history.append(["role": "assistant", "content": said.joined(separator: "\n")]) }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
-        let cut = cancelled && pending.isEmpty && !stopRequested && !speaking
+        let cut = cancelled && !finished && pending.isEmpty && !stopRequested && !speaking
         return (finished, note, lastRun, cut)
     }
 

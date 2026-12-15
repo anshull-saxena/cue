@@ -257,7 +257,8 @@ import SkySteerSim
     // MARK: Tasks
 
     static let rehearsalNotice =
-        "Rehearsal: screenshots and your task still go to OpenAI to plan, but no clicks or keys are sent to your Mac."
+        "Rehearsal: screenshots and your task still go to OpenAI to plan, but no clicks or keys are sent to your Mac. "
+        + "Each task previews its next step, then ends."
     static let executeReadyNotice =
         "Execute is on. Move the mouse or press a key once before sending a task. Moving the mouse later pauses SkySteer."
 

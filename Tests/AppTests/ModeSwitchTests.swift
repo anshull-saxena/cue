@@ -173,7 +173,7 @@ import SkySteerCore
         model.receive(LabEvent(.dryRun, run: 1, turn: 1, verb: "click"), generation: g)
         model.receive(LabEvent(.finished, run: 1), generation: g)
         XCTAssertEqual(model.ghost?.point, CGPoint(x: 400, y: 300))
-        XCTAssertEqual(model.hud.phase, .done)
+        XCTAssertEqual(model.hud.phase, .preview)
 
         model.submitTask("Now open Settings.")
         XCTAssertNil(model.ghost)

@@ -8,12 +8,16 @@ struct HUDState: Equatable {
         /// The user moved the mouse or keyboard. Stays here until the user resumes or gives a new task.
         case paused
         case blocked, stopped, failed, done
+        /// A rehearsal showed its one step. Nothing was done.
+        case preview
     }
 
     private(set) var phase: Phase = .ready
     private(set) var detail: String?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
+    /// What this run only previewed, so its end is never shown as done.
+    private var previewed: String?
 
     var title: String {
         switch phase {
@@ -27,6 +31,7 @@ struct HUDState: Equatable {
         case .stopped: return "Stopped"
         case .failed: return "Failed"
         case .done: return "Done"
+        case .preview: return "Preview"
         }
     }
 
@@ -44,6 +49,7 @@ struct HUDState: Equatable {
         if event.run < run { return }
         if event.run > run {
             run = event.run
+            previewed = nil
         } else if phase == .paused {
             // Late events from the run the user took over must not wake it up.
             return
@@ -66,7 +72,9 @@ struct HUDState: Equatable {
             if reason == .takeover { return set(.paused, reason.userText) }
             set(reason.isStale ? .blocked : .planning, reason.userText)
         case .dryRun:
-            set(.checking, "Rehearsal: would \(event.verb ?? "act") here. Nothing was sent")
+            let preview = (event.note ?? "Would \(event.verb ?? "act").") + " Rehearsal shows one step and did not touch your Mac."
+            previewed = preview
+            set(.preview, preview)
         case .posted:
             set(.planning, event.verb.map { "Sent \($0). Looking again" })
         case .waitStarted:
@@ -82,7 +90,7 @@ struct HUDState: Equatable {
             case nil: set(.stopped, event.note)
             }
         case .finished:
-            set(.done, event.note)
+            if let previewed { set(.preview, previewed) } else { set(.done, event.note) }
         case .failed:
             set(.failed, event.reason?.userText ?? event.note)
         }

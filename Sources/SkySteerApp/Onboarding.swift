@@ -78,7 +78,7 @@ struct ConnectView: View {
                     if model.mode != .idle { Button("End Session", action: model.endSession) }
                 }
                 Text("After it starts, press Type a Task on the capsule at the top of your screen. Rehearsal sends "
-                     + "screenshots and your task to OpenAI, which may cost money, and shows where it would act. "
+                     + "screenshots and your task to OpenAI, which may cost money, and shows the one step it would take next. "
                      + "It never clicks or types on your Mac. For real clicks and keys, turn on Execute from the capsule.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

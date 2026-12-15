@@ -89,10 +89,26 @@ final class HUDStateTests: XCTestCase {
     func testRehearsalAndTakeoverRejection() {
         var hud = HUDState()
         hud.apply(LabEvent(.dryRun, run: 1, turn: 1, verb: "click"))
-        XCTAssertEqual(hud.phase, .checking)
-        XCTAssertTrue(hud.detail?.contains("Nothing was sent") == true)
+        XCTAssertEqual(hud.title, "Preview")
+        XCTAssertTrue(hud.detail?.hasPrefix("Would click.") == true)
         hud.apply(LabEvent(.rejected, run: 1, turn: 1, reason: .takeover))
         XCTAssertEqual(hud.phase, .paused)
+    }
+
+    func testAPreviewIsNeverShownAsDone() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.dryRun, run: 1, turn: 1, verb: "type", note: "Would type 5 characters."))
+        let detail = hud.detail
+        XCTAssertFalse(hud.isActive)
+        // Talk goes on listening between the preview and the end of the run.
+        hud.voice(listening: true)
+        hud.apply(LabEvent(.finished, run: 1, note: "Would type 5 characters."))
+        XCTAssertEqual(hud.phase, .preview)
+        XCTAssertEqual(hud.detail, detail)
+        XCTAssertFalse(hud.isResumable)
+        hud.apply(LabEvent(.instruction, run: 2, note: "Open Notes"))
+        hud.apply(LabEvent(.finished, run: 2, note: "Already open"))
+        XCTAssertEqual(hud.phase, .done)
     }
 
     func testVoiceListeningOnlyWhileIdleOrPlanning() {

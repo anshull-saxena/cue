@@ -257,7 +257,7 @@ struct HUDView: View {
         } else {
             HStack {
                 typeButton
-                Text("No clicks or keys are sent.").font(.caption).foregroundStyle(.secondary)
+                Text("Previews one step per task.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Execute…") { model.executeArmed = true }.controlSize(.small).disabled(model.starting)
             }
@@ -293,6 +293,7 @@ struct HUDView: View {
         case .stopped: return "stop.circle"
         case .failed: return "xmark.octagon.fill"
         case .done: return "checkmark.circle.fill"
+        case .preview: return "eye"
         }
     }
 
