@@ -12,13 +12,21 @@ import SkySteerSim
     var voiceStops = 0
     var shutdowns = 0
     var keyChanges: [Bool] = []
+    /// The status callback of each start, in order.
+    var statuses: [@Sendable (VoiceStatus) -> Void] = []
+    var holdVoice = false
+    var heldVoices: [CheckedContinuation<Void, Never>] = []
+    var voiceError: Error?
 
     func submit(_ text: String) { submits.append(text) }
     func stop(_ reason: String) { stops.append(reason) }
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
         voiceStarts += 1
+        statuses.append(onStatus)
+        if holdVoice { await withCheckedContinuation { heldVoices.append($0) } }
+        if let voiceError { throw voiceError }
     }
-    func stopVoice() async { voiceStops += 1 }
+    func stopVoice() { voiceStops += 1 }
     func panelIsKey(_ value: Bool) { keyChanges.append(value) }
     func shutdown() async { shutdowns += 1 }
 }
@@ -53,6 +61,8 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
     private(set) var liveRequests: [LiveRequest] = []
     private(set) var callbacks: [LiveCallbacks] = []
     private(set) var runs: [FakeLiveRun] = []
+    /// Replaces the fake session with one built by the test.
+    var makeRun: (() -> LiveRun)?
     private(set) var demos: [FakeDemoRun] = []
     private var pending: CheckedContinuation<Void, Never>?
     private var pendingPermission: CheckedContinuation<Void, Never>?
@@ -105,6 +115,7 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
         self.callbacks.append(callbacks)
         if holdLive { await withCheckedContinuation { pending = $0 } }
         if let liveError { throw liveError }
+        if let makeRun { return makeRun() }
         let run = FakeLiveRun()
         runs.append(run)
         return run

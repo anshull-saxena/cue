@@ -20,6 +20,8 @@ import SkySteerSim
     @Published private(set) var notice: String?
     @Published private(set) var lastTask: String?
     @Published private(set) var talking = false
+    /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
+    @Published private(set) var talkPending = false
     @Published private(set) var starting = false
 
     let confirms: ConfirmBroker
@@ -29,6 +31,8 @@ import SkySteerSim
     private var attempt = 0
     /// The latest model check. Editing the key or model voids an older one, even if the old text comes back.
     private var visionCheck = 0
+    /// The latest press of Talk, on or off. Whatever an older one still delivers is dropped.
+    private var talkRequest = 0
     private var live: LiveRun?
     private let backend: Backend
 
@@ -44,7 +48,7 @@ import SkySteerSim
 
     var environment: [String: String] { backend.environment }
     var hasLive: Bool { live != nil }
-    var isRunning: Bool { hud.isActive || demo.running || talking }
+    var isRunning: Bool { hud.isActive || demo.running || talking || talkPending }
     var canResume: Bool {
         switch mode {
         case .live: return hud.isResumable && lastTask != nil
@@ -227,6 +231,7 @@ import SkySteerSim
     private func beginGeneration(_ next: Mode) -> Int {
         generation += 1
         attempt += 1
+        closeTalk()
         if let old = live {
             live = nil
             old.stop("Switched mode")
@@ -236,7 +241,6 @@ import SkySteerSim
         confirms.cancelAll()
         hud = HUDState()
         ghost = nil
-        talking = false
         starting = false
         executeArmed = false
         notice = nil
@@ -272,6 +276,8 @@ import SkySteerSim
             return
         }
         confirms.cancelAll()
+        // Typed words replace Talk. The run closes the microphone itself, so half a sentence does not stop the new task.
+        voidTalk()
         lastTask = text
         ghost = nil
         live.submit(text)
@@ -286,7 +292,7 @@ import SkySteerSim
         confirms.cancelAll()
         if mode == .offline { demo.stop() }
         ghost = nil
-        if talking { toggleTalkOff() }
+        closeTalk()
         hud.stoppedByUser()
     }
 
@@ -303,7 +309,7 @@ import SkySteerSim
     }
 
     func toggleTalk() async {
-        if talking { return toggleTalkOff() }
+        if talking || talkPending { return closeTalk() }
         guard let live, mode == .live else {
             notice = "Connect a model first. Talk needs a live session."
             return
@@ -312,11 +318,15 @@ import SkySteerSim
             notice = "Talk sends audio to api.openai.com and needs OPENAI_API_KEY. You can still type."
             return
         }
-        let current = generation
-        let request = attempt
+        let session = attempt
+        talkRequest += 1
+        let request = talkRequest
+        talkPending = true
         let microphone = await check(.microphone, request: true)
-        // Stop, a mode change or a new key while macOS was asking keeps the microphone closed.
-        guard current == generation, request == attempt else { return }
+        // Stop, typed words, a second press or the end of the session while macOS was asking keeps the microphone closed.
+        guard request == talkRequest else { return }
+        talkPending = false
+        guard session == attempt else { return }
         guard microphone else {
             notice = "Microphone access is off. You can still type a task."
             return
@@ -325,20 +335,29 @@ import SkySteerSim
         talking = true
         do {
             try await live.startVoice(apiKey: key) { [weak self] status in
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.voice(status, generation: current) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.voice(status, request: request) } }
             }
         } catch {
-            guard current == generation else { return }
-            talking = false
+            guard request == talkRequest else { return }
+            voidTalk()
             notice = "Talk could not start: \(Self.describe(error)). You can still type."
         }
     }
 
-    private func toggleTalkOff() {
+    /// Turns Talk off at once, also while it is still waiting or opening.
+    private func closeTalk() {
+        guard talking || talkPending else { return }
+        voidTalk()
+        live?.stopVoice()
+    }
+
+    /// Nothing an earlier press of Talk still delivers counts from here on.
+    private func voidTalk() {
+        talkRequest += 1
+        talkPending = false
+        guard talking else { return }
         talking = false
         hud.voice(listening: false)
-        guard let live else { return }
-        Task { await live.stopVoice() }
     }
 
     func forgetKey() {
@@ -359,7 +378,8 @@ import SkySteerSim
             // A stop or takeover voids the open question and ends continuous listening at once,
             // so later speech cannot quietly start something new.
             confirms.cancelAll()
-            if talking { toggleTalkOff() }
+            // Answering the microphone question moves the mouse too, so a press still waiting for it goes on.
+            if talking { closeTalk() }
         }
     }
 
@@ -379,8 +399,8 @@ import SkySteerSim
         return await confirms.ask(request)
     }
 
-    func voice(_ status: VoiceStatus, generation: Int) {
-        guard generation == self.generation else { return }
+    private func voice(_ status: VoiceStatus, request: Int) {
+        guard request == talkRequest else { return }
         switch status {
         case .listening, .speaking: hud.voice(listening: true)
         case .transcribing: hud.voice(listening: false)

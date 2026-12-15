@@ -196,7 +196,7 @@ import SkySteerCore
 
 // MARK: Scripted parts
 
-private final class ScriptedSocket: TranscriptionSocket, @unchecked Sendable {
+final class ScriptedSocket: TranscriptionSocket, @unchecked Sendable {
     private let stream: AsyncThrowingStream<String, Error>
     private let input: AsyncThrowingStream<String, Error>.Continuation
     init() { (stream, input) = AsyncThrowingStream<String, Error>.makeStream() }
@@ -224,7 +224,7 @@ private final class ScriptedAudio: AudioSource, @unchecked Sendable {
     }
 }
 
-private final class ScriptedModel: @unchecked Sendable {
+final class ScriptedModel: @unchecked Sendable {
     private let lock = NSLock()
     private var replies: [[String]] = [], count = 0, input = ""
     var script: [[String]] {
@@ -247,7 +247,7 @@ private final class ScriptedModel: @unchecked Sendable {
     }
 }
 
-private final class ListSink: InputSink, @unchecked Sendable {
+final class ListSink: InputSink, @unchecked Sendable {
     let isDryRun = false
     private let lock = NSLock()
     private var list: [InputAction] = []
@@ -255,7 +255,7 @@ private final class ListSink: InputSink, @unchecked Sendable {
     func perform(_ action: InputAction) throws { lock.withLock { list.append(action) } }
 }
 
-private final class EventList: @unchecked Sendable {
+final class EventList: @unchecked Sendable {
     private let lock = NSLock()
     private var list: [LabEvent] = []
     func add(_ event: LabEvent) { lock.withLock { list.append(event) } }
@@ -263,14 +263,14 @@ private final class EventList: @unchecked Sendable {
     var kinds: [LabEvent.Kind] { all.map(\.kind) }
 }
 
-private final class StillScreen: LiveFrameSource, @unchecked Sendable {
+final class StillScreen: LiveFrameSource, @unchecked Sendable {
     let latest: LiveFrame? = LiveFrame(id: 1, jpeg: Data([0xFF, 0xD8, 0xFF, 0xD9]),
                                        geometry: LiveGeometry(display: CGRect(x: 0, y: 0, width: 200, height: 120),
                                                               pixels: CGSize(width: 200, height: 120)), capturedAt: 1)
     var checkedAt: Double { nowMs() }
 }
 
-@MainActor private final class PlainDesktop: LiveDesktop {
+@MainActor final class PlainDesktop: LiveDesktop {
     private let field = ElementRef(pid: 42, role: "AXTextField", object: NSObject())
     func target(at point: CGPoint) -> LiveTarget { LiveTarget(isPassword: false, pid: 42, element: field) }
     func focus() -> LiveTarget { LiveTarget(isPassword: false, pid: 42, element: field) }

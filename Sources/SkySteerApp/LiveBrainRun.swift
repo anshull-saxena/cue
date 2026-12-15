@@ -125,8 +125,15 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private let bridge: LiveBridge
     private let screen: LiveScreen
     private let takeover: Takeover?
+    private let makeVoice: MakeVoice
     private var voice: VoiceInput?
+    /// The latest start or close of voice. A start that finds a newer one gives up.
+    private var voiceRequest = 0
+    /// Closes every microphone taken away so far, in order.
+    private var closing: Task<Void, Never>?
     private var closed = false
+
+    typealias MakeVoice = @MainActor (any SpeechTarget, String, @escaping @Sendable (VoiceStatus) -> Void) -> VoiceInput
 
     static func make(config: ProviderConfig, execute: Bool, callbacks: LiveCallbacks) async throws -> LiveBrainRun {
         guard let key = config.apiKey, !key.isEmpty else { throw Rejection.unavailable }
@@ -163,23 +170,29 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         init(_ brain: LiveBrain) { self.brain = brain }
     }
 
-    private init(brain: LiveBrain, bridge: LiveBridge, screen: LiveScreen, takeover: Takeover?) {
+    /// Tests pass a voice without a microphone or network.
+    init(brain: LiveBrain, bridge: LiveBridge, screen: LiveScreen, takeover: Takeover?,
+         makeVoice: @escaping MakeVoice = { VoiceInput(target: $0, apiKey: $1, onStatus: $2) }) {
         (self.brain, self.bridge, self.screen, self.takeover) = (brain, bridge, screen, takeover)
+        self.makeVoice = makeVoice
     }
 
     func submit(_ text: String) {
         guard !closed else { return }
-        bridge.setHearing(false)
+        closeVoice()
         // Old actions stop here, and a stop or takeover from now on also drops these words.
         let ticket = brain.holdForTyping()
+        let closing = closing
         Task {
-            await closeVoice()
+            await closing?.value
             // Give focus back first so the first look sees the app the user means.
             try? await Task.sleep(nanoseconds: 200_000_000)
             guard !closed else { return }
             guard let next = brain.gate.advance(from: ticket) else {
                 // Newer typed words speak for themselves; a stop has to be shown.
                 if brain.gate.wasStopped(since: ticket) { brain.reportDropped(bridge.lastStop) }
+                // The user pressed Talk right after Send and is already speaking: both count.
+                else { brain.hearEarlier(text: text, utterance: ticket, ticket: ticket) }
                 return
             }
             brain.hear(text: text, utterance: nil, final: true, ticket: next)
@@ -191,27 +204,44 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
-        await stopVoice()
-        guard !closed else { return }
+        stopVoice()
+        let request = voiceRequest
+        // The old microphone is closed before the new one opens, and before anything said counts again.
+        await closing?.value
+        guard request == voiceRequest, !closed else { throw CancellationError() }
         bridge.setHearing(true)
-        let input = VoiceInput(target: bridge, apiKey: apiKey, onStatus: onStatus)
+        let input = makeVoice(bridge, apiKey, onStatus)
         voice = input
-        try await input.start(continuous: true)
+        do { try await input.start(continuous: true) } catch {
+            if voice === input { closeVoice() }
+            throw error
+        }
+        guard voice === input else {
+            // Closed while it was opening; the close may have come before there was anything to close.
+            await input.abort()
+            throw CancellationError()
+        }
     }
 
     /// Closing the microphone in the middle of a sentence loses its end, which may have been a correction,
     /// so the task it would have changed stops too.
-    func stopVoice() async {
-        guard voice != nil else { return }
-        bridge.setHearing(false)
-        if brain.isAwaitingSpeech { brain.stopTask(.cancelled) }
-        await closeVoice()
+    func stopVoice() {
+        let wasOpen = voice != nil
+        closeVoice()
+        if wasOpen, brain.isAwaitingSpeech { brain.stopTask(.cancelled) }
     }
 
-    private func closeVoice() async {
+    /// Nothing said counts from here on; the microphone itself closes right after.
+    private func closeVoice() {
+        voiceRequest += 1
+        bridge.setHearing(false)
         guard let input = voice else { return }
         voice = nil
-        await input.abort()
+        let earlier = closing
+        closing = Task {
+            await earlier?.value
+            await input.abort()
+        }
     }
 
     func panelIsKey(_ value: Bool) {}
@@ -221,7 +251,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         closed = true
         brain.shutdown()
         takeover?.stop()
-        await stopVoice()
+        stopVoice()
+        await closing?.value
         await screen.stop()
     }
 }

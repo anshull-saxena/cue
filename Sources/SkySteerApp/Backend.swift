@@ -74,8 +74,10 @@ final class GhostSink: InputSink {
 @MainActor protocol LiveRun: AnyObject {
     func submit(_ text: String)
     func stop(_ reason: String)
+    /// Replaces any earlier voice. Throws when it was closed or replaced before the microphone opened.
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws
-    func stopVoice() async
+    /// Takes effect before it returns, so a later start is never closed by an earlier stop.
+    func stopVoice()
     func panelIsKey(_ value: Bool)
     /// Stops the task and releases capture, input monitoring, audio and network.
     func shutdown() async

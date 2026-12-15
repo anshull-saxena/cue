@@ -192,8 +192,8 @@ struct HUDView: View {
                     Image(systemName: model.talking ? "mic.fill" : "mic")
                 }
                 .controlSize(.small)
-                .help(model.talking ? "Stop listening" : "Talk")
-                .accessibilityLabel(model.talking ? "Stop listening" : "Talk")
+                .help(talkLabel)
+                .accessibilityLabel(talkLabel)
             }
             if model.canResume {
                 Button("Resume", action: model.resume).controlSize(.small)
@@ -205,6 +205,10 @@ struct HUDView: View {
             .disabled(!model.isRunning)
             .accessibilityHint("Stops the current task now.")
         }
+    }
+
+    private var talkLabel: String {
+        model.talking ? "Stop listening" : model.talkPending ? "Cancel Talk" : "Talk"
     }
 
     /// Below the buttons, so neither the reason nor the mode is squeezed by them.
