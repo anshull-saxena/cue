@@ -79,7 +79,8 @@ class HUDPanel: NSPanel {
             return HUDLayout.frame(for: size, in: visible)
         }
         let host = NSHostingController(rootView: HUDView(model: model, hud: state, type: { [weak self] in self?.typeTask() },
-                                                         submit: { [weak self] in self?.submit() }))
+                                                         submit: { [weak self] in self?.submit() },
+                                                         cancel: { [weak self] in self?.cancelTyping() }))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
         updateMaxHeight()
@@ -102,7 +103,7 @@ class HUDPanel: NSPanel {
     func typeTask() {
         // An open question keeps the keyboard, also when this comes from the menu.
         guard model.confirms.current == nil else { return }
-        guard model.hasLive else { return connect() }
+        guard model.canTakeTask else { return connect() }
         // An open field has already warmed up the connection.
         if !state.typing { model.primeForTask() }
         beginTyping()
@@ -115,7 +116,7 @@ class HUDPanel: NSPanel {
         panel.makeKeyAndOrderFront(nil)
     }
 
-    private func submit() {
+    func submit() {
         let sentAt = nowMs()
         let text = state.text
         state.text = ""
@@ -124,6 +125,7 @@ class HUDPanel: NSPanel {
         model.submitTask(text, sentAt: sentAt)
     }
 
+    /// Closes the field and keeps what was typed for the next time it opens.
     func cancelTyping() {
         state.typing = false
         yieldFocus()
@@ -170,15 +172,21 @@ struct HUDView: View {
     @ObservedObject var hud: HUDController
     let type: () -> Void
     let submit: () -> Void
+    let cancel: () -> Void
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
         // A plain stack has a definite ideal height, so the panel never sizes itself to 0 x 0.
         VStack(alignment: .leading, spacing: 8) {
             header
-            status
+            if let detail = model.hud.detail {
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
             if hud.typing { taskField }
-            if model.mode == .live { executeRow }
+            modeRow
+            if model.mode == .live, model.executeArmed { executeQuestion }
             if let notice = model.notice {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(6)
@@ -226,56 +234,43 @@ struct HUDView: View {
         model.talking ? "Stop listening" : model.talkPending ? "Cancel Talk" : "Talk"
     }
 
-    /// Below the buttons, so neither the reason nor the mode is squeezed by them.
-    private var status: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let detail = model.hud.detail {
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
-            Spacer(minLength: 4)
-            Text(modeBadge).font(.caption2.weight(.semibold)).fixedSize()
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(model.execute ? Color.red.opacity(0.2) : Color.secondary.opacity(0.15), in: Capsule())
-        }
-    }
-
     private var taskField: some View {
         HStack {
             TextField("Type a task, for example Export this report as a PDF", text: $hud.text)
                 .textFieldStyle(.roundedBorder)
                 .focused($fieldFocused)
                 .onSubmit(submit)
+                .onExitCommand(perform: cancel)
                 .onAppear { fieldFocused = true }
             Button("Send", action: submit).disabled(hud.text.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 
-    @ViewBuilder private var executeRow: some View {
-        if model.executeArmed {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Execute sends real clicks and keys to your Mac. Moving the mouse pauses it until you press Resume.")
-                    .font(.caption).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button("Cancel") { model.executeArmed = false }
-                    Button("Turn On Execute") { Task { await model.confirmExecute() } }
-                }
-                .controlSize(.small)
-            }
-        } else if model.execute {
-            HStack {
-                typeButton
-                Spacer()
+    /// Always says which mode this is, next to the way to change it.
+    private var modeRow: some View {
+        HStack(spacing: 8) {
+            if model.mode == .live { typeButton }
+            Spacer(minLength: 4)
+            Text(modeBadge).font(.caption2.weight(.semibold)).fixedSize()
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(model.execute ? Color.red.opacity(0.2) : Color.secondary.opacity(0.15), in: Capsule())
+            if model.mode == .live, model.execute {
                 Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.controlSize(.small)
-            }
-        } else {
-            HStack {
-                typeButton
-                Text("Previews one step per task.").font(.caption).foregroundStyle(.secondary)
-                Spacer()
+            } else if model.mode == .live, !model.executeArmed {
                 Button("Execute…") { model.executeArmed = true }.controlSize(.small).disabled(model.starting)
             }
+        }
+    }
+
+    private var executeQuestion: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Execute sends real clicks and keys to your Mac. Moving the mouse pauses it until you press Resume.")
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Cancel") { model.executeArmed = false }
+                Button("Turn On Execute") { Task { await model.confirmExecute() } }
+            }
+            .controlSize(.small)
         }
     }
 
