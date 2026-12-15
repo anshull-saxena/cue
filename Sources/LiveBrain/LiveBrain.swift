@@ -45,6 +45,8 @@ public struct Sent: Sendable {
     private let wake = AsyncStream<Void>.makeStream()
     private var taskOpen = false, stopRequested = false, halfHeard = false, speaking = false
     private var unfinished: Int?
+    /// The ticket of the newest words taken in. A stop from before it is about something older.
+    private var heardAt = 0
     private var streaming = false, screenReplans = 0, turnCount = 0, emptyReplies = 0
     private var readerTask: Task<Void, Never>?, running: Task<Outcome, Never>?, loop: Task<Void, Never>?
     private var current: (utterance: Int, partialAt: Double?) = (0, nil)
@@ -125,7 +127,7 @@ public struct Sent: Sendable {
             replan("words")
             running?.cancel()
         }
-        run = ticket
+        (run, heardAt) = (ticket, ticket)
         emptyReplies = 0
         emit(LabEvent(final ? .instruction : .preparing, run: run, note: text))
         if !taskOpen {
@@ -141,6 +143,7 @@ public struct Sent: Sendable {
         guard !text.isEmpty else { return }
         if gate.isDiscarded(ticket) { return logDropped(sent, .superseded) }
         log?.write("text_submitted", ["utterance": id])
+        heardAt = max(heardAt, ticket)
         if unfinished == id { unfinished = nil }
         pending.removeAll { $0.utterance == id }
         pending.append(Words(utterance: id, text: text, at: nowMs(), sent: sent))
@@ -239,12 +242,15 @@ public struct Sent: Sendable {
     }
 
     /// Ends the open task without asking the model. Takeover, lost monitoring and stop all land here.
-    /// `advance` is false when the caller already moved the gate, so words said since then survive.
-    public func stopTask(_ reason: Rejection = .cancelled, advance: Bool = true) {
+    /// `advance` is false when the caller already moved the gate, so words said since then survive. It passes the
+    /// `ticket` of its stop: from another thread the stop can get here after newer words, which it must leave alone.
+    /// A lost monitor is never out of date.
+    public func stopTask(_ reason: Rejection = .cancelled, advance: Bool = true, ticket: Int? = nil) {
+        if let ticket, heardAt > ticket, reason != .listeningLost { return }
         if advance { gate.advance(stop: true) }
         // Words that came in after an earlier stop and have no task yet.
         if stopRequested { pending.forEach { logDropped($0.sent, reason) } }
-        (unfinished, pending, speaking) = (nil, [], false)
+        (unfinished, pending, speaking) = (nil, [], gate.isSpeaking)
         guard taskOpen, !stopRequested else {
             // Without the monitor no later task can act either, so this is worth saying even when idle.
             if reason == .listeningLost { reportDropped(reason) }
@@ -326,13 +332,16 @@ public struct Sent: Sendable {
         var lookAt: Double?, first = true
         for _ in 0..<options.maxTurns {
             try Task.checkCancellation()
-            // While the user is speaking nothing runs; the words that follow decide what happens.
-            while speaking, !stopRequested { try await Task.sleep(nanoseconds: 10_000_000) }
+            var frame: LiveFrame?
+            // While the user is speaking nothing runs; the words that follow decide what happens. Both can also
+            // begin while the screen settles, so a picture is sent only when neither did.
+            repeat {
+                while mustHold { try await Task.sleep(nanoseconds: 10_000_000) }
+                if stopRequested { break }
+                frame = if let lookAt { await frames.settled(at: lookAt) } else { frames.latest }
+            } while mustHold
             if stopRequested { break }
-            let frame: LiveFrame? = if let lookAt { await frames.settled(at: lookAt) }
-                else { frames.latest }
             guard let frame else { throw Rejection.streamStalled }
-            if stopRequested { break }
             // Real input that could not be posted is not worth a request or a screenshot. Posting checks again.
             do { try (executor.sink as? any PreparedInputSink)?.checkListening() } catch {
                 stopTask(.listeningLost)
@@ -364,6 +373,9 @@ public struct Sent: Sendable {
             end(run, LabEvent(.failed, run: run, reason: .maxTurns, note: Rejection.maxTurns.text))
         }
     }
+
+    /// The user is speaking, or stopped from another thread and `stopTask` is still on its way here.
+    private var mustHold: Bool { !stopRequested && (speaking || gate.isSpeaking || gate.wasStopped(since: heardAt)) }
 
     private func takeWords(first: Bool) {
         for (index, words) in pending.enumerated() {
@@ -411,14 +423,16 @@ public struct Sent: Sendable {
             continuation.finish(throwing: Task.isCancelled ? nil : failure)
         }
         self.readerTask = readerTask
-        let watcher = Task { [weak self] in await self?.watchScreen(since: frame) }
+        let watcher = Task { [weak self] in await self?.watchScreen(since: frame, turn: turn) }
         defer { readerTask.cancel(); watcher.cancel(); streaming = false }
 
         var said: [String] = [], results: [String] = [], finished = false, note: String?, commands = 0, pacing = Pacing()
         var lineCount = 0, skipped = 0, invalid: String?
-        for try await piece in pieces {
-            // The user changed the plan, started speaking or stopped, so the rest of it must not run.
-            if !pending.isEmpty || stopRequested || speaking { break }
+        var lost: Error?
+        do { for try await piece in pieces {
+            // The user changed the plan, started speaking or stopped, or the screen changed under it, so the rest
+            // of it must not run, whether or not it has already arrived.
+            if !pending.isEmpty || stopRequested || speaking || readerTask.isCancelled { break }
             guard case .line(let line, let arrived) = piece else {
                 if case .first(let at) = piece {
                     emit(LabEvent(.firstDelta, run: run, turn: turn, frameID: frame.id, ms: at - started))
@@ -501,10 +515,12 @@ public struct Sent: Sendable {
             else if outcome.ran || executor.posted != nil { pacing.input = nowMs() }
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
             if !outcome.ran || wokeEarly || finished { break }
-        }
-        try Task.checkCancellation()
+        } } catch { lost = error }
         let cancelled = readerTask.isCancelled
-        if !finished, commands == 0, !cancelled, pending.isEmpty, !stopRequested, !speaking, !(talking && invalid == nil) {
+        if lost != nil {
+            // What already ran must reach the next request, or the model would do it again.
+            if commands > 0 { results.append("The connection was lost, so the rest of your reply did not arrive or run.") }
+        } else if !finished, commands == 0, !cancelled, pending.isEmpty, !stopRequested, !speaking, !(talking && invalid == nil) {
             // A reply with nothing to run is not an answer, and never counts as done.
             emptyReplies += 1
             let reason = invalid ?? (lineCount == 0 ? "empty_reply" : skipped > 0 ? "text_only" : "no_command")
@@ -518,6 +534,8 @@ public struct Sent: Sendable {
         }
         if !said.isEmpty { history.append(["role": "assistant", "content": said.joined(separator: "\n")]) }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
+        try Task.checkCancellation()
+        if let lost, !finished { throw lost }
         let cut = cancelled && !finished && pending.isEmpty && !stopRequested && !speaking
         return (finished, note, pacing, cut)
     }
@@ -525,9 +543,11 @@ public struct Sent: Sendable {
     private func readerEnded(_ turn: Int) { if turn == turnCount { streaming = false } }
 
     /// A screen that never rests must not cancel every stream: after two in a row without a command, one runs to the end.
-    private func watchScreen(since frame: LiveFrame) async {
-        while screenReplans < 2, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: UInt64(1_000_000_000 / max(1, options.fps)))
+    private func watchScreen(since frame: LiveFrame, turn: Int) async {
+        while screenReplans < 2 {
+            // Cancelled here means its request is over; another one may already be streaming.
+            do { try await Task.sleep(nanoseconds: UInt64(1_000_000_000 / max(1, options.fps))) } catch { return }
+            guard turn == turnCount else { return }
             guard streaming, let latest = frames.latest, latest.differsMaterially(from: frame) else { continue }
             screenReplans += 1
             return replan("screen")

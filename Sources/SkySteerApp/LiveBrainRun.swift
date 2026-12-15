@@ -41,13 +41,13 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     /// Takeover, lost monitoring, stop words and failed speech all stop the task.
     func stop(_ reason: String) {
-        gate.advance(stop: true)
+        let ticket = gate.advance(stop: true)
         let rejection = Rejection(rawValue: reason) ?? .cancelled
         lock.withLock {
             prepared = nil
             stopReason = rejection
         }
-        main { $0.stopTask(rejection, advance: false) }
+        main { $0.stopTask(rejection, advance: false, ticket: ticket) }
     }
 
     // MARK: Speech
