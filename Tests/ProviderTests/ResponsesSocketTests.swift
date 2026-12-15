@@ -84,5 +84,13 @@ final class ResponsesSocketTests: XCTestCase {
         XCTAssertThrowsError(try ResponsesSocket(apiKey: " "))
         XCTAssertThrowsError(try ResponsesSocket(apiKey: "k", endpoint: URL(string: "ws://example.com/v1/responses")!))
         XCTAssertEqual(ResponsesSocket.endpoint.absoluteString, "wss://api.openai.com/v1/responses")
+        XCTAssertEqual(OpenAITranscriptionSocket.endpoint.absoluteString, "wss://api.openai.com/v1/realtime?intent=transcription")
+        for address in ["ws://192.168.1.20/v1", "ws://127.example.com/v1", "ws://localhost.example.com/v1",
+                        "https://api.openai.com/v1", "wss://user:pass@api.openai.com/v1"] {
+            XCTAssertThrowsError(try OpenAITranscriptionSocket.validate(URL(string: address)!), address)
+        }
+        for address in ["wss://api.openai.com/v1", "ws://localhost:8000/v1", "ws://[::1]:8000/v1"] {
+            XCTAssertNoThrow(try OpenAITranscriptionSocket.validate(URL(string: address)!), address)
+        }
     }
 }

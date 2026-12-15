@@ -16,7 +16,7 @@ public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Se
 
     public init(apiKey: String, endpoint: URL = OpenAITranscriptionSocket.endpoint) throws {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw ProviderError.missingKey(.openai) }
+        guard !key.isEmpty else { throw ProviderError.missingKey }
         try Self.validate(endpoint)
         var request = URLRequest(url: endpoint)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -37,9 +37,16 @@ public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Se
               components.user == nil, components.password == nil else {
             throw ProviderError.invalidConfig("The transcription URL is not valid.")
         }
-        guard scheme == "wss" || (scheme == "ws" && ProviderConfig.isLoopback(host)) else {
+        guard scheme == "wss" || (scheme == "ws" && isLoopback(host)) else {
             throw ProviderError.invalidConfig("The transcription URL must use wss.")
         }
+    }
+
+    private static func isLoopback(_ host: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if h == "localhost" || h == "::1" { return true }
+        let parts = h.split(separator: ".")
+        return parts.count == 4 && parts.first == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 
     public func send(_ text: String) async throws {

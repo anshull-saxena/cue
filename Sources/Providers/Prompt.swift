@@ -4,8 +4,7 @@ import ImageIO
 import SkySteerCore
 import UniformTypeIdentifiers
 
-/// The one English prompt shared by all four request formats. Action syntax comes from Core's
-/// `Command.instructions`, so every provider is told exactly the same rules.
+/// The English prompt Check Model is sent with. Action syntax comes from Core's `Command.instructions`.
 public enum Prompt {
     public static let maxInstructions = 6
     public static let maxResults = 20

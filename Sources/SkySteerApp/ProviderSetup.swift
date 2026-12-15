@@ -22,7 +22,7 @@ struct ProviderDraft: Equatable {
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return .failure(.missingModel) }
         guard let apiKey = resolvedKey(environment: environment) else { return .failure(.missingKey) }
-        return .success(ProviderConfig(kind: .openai, model: name, apiKey: apiKey))
+        return .success(ProviderConfig(model: name, apiKey: apiKey))
     }
 }
 

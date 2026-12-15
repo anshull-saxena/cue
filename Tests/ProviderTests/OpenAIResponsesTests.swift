@@ -8,7 +8,7 @@ final class OpenAIResponsesTests: XCTestCase {
     override func tearDown() { TierMemory.reset() }
 
     private func client(_ transport: FakeTransport) throws -> OpenAIResponsesClient {
-        try OpenAIResponsesClient(config: ProviderConfig(kind: .openai, model: "gpt-6.1-terra", apiKey: fakeKey), transport: transport)
+        try OpenAIResponsesClient(config: ProviderConfig(model: "gpt-6.1-terra", apiKey: fakeKey), transport: transport)
     }
 
     func testRequestFormat() async throws {
@@ -134,11 +134,6 @@ final class OpenAIResponsesTests: XCTestCase {
         let offline = FakeTransport(openError: URLError(.notConnectedToInternet))
         let (_, e2) = await collect(try client(offline).stream(sampleRequest()))
         XCTAssertEqual(e2, .network)
-        XCTAssertEqual(ProviderError.timeout.rejection, .timeout)
-        XCTAssertEqual(ProviderError.cancelled.rejection, .cancelled)
-        XCTAssertEqual(ProviderError.unauthorized.rejection, .modelFailed)
-        XCTAssertTrue(ProviderError.rateLimited(retryAfter: nil).isTransient)
-        XCTAssertFalse(ProviderError.unauthorized.isTransient)
     }
 
     func testOversizedReplyIsRejected() async throws {

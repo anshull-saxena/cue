@@ -18,7 +18,7 @@ public final class ResponsesSocket: NSObject, ResponsesChannel, URLSessionWebSoc
 
     public init(apiKey: String, endpoint: URL = ResponsesSocket.endpoint) throws {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw ProviderError.missingKey(.openai) }
+        guard !key.isEmpty else { throw ProviderError.missingKey }
         try OpenAITranscriptionSocket.validate(endpoint)
         super.init()
         var request = URLRequest(url: endpoint)

@@ -23,17 +23,10 @@ final class SequenceTransport: HTTPTransport, @unchecked Sendable {
 }
 
 final class RequestParityTests: XCTestCase {
-    override func setUp() {
-        TierMemory.reset()
-        PrimeThrottle.reset()
-    }
+    override func setUp() { TierMemory.reset() }
+    override func tearDown() { TierMemory.reset() }
 
-    override func tearDown() {
-        TierMemory.reset()
-        PrimeThrottle.reset()
-    }
-
-    private let config = ProviderConfig(kind: .openai, model: "gpt-6.1-terra", apiKey: fakeKey)
+    private let config = ProviderConfig(model: "gpt-6.1-terra", apiKey: fakeKey)
     private let ok = sse("response.output_text.delta", #""delta":"done \"ok\"""#) + sse("response.completed")
     private let tierRefused = #"{"error":{"message":"Unsupported value for service_tier","type":"invalid_request_error","param":"service_tier"}}"#
 
@@ -57,43 +50,6 @@ final class RequestParityTests: XCTestCase {
         let (_, error) = await collect(try OpenAIResponsesClient(config: config, transport: transport).stream(sampleRequest()))
         XCTAssertEqual(error, .badRequest(status: 400))
         XCTAssertEqual(transport.requests.count, 1)
-    }
-
-    func testTierCanBeTurnedOff() async throws {
-        let transport = FakeTransport(chunks: [ok])
-        _ = await collect(try OpenAIResponsesClient(config: config, serviceTier: nil, transport: transport).stream(sampleRequest()))
-        XCTAssertNil(jsonBody(transport.requests.first)["service_tier"])
-        XCTAssertEqual((jsonBody(transport.requests.first)["reasoning"] as? [String: Any])?["effort"] as? String, "low")
-    }
-
-    func testPrimeUsesASyntheticPictureAndTheSameTier() async throws {
-        let transport = FakeTransport(chunks: [ok])
-        let elapsed = await ProviderFactory.prime(config, transport: transport)
-        XCTAssertNotNil(elapsed)
-        let body = jsonBody(transport.requests.first)
-        XCTAssertEqual(body["service_tier"] as? String, "fast")
-        XCTAssertEqual(body["store"] as? Bool, false)
-        let content = ((body["input"] as? [[String: Any]])?.first?["content"] as? [[String: Any]]) ?? []
-        let text = content.first?["text"] as? String ?? ""
-        XCTAssertTrue(text.contains(OpenAIResponsesClient.primeInstruction))
-        XCTAssertTrue(text.contains("1280 x 800 pixels"))
-        let again = await ProviderFactory.prime(config, transport: transport)
-        XCTAssertNil(again, "throttled")
-        XCTAssertEqual(transport.requests.count, 1)
-    }
-
-    func testPrimeSkipsOtherProvidersMissingKeysAndSwallowsErrors() async {
-        let gemini = await ProviderFactory.prime(ProviderConfig(kind: .gemini, model: "g", apiKey: "k"), transport: FakeTransport(chunks: [ok]))
-        XCTAssertNil(gemini)
-        let noKey = await ProviderFactory.prime(ProviderConfig(kind: .openai, model: "gpt-6.1-terra"), transport: FakeTransport(chunks: [ok]))
-        XCTAssertNil(noKey)
-        let failing = await ProviderFactory.prime(config, transport: FakeTransport(json: "{}", status: 401))
-        XCTAssertNil(failing)
-    }
-
-    func testAllClientsShareOneSessionPerTimeout() throws {
-        XCTAssertTrue(URLSessionTransport.shared(timeout: 60) === URLSessionTransport.shared(timeout: 60))
-        XCTAssertFalse(URLSessionTransport.shared(timeout: 60) === URLSessionTransport.shared(timeout: 30))
     }
 
     func testImageEncoding() throws {

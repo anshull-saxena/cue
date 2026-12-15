@@ -21,24 +21,9 @@ public protocol HTTPTransport: Sendable {
 /// (and its key) can never be forwarded to another origin.
 public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     private let session: URLSession
-    private let observer: RedirectBlocker
 
-    private static let cacheLock = NSLock()
-    private static var cache: [TimeInterval: URLSessionTransport] = [:]
-
-    /// One process-wide transport per timeout, so every client (vision check, priming, each new
-    /// session) shares the same URLSession and therefore its open TLS / HTTP/2 connection.
-    public static func shared(timeout: TimeInterval = 60) -> URLSessionTransport {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        if let existing = cache[timeout] { return existing }
-        let made = URLSessionTransport(timeout: timeout)
-        cache[timeout] = made
-        return made
-    }
-
-    /// What the most recently finished request used on the wire, for latency diagnostics.
-    public var lastConnection: ConnectionInfo? { observer.last }
+    /// One process-wide transport, so checking the model again reuses its open TLS / HTTP/2 connection.
+    public static let shared = URLSessionTransport()
 
     public init(timeout: TimeInterval = 60) {
         let configuration = URLSessionConfiguration.ephemeral
@@ -52,8 +37,7 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         configuration.timeoutIntervalForResource = max(timeout * 4, 120)
         configuration.waitsForConnectivity = false
         configuration.httpMaximumConnectionsPerHost = 4
-        observer = RedirectBlocker()
-        session = URLSession(configuration: configuration, delegate: observer, delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
     }
 
     deinit { session.finishTasksAndInvalidate() }
@@ -97,26 +81,8 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     }
 }
 
-/// Wire facts about one finished request. Contains no URL, header or body.
-public struct ConnectionInfo: Sendable, Equatable {
-    public let reused: Bool
-    public let protocolName: String?
-}
-
-final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var lastInfo: ConnectionInfo?
-
-    var last: ConnectionInfo? { lock.lock(); defer { lock.unlock() }; return lastInfo }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        guard let t = metrics.transactionMetrics.last(where: { $0.resourceFetchType == .networkLoad }) ?? metrics.transactionMetrics.last else { return }
-        let info = ConnectionInfo(reused: t.isReusedConnection, protocolName: t.networkProtocolName)
-        lock.lock()
-        lastInfo = info
-        lock.unlock()
-    }
-
+/// Refuses every redirect, so a key or a picture never reaches another origin.
+final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -190,12 +156,12 @@ func makeModelStream(_ work: @escaping @Sendable (StreamBox) async throws -> Voi
     })
 }
 
-/// Builds a JSON POST request. Authentication headers are added by each client.
-func jsonRequest(_ url: URL, body: [String: Any], timeout: TimeInterval, stream: Bool = false) throws -> URLRequest {
+/// Builds a JSON POST request that asks for a stream. The client adds the key.
+func jsonRequest(_ url: URL, body: [String: Any], timeout: TimeInterval = 60) throws -> URLRequest {
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue(stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
     request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     return request
 }

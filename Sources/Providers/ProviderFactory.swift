@@ -3,21 +3,6 @@ import Foundation
 import SkySteerCore
 
 public enum ProviderFactory {
-    /// Builds the client for the provider the user chose. Throws before any network use when the
-    /// configuration is incomplete or unsafe (missing key, plain HTTP to a remote host, ...).
-    public static func make(_ config: ProviderConfig) throws -> any ModelClient {
-        try make(config, transport: nil)
-    }
-
-    public static func make(_ config: ProviderConfig, transport: (any HTTPTransport)?) throws -> any ModelClient {
-        switch config.kind {
-        case .openai: return try OpenAIResponsesClient(config: config, transport: transport)
-        case .gemini: return try GeminiClient(config: config, transport: transport)
-        case .anthropic: return try AnthropicClient(config: config, transport: transport)
-        case .compatible: return try OpenAICompatibleClient(config: config, transport: transport)
-        }
-    }
-
     /// Asks the model for one click on a synthetic picture with a marker at a random place and
     /// checks the syntax and coordinates of the answer. A model that cannot see fails here instead
     /// of clicking blindly later. This is a connection check, not a benchmark.
@@ -25,13 +10,13 @@ public enum ProviderFactory {
         try await checkVision(config, transport: nil)
     }
 
-    public static func checkVision(_ config: ProviderConfig, transport: (any HTTPTransport)?,
+    static func checkVision(_ config: ProviderConfig, transport: (any HTTPTransport)?,
                                    marker: VisionMarker = .random()) async throws {
-        let client = try make(config, transport: transport)
+        let client = try OpenAIResponsesClient(config: config, transport: transport)
         try await checkVision(client: client, marker: marker)
     }
 
-    public static func checkVision(client: any ModelClient, marker: VisionMarker, timeout: TimeInterval = 60) async throws {
+    static func checkVision(client: any ModelClient, marker: VisionMarker, timeout: TimeInterval = 60) async throws {
         let request = marker.request()
         let stream = client.stream(request)
         let reply = try await collectText(stream, timeout: timeout)

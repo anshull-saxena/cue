@@ -4,9 +4,9 @@ import SkySteerCore
 /// Every failure a provider can report. Messages are short English sentences that never contain
 /// the API key, the user's text, or raw server error bodies.
 public enum ProviderError: Error, Equatable, Sendable {
-    case missingKey(ProviderKind)
+    case missingKey
     case invalidConfig(String)
-    /// 401, or a provider-specific "invalid key" answer.
+    /// 401.
     case unauthorized
     /// 403: the key is valid but may not use this model or endpoint.
     case forbidden
@@ -16,7 +16,7 @@ public enum ProviderError: Error, Equatable, Sendable {
     case rateLimited(retryAfter: TimeInterval?)
     /// 429 because the account is out of credit or quota.
     case quotaExceeded
-    /// 5xx, including 529 overloaded.
+    /// 5xx.
     case server(status: Int)
     case httpStatus(Int)
     case redirectRefused
@@ -56,24 +56,6 @@ public enum ProviderError: Error, Equatable, Sendable {
         }
     }
 
-    /// Whether trying again later (without having delivered any action) could succeed.
-    public var isTransient: Bool {
-        switch self {
-        case .rateLimited, .server, .timeout, .network, .streamEnded: return true
-        default: return false
-        }
-    }
-
-    /// The Core rejection that best describes this failure.
-    public var rejection: Rejection {
-        switch self {
-        case .cancelled: return .cancelled
-        case .timeout: return .timeout
-        case .missingKey, .invalidConfig: return .unavailable
-        default: return .modelFailed
-        }
-    }
-
     /// Converts any thrown error into a `ProviderError` without inspecting user content.
     public static func from(_ error: Error, cancelled: Bool = false) -> ProviderError {
         if cancelled { return .cancelled }
@@ -100,14 +82,12 @@ public enum ProviderError: Error, Equatable, Sendable {
         let text = String(decoding: body.prefix(65_536), as: UTF8.self)
         switch status {
         case 401: return .unauthorized
-        case 403: return text.contains("API_KEY_INVALID") ? .unauthorized : .forbidden
+        case 403: return .forbidden
         case 404: return .modelNotFound
         case 408: return .timeout
         case 429:
-            if text.contains("insufficient_quota") || text.contains("credit balance is too low") { return .quotaExceeded }
+            if text.contains("insufficient_quota") { return .quotaExceeded }
             return .rateLimited(retryAfter: headers["retry-after"].flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) })
-        case 400 where text.contains("API_KEY_INVALID") || text.contains("API key not valid"):
-            return .unauthorized
         case 300..<400: return .redirectRefused
         case 400..<500: return .badRequest(status: status)
         case 500..<600: return .server(status: status)
@@ -135,7 +115,7 @@ extension ProviderError {
 extension ProviderError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .missingKey(let kind): return "No API key is set for \(kind.displayName)."
+        case .missingKey: return "No API key is set for OpenAI."
         case .invalidConfig(let why): return why
         case .unauthorized: return "The provider rejected the API key (401)."
         case .forbidden: return "The API key is not allowed to use this model or endpoint (403)."

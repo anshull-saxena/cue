@@ -7,7 +7,7 @@ final class WarmUpTests: XCTestCase {
         let name = "warm-up-\(UUID().uuidString)"
         var sent: [String] = []
         func warm(_ model: String, key: String = "a", at now: TimeInterval) {
-            WarmUp.run(ProviderConfig(kind: .openai, model: model, apiKey: key), now: now) { sent.append(model) }
+            WarmUp.run(ProviderConfig(model: model, apiKey: key), now: now) { sent.append(model) }
         }
         // Check Model, Start Rehearsal, then Type a Task.
         warm(name, at: 100)

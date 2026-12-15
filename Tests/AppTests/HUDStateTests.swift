@@ -179,7 +179,7 @@ final class ProviderDraftTests: XCTestCase {
         draft.key = "  pasted  "
         let config = try draft.config(environment: ["OPENAI_API_KEY": "from-env"]).get()
         XCTAssertEqual(config.apiKey, "pasted")
-        XCTAssertEqual(config.kind, .openai)
+        XCTAssertEqual(config.destinationHost, ProviderDraft.host)
         XCTAssertEqual(config.model, ProviderDraft.defaultModel)
     }
 
