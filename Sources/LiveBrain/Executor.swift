@@ -191,6 +191,8 @@ struct StepContext {
     var onGuard: (Double) -> Void = { _ in }
     /// Real input the latest command sent, also when it was refused halfway. Nil in rehearsal.
     private(set) var posted: (first: Double, count: Int)?
+    /// The newest picture from before the latest command, when that is a left click.
+    private(set) var beforeClick: LiveFrame?
     private let quick = QuickGuard()
 
     init(sink: any InputSink, gate: LiveGate, desktop: LiveDesktop, frames: LiveFrameSource) {
@@ -198,7 +200,7 @@ struct StepContext {
     }
 
     func perform(_ step: Step, _ context: StepContext) async -> Outcome {
-        posted = nil
+        (posted, beforeClick) = (nil, nil)
         do { return try await run(step, context) } catch let refusal as Refusal {
             return .refused(code: refusal.code, message: refusal.message, reason: refusal.reason, changed: refusal.changed)
         } catch let rejection as Rejection {
@@ -271,6 +273,7 @@ struct StepContext {
         let started = nowMs()
         // What had the keyboard before a click, so typing can tell whether the click moved it.
         let before = !dryRun && step.command.isPointer ? desktop.focusedElement() : nil
+        if case .click(_, _, .left) = step.command { beforeClick = frames.latest }
         try await inject(step.command, points, target: target, seen: context.frame, run: context.run)
         if case .wait = step.command {} else { earlyWakes = 0 }
         switch step.command {

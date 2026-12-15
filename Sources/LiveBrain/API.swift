@@ -9,6 +9,8 @@ public struct LiveOptions: Sendable {
     /// Wait after the last input before taking the next frame.
     public var settle = 120.0
     public var maxTurns = 30
+    /// How often a running request is checked against the screen, and how recent a check must be after a wait.
+    /// Slower than the capture on purpose: `LiveScreen` takes up to 30 pictures a second for the look after a click.
     public var fps = 10.0
     public var maxCommandsPerTurn = 6
 

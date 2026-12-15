@@ -87,11 +87,36 @@ public protocol LiveFrameSource: AnyObject, Sendable {
 
 extension LiveFrameSource {
     /// The newest frame once the screen is known up to `time`. Returns nil only when cancelled or no frame ever came.
-    func settled(at time: Double, timeout: Double = 600) async -> LiveFrame? {
+    /// A click whose result is already on the screen does not wait for `time`: one check later, if the picture still holds.
+    func settled(at time: Double, after click: ClickResult? = nil, timeout: Double = 600) async -> LiveFrame? {
+        var result: LiveFrame?
         while checkedAt < time, nowMs() < time + timeout {
+            // Read in this order, so the picture is never older than the check that is said to confirm it.
+            let checked = checkedAt
+            if let click, let now = latest {
+                if let result, checked > result.capturedAt, !now.differsMaterially(from: result) { return now }
+                if result.map(now.differsMaterially(from:)) ?? true { result = click.shows(in: now) ? now : nil }
+            }
             do { try await Task.sleep(nanoseconds: 5_000_000) } catch { return nil }
         }
         return latest
+    }
+}
+
+/// What tells a click that has done something from one that has not yet. Only a picture taken after the click counts, and
+/// only when both the clicked spot and something away from it changed: a button that just looks pressed is no result.
+struct ClickResult {
+    let before: LiveFrame, pixel: CGPoint, at: Double
+
+    func shows(in now: LiveFrame) -> Bool {
+        guard now.id != before.id, now.capturedAt > at, now.geometry == before.geometry,
+              let spot = QuickGuard.changedFraction(before, now, at: pixel), spot > QuickGuard.maxChangedFraction,
+              now.signature.count == Signature.columns * Signature.rows, before.signature.count == now.signature.count else { return false }
+        let column = Int(pixel.x) * Signature.columns / max(1, now.width), row = Int(pixel.y) * Signature.rows / max(1, now.height)
+        let away = now.signature.indices.filter {
+            abs($0 % Signature.columns - column) > 3 || abs($0 / Signature.columns - row) > 1
+        }
+        return away.reduce(0) { $0 + (abs(Int(now.signature[$1]) - Int(before.signature[$1])) > 12 ? 1 : 0) } >= 6
     }
 }
 
@@ -99,6 +124,8 @@ extension LiveFrameSource {
 struct Pacing {
     /// When the last real input ended, and the last wait.
     var input: Double?, wait: Double?
+    /// Set only when a single left click was all the turn did.
+    var click: ClickResult?
 
     /// Input needs `settle` ms to show its effect. A wait has no effect of its own, and it already watched the
     /// screen, so any check within the last frame interval will do. Input before a short wait still gets its full time.
@@ -127,7 +154,8 @@ struct FocusReturn {
     }
 }
 
-/// Main display at up to 10 frames a second, long edge 1280, without the pointer or SkySteer's own windows.
+/// Main display at up to 30 frames a second, so the result of a click is seen soon after it is drawn. Long edge 1280,
+/// without the pointer or SkySteer's own windows.
 public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var newest: LiveFrame?
@@ -143,7 +171,7 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
     public var latest: LiveFrame? { lock.withLock { newest } }
     public var checkedAt: Double { lock.withLock { checked } }
 
-    public func start(longEdge: CGFloat = 1280, fps: Int32 = 10) async throws {
+    public func start(longEdge: CGFloat = 1280, fps: Int32 = 30) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
             throw Rejection.displayChanged

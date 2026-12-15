@@ -122,4 +122,72 @@ import SkySteerCore
         XCTAssertTrue(sink.all.isEmpty)
         XCTAssertEqual(events.events.last?.reason, .takeover)
     }
+
+    // MARK: A click whose result is already there
+
+    private nonisolated static let calm = [UInt8](repeating: 100, count: 2560), far = [UInt8](repeating: 200, count: 40) + calm.dropFirst(40)
+    private nonisolated static let near = calm.indices.map { abs($0 % 64 - 32) <= 3 && abs($0 / 64 - 20) <= 1 ? UInt8(200) : 100 }
+    private nonisolated static let spot = CGRect(x: 80, y: 45, width: 40, height: 30)
+
+    private nonisolated static func picture(_ id: Int, at: Double, spot changed: Bool, _ signature: [UInt8]) -> LiveFrame {
+        let frame = makeFrame(id: id, mark: changed ? spot : nil, signature: signature)
+        return LiveFrame(id: id, jpeg: frame.jpeg, geometry: frame.geometry, capturedAt: at, signature: signature, pixels: frame.pixels,
+                         width: frame.width, height: frame.height)
+    }
+
+    func testOnlyANewPictureWithTheSpotAndSomethingElseChangedIsAResult() {
+        let click = ClickResult(before: Self.picture(1, at: 90, spot: false, Self.calm), pixel: CGPoint(x: 100, y: 60), at: 100)
+        func shows(_ id: Int, _ at: Double, _ spot: Bool, _ signature: [UInt8]) -> Bool { click.shows(in: Self.picture(id, at: at, spot: spot, signature)) }
+        XCTAssertTrue(shows(2, 110, true, Self.far))
+        XCTAssertFalse(shows(2, 100, true, Self.far), "from before the click")
+        XCTAssertFalse(shows(1, 110, true, Self.far), "the same picture")
+        XCTAssertFalse(shows(2, 110, true, Self.near), "a button that looks pressed")
+        XCTAssertFalse(shows(2, 110, false, Self.far), "something else moved")
+        XCTAssertFalse(shows(2, 110, false, Self.calm))
+    }
+
+    /// The capture as the brain sees it: what a click does is drawn 20 ms later, then every check says nothing moved.
+    private final class Reacting: LiveFrameSource, InputSink, @unchecked Sendable {
+        let isDryRun = false, changes: Bool
+        private let lock = NSLock()
+        private var clicked: [Double] = []
+        init(changes: Bool) { self.changes = changes }
+        var clicks: [Double] { lock.withLock { clicked } }
+        func perform(_ action: InputAction) throws { if case .click = action { lock.withLock { clicked.append(nowMs()) } } }
+        var checkedAt: Double { nowMs() }
+        var latest: LiveFrame? {
+            let drawn = clicks.first.map { $0 + 20 } ?? .infinity
+            return changes && nowMs() >= drawn ? PacingTests.picture(2, at: drawn, spot: true, PacingTests.far)
+                : PacingTests.picture(1, at: 1, spot: false, PacingTests.calm)
+        }
+    }
+
+    private func gap(changes: Bool, _ lines: [String]) async -> Double {
+        let screen = Reacting(changes: changes), requests = Requests(), events = Collector()
+        let brain = LiveBrain(options: options, key: "k", frames: screen, desktop: FakeDesktop(), sink: screen, log: nil,
+                              confirm: { _ in false }, onEvent: { events.add($0) }, reader: { _, _, first, line in
+            let call = requests.add(Request(at: nowMs(), frame: screen.latest!.id, checked: 0))
+            first()
+            for text in call == 1 ? lines : ["done"] { line(text) }
+        })
+        brain.start()
+        brain.submit("Open it")
+        _ = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertEqual(requests.all.count, 2)
+        XCTAssertEqual(screen.clicks.count, lines.filter { $0.hasPrefix("click") }.count, "no click is repeated")
+        return requests.all[1].at - screen.clicks.last!
+    }
+
+    func testAVisibleResultIsUsedAtOnceAndAnUnchangedScreenKeepsItsFullTime() async {
+        let early = await gap(changes: true, ["click 100 60"])
+        XCTAssertGreaterThanOrEqual(early, 20)
+        XCTAssertLessThan(early, options.settle)
+        // Every check here says the screen is current, which alone is no result.
+        let unchanged = await gap(changes: false, ["click 100 60"])
+        XCTAssertGreaterThanOrEqual(unchanged, options.settle)
+        let waited = await gap(changes: true, ["click 100 60", "wait 10"])
+        XCTAssertGreaterThanOrEqual(waited, options.settle - 1)
+        let several = await gap(changes: false, ["key tab", "click 100 60"])
+        XCTAssertGreaterThanOrEqual(several, options.settle)
+    }
 }

@@ -353,7 +353,7 @@ public struct Sent: Sendable {
         // A task starts from the text of earlier ones, never from their pictures.
         (chain, socketFailed) = (nil, false)
         history = Array(history.suffix(30))
-        var lookAt: Double?, first = true
+        var lookAt: Double?, click: ClickResult?, first = true
         for _ in 0..<options.maxTurns {
             try Task.checkCancellation()
             var frame: LiveFrame?
@@ -362,7 +362,7 @@ public struct Sent: Sendable {
             repeat {
                 while mustHold { try await Task.sleep(nanoseconds: 10_000_000) }
                 if stopRequested { break }
-                frame = if let lookAt { await frames.settled(at: lookAt) } else { frames.latest }
+                frame = if let lookAt { await frames.settled(at: lookAt, after: click) } else { frames.latest }
             } while mustHold
             if stopRequested { break }
             guard let frame else { throw Rejection.streamStalled }
@@ -374,6 +374,7 @@ public struct Sent: Sendable {
             takeWords(first: first)
             first = false
             let result = try await turn(frame)
+            click = result.pacing.click
             lookAt = result.pacing.lookAt(settle: options.settle, interval: 1000 / max(1, options.fps))
             // Until the sentence ends there is nothing more to do, unless the screen changed under the plan.
             if !result.cut {
@@ -548,9 +549,15 @@ public struct Sent: Sendable {
                                               : outcome.forModel))
             commands += 1
             screenReplans = 0
-            if outcome.ran, step.name == "wait" { pacing.wait = nowMs() }
+            if outcome.ran, step.name == "wait" { (pacing.wait, pacing.click) = (nowMs(), nil) }
             // Text that was only partly typed changed the screen too.
-            else if outcome.ran || executor.posted != nil { pacing.input = nowMs() }
+            else if outcome.ran || executor.posted != nil {
+                let now = nowMs(), isOnly = commands == 1 && outcome.ran, pixel = step.coordinates.first
+                pacing.click = isOnly ? executor.beforeClick.flatMap { before in
+                    pixel.map { ClickResult(before: before, pixel: CGPoint(x: $0.0, y: $0.1), at: now) }
+                } : nil
+                pacing.input = now
+            }
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
             if !outcome.ran || wokeEarly || finished { break }
         } } catch { lost = error }
