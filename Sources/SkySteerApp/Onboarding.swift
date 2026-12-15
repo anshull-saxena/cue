@@ -67,7 +67,7 @@ struct ConnectView: View {
         }
         .formStyle(.grouped)
         .frame(width: 480)
-        .frame(minHeight: 400, idealHeight: 560)
+        .frame(minHeight: 560)
         .onAppear { keyFocused = model.draft.key.isEmpty && !usesEnvironmentKey }
         .task {
             // Look without prompting; asking happens only when the user presses Allow.

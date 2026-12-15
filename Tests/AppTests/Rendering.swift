@@ -18,3 +18,19 @@ func render(_ view: some View, size: CGSize? = nil, dark: Bool = false, name: St
     }
     return host.frame.size
 }
+
+/// A window that believes it has the keyboard, without being shown. Waits for the view to focus a text field.
+@MainActor func focusedEditor(of view: some View) throws -> (window: NSWindow, editor: NSTextView) {
+    let window = KeyWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(rootView: view)
+    window.contentView?.layoutSubtreeIfNeeded()
+    let limit = Date().addingTimeInterval(2)
+    while !(window.firstResponder is NSTextView), Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    XCTAssertFalse(window.isVisible)
+    return (window, try XCTUnwrap(window.firstResponder as? NSTextView))
+}
+
+private final class KeyWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}

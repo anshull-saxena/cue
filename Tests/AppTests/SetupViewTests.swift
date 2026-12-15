@@ -43,4 +43,10 @@ import XCTest
         XCTAssertEqual(backend.visionCalls, 0)
         XCTAssertTrue(backend.primedModels.isEmpty)
     }
+
+    func testTheKeyFieldIsReadyForPaste() throws {
+        let setup = try focusedEditor(of: ConnectView(model: AppModel(backend: FakeBackend()), start: {}))
+        XCTAssertTrue(setup.editor.delegate is NSSecureTextField)
+        XCTAssertEqual(setup.window.contentLayoutRect.size, CGSize(width: 480, height: 560))
+    }
 }
