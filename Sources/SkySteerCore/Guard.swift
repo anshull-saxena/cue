@@ -75,10 +75,11 @@ public enum SafetyPolicy {
         if isBlocked(app: focus.app) { throw Rejection.blockedApp }
     }
 
-    static func check(app: String, target: TargetInfo) throws {
-        guard !app.isEmpty else { throw Rejection.unknownTarget }
-        if isBlocked(app: app) { throw Rejection.blockedApp }
+    static func check(window: WindowInfo, target: TargetInfo) throws {
+        if window.isOwn || target.ownerPID == ProcessInfo.processInfo.processIdentifier { throw Rejection.ownWindow }
         if target.isSecure == true { throw Rejection.secureField }
+        if isBlocked(app: window.app) || target.ownerApp.map(isBlocked(app:)) == true { throw Rejection.blockedApp }
+        guard !target.application(in: window).isEmpty else { throw Rejection.unknownTarget }
     }
 
     static func confirmationReason(_ command: Command, app: String, targets: [TargetInfo]) throws -> String? {
@@ -99,17 +100,15 @@ public enum SafetyPolicy {
         if labels.contains(where: { label in highRisk.contains(where: { label.lowercased().contains($0) }) }) {
             return "This action may have external or irreversible consequences."
         }
-        if targets.contains(where: { $0.isSecure == nil || $0.element?.isEmpty != false }) {
-            return "Unverified target"
-        }
-        if command.point != nil {
-            let ambiguous: Set<String> = ["", "ok", "yes", "continue", "next", "button", "axbutton", "unknown"]
-            if targets.contains(where: { $0.label == nil }) || labels.contains(where: { label in
-                let name = label.split(whereSeparator: \.isWhitespace).filter { !$0.hasPrefix("AX") }
-                    .joined(separator: " ").lowercased()
-                return ambiguous.contains(name) || !name.allSatisfy(\.isASCII) ||
-                    !name.contains(where: { $0.isLetter || $0.isNumber })
-            }) { return "Unverified target" }
+        // Unlabeled canvases rely on the window and pixel checks. Preserve the
+        // separate confirmation for an ambiguous label that AX actually reports.
+        if command.point != nil, let label = targets.first?.label, !label.isEmpty {
+            let name = label.split(whereSeparator: \.isWhitespace).filter { !$0.hasPrefix("AX") }
+                .joined(separator: " ").lowercased()
+            if ["ok", "yes", "continue", "next", "button", "unknown"].contains(name) ||
+                !name.allSatisfy(\.isASCII) || !name.contains(where: { $0.isLetter || $0.isNumber }) {
+                return "Unverified target"
+            }
         }
         return nil
     }

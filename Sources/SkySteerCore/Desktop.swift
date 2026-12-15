@@ -14,13 +14,16 @@ public struct WindowInfo: Equatable, Sendable {
     public var bounds: CGRect
     public var isOwn: Bool
     public var pid: Int32?
+    public var isMenuBar: Bool
 
-    public init(id: Int, app: String, bounds: CGRect, isOwn: Bool = false, pid: Int32? = nil) {
+    public init(id: Int, app: String, bounds: CGRect, isOwn: Bool = false, pid: Int32? = nil,
+                isMenuBar: Bool = false) {
         self.id = id
         self.app = app
         self.bounds = bounds
         self.isOwn = isOwn
         self.pid = pid
+        self.isMenuBar = isMenuBar
     }
 }
 
@@ -44,11 +47,19 @@ public struct TargetInfo: Equatable, Sendable {
     public let label: String?
     public let isSecure: Bool?
     public let element: String?
+    public let ownerPID: Int32?
+    public let ownerApp: String?
 
-    public init(label: String?, isSecure: Bool?, element: String?) {
+    public init(label: String?, isSecure: Bool?, element: String?, ownerPID: Int32? = nil, ownerApp: String? = nil) {
+        self.ownerPID = ownerPID
+        self.ownerApp = ownerApp
         self.label = label
         self.isSecure = isSecure
         self.element = element
+    }
+
+    func application(in window: WindowInfo) -> String {
+        window.isMenuBar ? window.app : (ownerApp ?? window.app)
     }
 }
 

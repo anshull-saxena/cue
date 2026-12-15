@@ -57,11 +57,12 @@ public struct LabEvent: Sendable {
     public let reason: Rejection?
     public let ms: Double?
     public let changed: Double?
+    public let typeLength: Int?
     public let note: String?
 
     public init(_ kind: Kind, at: TimeInterval = labNow(), run: Int, turn: Int = 0, frameID: Int? = nil,
                 verb: String? = nil, reason: Rejection? = nil, ms: Double? = nil, changed: Double? = nil,
-                note: String? = nil) {
+                typeLength: Int? = nil, note: String? = nil) {
         self.kind = kind
         self.at = at
         self.run = run
@@ -71,6 +72,7 @@ public struct LabEvent: Sendable {
         self.reason = reason
         self.ms = ms
         self.changed = changed
+        self.typeLength = verb == "type" ? typeLength : nil
         self.note = note
     }
 }
@@ -85,11 +87,13 @@ public struct TimingRecord: Encodable, Sendable {
     public let tMS: Double
     public let ms: Double?
     public let changed: Double?
+    public let typeLength: Int?
 
     enum CodingKeys: String, CodingKey {
         case kind, run, turn, verb, reason, ms, changed
         case tMS = "t_ms"
         case frameID = "frame_id"
+        case typeLength = "type_length"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -103,6 +107,7 @@ public struct TimingRecord: Encodable, Sendable {
         try fields.encode(tMS, forKey: .tMS)
         try fields.encode(ms, forKey: .ms)
         try fields.encode(changed, forKey: .changed)
+        try fields.encodeIfPresent(typeLength, forKey: .typeLength)
     }
 
     public init(event: LabEvent, since: TimeInterval) {
@@ -115,5 +120,6 @@ public struct TimingRecord: Encodable, Sendable {
         tMS = (event.at - since) * 1000
         ms = event.ms
         changed = event.changed
+        typeLength = event.typeLength
     }
 }

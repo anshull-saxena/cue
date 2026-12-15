@@ -198,7 +198,8 @@ public final class Session: @unchecked Sendable {
         let run: Int
         let request: TurnRequest
         let start = labNow()
-        var verb: String?
+        var command: Command?
+        var verb: String? { command?.verb }
         var posted = false
         var since: TimeInterval = 0
     }
@@ -223,7 +224,7 @@ public final class Session: @unchecked Sendable {
             do {
                 observation = try await observe(since: since)
             } catch {
-                reject(error, run: run, turn: number, verb: nil)
+                reject(error, run: run, turn: number, command: nil)
                 finish(run, reason: error as? Rejection ?? .streamStalled)
                 return
             }
@@ -240,7 +241,7 @@ public final class Session: @unchecked Sendable {
                 since = max(labNow(), batch.since)
             } catch {
                 guard !Task.isCancelled, gate.isCurrent(run) else { return }
-                let reason = reject(error, run: run, turn: number, verb: batch.verb)
+                let reason = reject(error, run: run, turn: number, command: batch.command)
                 guard reason.isStale || reason == .outOfBounds || reason == .invalid else {
                     finish(run, reason: reason)
                     return
@@ -258,11 +259,12 @@ public final class Session: @unchecked Sendable {
     }
 
     @discardableResult
-    private func reject(_ error: Error, run: Int, turn: Int, verb: String?) -> Rejection {
+    private func reject(_ error: Error, run: Int, turn: Int, command: Command?) -> Rejection {
         let change = error as? TargetChange
         let reason = change?.reason ?? (error as? Rejection) ?? .modelFailed
         emit(LabEvent(.rejected, run: run, turn: turn, frameID: change?.frameID ?? source.latestFrame()?.id,
-                      verb: verb, reason: reason, changed: change?.fraction, note: reason.text))
+                      verb: command?.verb, reason: reason, changed: change?.fraction,
+                      typeLength: command?.typeLength, note: reason.text))
         return reason
     }
 
@@ -304,16 +306,16 @@ public final class Session: @unchecked Sendable {
     }
 
     private func perform(_ line: String, batch: inout Batch) async throws -> Step {
-        batch.verb = nil
+        batch.command = nil
         guard case .success(let command) = CommandParser.parse(line) else { throw Rejection.invalid }
         let run = batch.run, turn = batch.request.turn
         let observation = batch.request.observation
         let frameID = observation.frame.id
         let verb = command.verb
-        batch.verb = verb
+        batch.command = command
         try await gate.waitUntilOpen(run)
         emit(LabEvent(.command, run: run, turn: turn, frameID: frameID, verb: verb,
-                      ms: (labNow() - batch.start) * 1000))
+                      ms: (labNow() - batch.start) * 1000, typeLength: command.typeLength))
         try Task.checkCancellation()
         switch command {
         case .done(let result): return .finished(result)

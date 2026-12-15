@@ -143,7 +143,10 @@ struct LiveCallbacks {
         try await capture.start()
         let sink: any InputSink = request.execute ? EventSink() : GhostSink(onGhost: callbacks.onGhost)
         let session = Session(source: capture, sink: sink, model: model,
-                              confirm: callbacks.confirm, onEvent: callbacks.onEvent)
+                              confirm: callbacks.confirm, onEvent: { event in
+                                  capture.record(event)
+                                  callbacks.onEvent(event)
+                              })
         var takeover: Takeover?
         if request.execute {
             // No real input until the takeover monitor is listening.
