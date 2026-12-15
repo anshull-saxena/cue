@@ -81,7 +81,7 @@ public struct OpenAIResponsesClient: ModelClient {
         return r
     }
 
-    /// Same shape as livecu's Responses request: stream, no storage, low effort, fast tier,
+    /// Request shape: stream, no storage, low effort, fast tier,
     /// one screenshot at frame size with `detail: high`.
     func body(_ request: TurnRequest) throws -> [String: Any] {
         let image = try ImageEncoder.base64JPEG(request.observation.frame)

@@ -23,7 +23,7 @@ final class OpenAIResponsesTests: XCTestCase {
         XCTAssertEqual(body["model"] as? String, "gpt-6.1-terra")
         XCTAssertEqual(body["stream"] as? Bool, true)
         XCTAssertEqual(body["store"] as? Bool, false)
-        XCTAssertEqual(body["service_tier"] as? String, "fast", "same tier as livecu")
+        XCTAssertEqual(body["service_tier"] as? String, "fast")
         XCTAssertEqual((body["reasoning"] as? [String: Any])?["effort"] as? String, "low")
         XCTAssertTrue((body["instructions"] as? String ?? "").contains(Command.instructions))
         XCTAssertFalse((body["instructions"] as? String ?? "").contains("exactly one command"))

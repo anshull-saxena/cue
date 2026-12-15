@@ -12,10 +12,12 @@ public struct EnergyVAD: Sendable {
     /// Quiet must last this long before speech counts as paused.
     public var pauseAfter: TimeInterval
     public private(set) var speaking = false
+    /// How long it has been quiet inside the current stretch of speech; 0 when not speaking.
+    public var quietFor: TimeInterval { speaking ? quiet : 0 }
     private var loud: TimeInterval = 0
     private var quiet: TimeInterval = 0
 
-    public init(threshold: Double = 0.012, startAfter: TimeInterval = 0.12, pauseAfter: TimeInterval = 0.45) {
+    public init(threshold: Double = 0.012, startAfter: TimeInterval = 0.12, pauseAfter: TimeInterval = 0.3) {
         self.threshold = threshold
         self.startAfter = startAfter
         self.pauseAfter = pauseAfter
@@ -70,11 +72,23 @@ public struct EnergyVAD: Sendable {
 public enum StopWords {
     public static let phrases: Set<String> = ["stop", "stop now", "stop it", "cancel", "cancel that", "abort", "pause"]
 
-    /// Lowercases, folds punctuation to spaces and collapses whitespace.
+    /// Lowercases, folds punctuation to spaces and collapses whitespace. For stop words only.
     public static func normalize(_ text: String) -> String {
-        let folded = text.lowercased().unicodeScalars.map { CharacterSet.letters.contains($0) ? Character($0) : " " }
+        let folded = text.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
         return String(folded).split(separator: " ").joined(separator: " ")
     }
 
     public static func matches(_ text: String) -> Bool { phrases.contains(normalize(text)) }
+}
+
+/// Compares the live transcript a plan started on with a later one. Only spacing, the capital of the first
+/// letter and a closing period or comma may differ; digits, signs and case can change what gets typed.
+public enum Transcript {
+    public static func isSame(_ a: String, _ b: String) -> Bool { key(a) == key(b) }
+
+    static func key(_ text: String) -> String {
+        var words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        while let last = words.last, ".,\u{2026}".contains(last) { words.removeLast() }
+        return words.prefix(1).lowercased() + words.dropFirst()
+    }
 }

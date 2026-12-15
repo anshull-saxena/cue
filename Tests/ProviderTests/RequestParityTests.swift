@@ -96,7 +96,7 @@ final class RequestParityTests: XCTestCase {
         XCTAssertFalse(URLSessionTransport.shared(timeout: 60) === URLSessionTransport.shared(timeout: 30))
     }
 
-    func testImageEncodingMatchesLivecu() throws {
+    func testImageEncoding() throws {
         let frame = VisionMarker(width: 1280, height: 800, center: CGPoint(x: 640, y: 400)).frame()
         let small = try ImageEncoder.jpeg(frame)
         let old = try ImageEncoder.jpeg(frame, quality: 0.82)

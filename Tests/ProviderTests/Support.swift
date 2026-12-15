@@ -213,11 +213,13 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
     var calls: [Call] { lock.lock(); defer { lock.unlock() }; return callsStorage }
     var speechTicket: Int { lock.lock(); defer { lock.unlock() }; return ticket }
 
-    func holdForSpeech() {
+    func holdForSpeech(ticket: Int?) -> Int? {
         lock.lock()
         defer { lock.unlock() }
-        ticket += 1
+        if let ticket, ticket != self.ticket { return nil }
+        self.ticket += 1
         callsStorage.append(.hold)
+        return self.ticket
     }
 
     func prepare(_ text: String, ticket: Int?) -> Int? {
