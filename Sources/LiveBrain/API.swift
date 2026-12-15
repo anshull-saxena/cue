@@ -114,6 +114,8 @@ struct LiveReply {
     private(set) var hasOutput = false
     private(set) var lines = 0
     private(set) var id: String?
+    /// The message and the part of it that the latest text belongs to, and whether the server called it complete.
+    private var source: (item: String?, part: Int?), isWhole = false
 
     /// True when the reply is complete. Throws when it failed or was cut off.
     mutating func take(_ event: [String: Any], log: LiveRunLog?, onFirst: () -> Void, onLine: (String) -> Void) throws -> Bool {
@@ -125,12 +127,24 @@ struct LiveReply {
         switch event["type"] as? String {
         case "response.created": log?.write("request_accepted")
         case "response.output_text.delta":
+            let next = (item: event["item_id"] as? String, part: event["content_index"] as? Int)
+            if next != source {
+                // The rest of a line never comes from another message: half a command must not be completed by accident.
+                let rest = assembler.flush()
+                guard rest.isEmpty || isWhole else { throw ProviderError.invalidResponse("text") }
+                hand(rest)
+            }
+            (source, isWhole) = (next, false)
             if !hasOutput {
                 log?.write("first_output")
                 onFirst()
                 hasOutput = true
             }
             hand(assembler.push(event["delta"] as? String ?? ""))
+        case "response.output_item.done":
+            guard let item = event["item"] as? [String: Any], item["type"] as? String == "message" else { break }
+            if item["status"] as? String == "incomplete" { throw ProviderError.streamEnded }
+            isWhole = item["status"] as? String == "completed" && item["id"] as? String == source.item
         case "response.completed":
             hand(assembler.flush())
             id = response?["id"] as? String

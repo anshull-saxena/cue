@@ -120,6 +120,117 @@ import SkySteerCore
         XCTAssertEqual(server.requests.count, 15)
     }
 
+    // MARK: The last line, which has no newline
+
+    func testItWaitsForTheEndOfTheReplyAndRunsOnce() async throws {
+        let brain = try start { request, _ in
+            guard request.number == 1 else { return request.answer(["done"]) }
+            request.begin()
+            request.say("click 100 60")
+            request.endText()
+        }
+        brain.submit("Open the report")
+        _ = await waitUntil { self.server.requests.count == 1 }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        server.requests[0].end()
+        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
+        XCTAssertEqual(server.requests[1].body["previous_response_id"] as? String, "resp-1")
+    }
+
+    func testALineOfAMessageThatWasCutOffNeverRuns() async throws {
+        let brain = try start { request, _ in
+            request.begin()
+            request.say("click 10")
+            request.say("0 6")
+            request.endText("incomplete")
+            request.fail(500, "server_error")
+        }
+        await run(brain, "Open the report")
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(events.events.last?.kind, .failed)
+    }
+
+    func testALineNobodyCalledCompleteIsNotRunWhenTheConnectionDrops() async throws {
+        let brain = try start { request, server in
+            request.begin()
+            request.say("click 100 60")
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { server.drop() }
+        }
+        await run(brain, "Open the report")
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(events.events.last?.kind, .failed)
+        XCTAssertEqual(server.requests.count, 1)
+    }
+
+    /// Every way a reply can end or go on elsewhere in the middle of a line. None of them may run that line.
+    func testHalfALineIsNeverCompletedByAnotherMessage() async throws {
+        let cases: [(String, @Sendable (FakeServer.Request) -> Void)] = [
+            ("another message", { $0.say("click 10", item: "a"); $0.add("b"); $0.say("0 60\n", item: "b") }),
+            ("another part", { $0.say("click 10", item: "a"); $0.say("0 60\n", item: "a", part: 1) }),
+            ("cut off, then another", { $0.say("click 10", item: "a"); $0.endText("incomplete", item: "a"); $0.say("0 60\n", item: "b") }),
+            ("cut off, then a normal end", { $0.say("click 100 60", item: "a"); $0.endText("incomplete", item: "a"); $0.end() }),
+            ("the end of some other message", { $0.say("click 100 60", item: "a"); $0.endText(item: "b"); $0.fail(500, "server_error") }),
+            ("no status", { $0.say("click 100 60", item: "a"); $0.endText(nil, item: "a"); $0.fail(500, "server_error") }),
+        ]
+        for (name, reply) in cases {
+            server = FakeServer()
+            let brain = try start { request, _ in request.begin(); reply(request) }
+            await run(brain, "Open the report")
+            XCTAssertTrue(sink.actions.isEmpty, name)
+            XCTAssertEqual(events.events.last?.kind, .failed, name)
+            XCTAssertEqual(server.requests.count, 1, name)
+            brain.shutdown()
+        }
+    }
+
+    /// A finished first message does not mean the reply is over: a changed screen and a stop still void what follows.
+    func testAfterTheFirstOfTwoMessagesAChangedScreenOrAStopStillCancels() async throws {
+        for stops in [false, true] {
+            server = FakeServer()
+            let already = sink.actions.count
+            frames.latest = makeFrame(id: 1, signature: Self.calm)
+            let brain = try start { request, _ in
+                guard request.number == 1 else { return request.answer(["done"]) }
+                request.begin()
+                request.say("click 100 60", item: "a")
+                request.endText(item: "a")
+                request.say("click 4", item: "b")
+            }
+            brain.submit("Open the report")
+            _ = await waitUntil { self.sink.actions.count == already + 1 }
+            if stops { brain.stopTask() } else {
+                frames.latest = makeFrame(id: 2, signature: Self.changed)
+                _ = await waitUntil { self.server.requests.count == 2 }
+                XCTAssertEqual(server.requests.count, 2)
+                XCTAssertNil(server.requests.last?.body["previous_response_id"])
+            }
+            server.requests[0].say("0 20\n", item: "b")
+            server.requests[0].endText(item: "b")
+            server.requests[0].end()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            XCTAssertEqual(sink.actions.count, already + 1, "stops: \(stops)")
+            brain.shutdown()
+        }
+    }
+
+    func testTwoWholeMessagesRunInOrder() async throws {
+        let brain = try start { request, _ in
+            guard request.number == 1 else { return request.answer(["done"]) }
+            request.begin()
+            for (item, line) in [("a", "click 100 60"), ("b", "click 40 20")] {
+                request.add(item)
+                request.say(line, item: item)
+                request.endText(item: item)
+            }
+            request.end()
+        }
+        await run(brain, "Open both")
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1), .click(CGPoint(x: 40, y: 20), count: 1)])
+        XCTAssertEqual(server.requests[1].body["previous_response_id"] as? String, "resp-1")
+    }
+
     // MARK: Corrections, takeover, a changed screen
 
     func testACorrectionAbandonsTheOldReplyAndItsLateLines() async throws {
@@ -395,7 +506,15 @@ final class FakeServer: @unchecked Sendable {
             channel.push(event.merging(["stream_id": lane]) { $1 })
         }
         func begin() { push(["type": "response.created", "response": ["id": "resp-\(number)"]]) }
-        func say(_ text: String) { push(["type": "response.output_text.delta", "delta": text]) }
+        func say(_ text: String, item: String = "msg", part: Int = 0) {
+            push(["type": "response.output_text.delta", "delta": text, "item_id": item, "content_index": part])
+        }
+        func add(_ item: String) { push(["type": "response.output_item.added", "item": ["type": "message", "id": item]]) }
+        func endText(_ status: String? = "completed", item: String = "msg") {
+            var fields = ["type": "message", "id": item]
+            fields["status"] = status
+            push(["type": "response.output_item.done", "item": fields])
+        }
         func end() {
             push(["type": "response.completed", "response": [
                 "id": "resp-\(number)", "service_tier": "fast",
@@ -404,6 +523,7 @@ final class FakeServer: @unchecked Sendable {
         func answer(_ lines: [String]) {
             begin()
             say(lines.joined(separator: "\n"))
+            endText()
             end()
         }
         func fail(_ status: Int, _ code: String, param: String = "") {
