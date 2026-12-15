@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Native macOS menu-bar app (`SkySteerApp`) with Connect OpenAI setup, Rehearsal ghost-cursor previews, explicit two-step Execute activation, approval panel, floating status capsule, and Task History viewer.
 - Local packaging and trial scripts (`Scripts/package.sh`, `Scripts/try.sh`) with automatic local/Apple certificate detection, ad-hoc fallback, and `--skip-cli` compatibility.
 - Open-source documentation and GitHub templates (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, and `.github/` issue and pull request templates).
+- **Execute speed** under **Model** in setup. **Standard** stays the default. **Quick** sends `reasoning.effort` as `none` in Execute tasks only, and may make more mistakes on complex tasks.
 
 ### Changed
 

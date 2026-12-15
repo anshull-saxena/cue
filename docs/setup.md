@@ -9,6 +9,17 @@ This guide covers everyday controls, keeping macOS permissions across rebuilds, 
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **Settings… → End Session** to stop screen capture. **Stop** interrupts an active task while keeping the session open.
 - **Switch modes:** Choose **Execute… → Turn On Execute** in the floating panel to enable real input, and **Back to Rehearsal** to return to previews.
 
+## Execute speed
+
+Open **Model** in **Connect OpenAI** to choose how much the model reasons during Execute tasks. The setting changes one request field, `reasoning.effort`.
+
+- **Standard** is the default and sends `low`.
+- **Quick** sends `none`, so the model skips reasoning. It may make more mistakes on complex tasks, and some models don’t support it. If that happens, go back to **Standard**.
+
+Only Execute tasks use this setting. Rehearsal, **Check Model**, and warm-up requests always send `low`, so passing **Check Model** does not show that a model supports **Quick**. The service tier, screenshot quality, context, and every safety check stay the same.
+
+Switching ends a running session, so choose **Start Rehearsal** and then **Execute…** again. If **Check Model** already passed for the same key and model, the result still counts. Changing the model name or quitting SkySteer returns to **Standard**.
+
 ## Keeping permissions across rebuilds
 
 Quickstart passes `CODESIGN_IDENTITY=-` (ad-hoc signing) so local builds do not automatically sign with an existing `Apple Development` or `Developer ID Application` certificate in your keychain (such as a work or company certificate). Because ad-hoc signing changes the bundle’s code hash on every rebuild, macOS may ask for Privacy & Security permissions again after you rebuild.

@@ -68,6 +68,7 @@ permissions, change security settings, or enable Execute.
 | Respond to an approval prompt | Choose **Allow Once** (`⌘Return`) or **Deny** (`Esc`). Plain `Return` never approves, and unanswered prompts expire after 30 s. Press **Esc** twice within 0.6 s to take over. |
 | Retry a paused task | **Resume** resubmits the instruction and may repeat earlier steps. |
 | Return to previews | Choose **Back to Rehearsal**. |
+| Try faster replies | In **Settings…**, open **Model** and set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
 ## Cost and privacy
 
