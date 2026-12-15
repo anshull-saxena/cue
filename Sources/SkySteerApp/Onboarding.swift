@@ -90,9 +90,7 @@ struct ConnectView: View {
         .frame(minHeight: 560)
         .task {
             // Look without prompting; asking happens only when the user presses Allow.
-            for permission in Permission.allCases where model.permissions[permission] == nil {
-                await model.check(permission, request: false)
-            }
+            await model.refreshPermissions()
         }
     }
 

@@ -94,6 +94,18 @@ import SkySteerCore
         XCTAssertEqual(backend.runs[0].submits, [])
     }
 
+    func testReturningToSettingsLooksAtPermissionsAgainWithoutPrompting() async {
+        let backend = FakeBackend()
+        let model = AppModel(backend: backend), delegate = makeDelegate(model, welcomed: true)
+        delegate.showLaunchWindow()
+        await drainMain()
+        backend.grants[.accessibility] = true
+        delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: opened[0]))
+        while model.permissions[.accessibility] != true { await Task.yield() }
+        XCTAssertFalse(backend.permissionCalls.contains { $0.1 })
+        XCTAssertEqual(opened[0].fronted, 1, "looking does not bring the window forward")
+    }
+
     func testReopenLeavesAnOpenQuestionAlone() async {
         let model = AppModel(backend: FakeBackend(), confirms: ConfirmBroker(frontApp: { nil }))
         let delegate = makeDelegate(model, welcomed: true)

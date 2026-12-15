@@ -172,6 +172,16 @@ enum SkySteerMain {
         windows[id]?.close()
     }
 
+    /// Coming back to Settings, also from System Settings, shows what macOS allows now.
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard (notification.object as? NSWindow)?.identifier?.rawValue == "connect" else { return }
+        Task { await model.refreshPermissions() }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await model.refreshPermissions() }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
         windows[id] = nil

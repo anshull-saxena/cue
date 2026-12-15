@@ -34,6 +34,8 @@ import SkySteerSim
     /// The latest press of Talk, on or off. Whatever an older one still delivers is dropped.
     private var talkRequest = 0
     private var live: LiveRun?
+    /// The permission the last try to turn on Execute stopped at.
+    private var missingForExecute: Permission?
     private let backend: Backend
 
     /// Launching never asks for a permission, reads a keychain or opens a connection.
@@ -79,6 +81,14 @@ import SkySteerSim
         let granted = await backend.check(permission, request: request)
         permissions[permission] = granted
         return granted
+    }
+
+    /// Looks without prompting, also at what was already known: the user may just be back from System Settings.
+    func refreshPermissions() async {
+        for permission in Permission.allCases { await check(permission, request: false) }
+        if let missing = missingForExecute, permissions[missing] == true, notice == Self.executeNeeds(missing) {
+            notice = "\(missing.title) is on. Choose Execute… again when you are ready."
+        }
     }
 
     func openSettings(for permission: Permission) {
@@ -155,12 +165,15 @@ import SkySteerSim
         executeArmed = false
         attempt += 1
         let request = attempt
-        let accessibility = await check(.accessibility, request: true)
-        guard request == attempt else { return }
-        let monitoring = await check(.inputMonitoring, request: true)
-        guard request == attempt else { return }
-        guard accessibility, monitoring else {
-            notice = "Execute needs Accessibility and Input Monitoring. Staying in rehearsal."
+        // One question per press: macOS shows each in its own window, and two at once hide each other.
+        for permission in [Permission.accessibility, .inputMonitoring] {
+            let granted = await check(permission, request: false)
+            guard request == attempt else { return }
+            if granted { continue }
+            await check(permission, request: true)
+            guard request == attempt else { return }
+            missingForExecute = permission
+            notice = Self.executeNeeds(permission)
             return
         }
         await startLive(execute: true, attempt: request)
@@ -261,6 +274,11 @@ import SkySteerSim
         + "Each task previews its next step, then ends."
     static let executeReadyNotice =
         "Execute is on. Move the mouse or press a key once before sending a task. Moving the mouse later pauses SkySteer."
+
+    static func executeNeeds(_ permission: Permission) -> String {
+        "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Execute… again. "
+            + "Staying in rehearsal."
+    }
 
     func primeForTask() {
         guard hasLive, vision == .passed,

@@ -68,6 +68,50 @@ import SkySteerCore
         XCTAssertTrue(model.fallbacks.contains { $0.contains("Rehearsal still works") })
     }
 
+    func testExecuteAsksForOneMissingPermissionPerPressAndNamesIt() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let model = await connectedModel(backend)
+        await model.startRehearsal()
+        func press() async -> [Permission] {
+            let before = backend.permissionCalls.count
+            model.executeArmed = true
+            await model.confirmExecute()
+            return backend.permissionCalls.dropFirst(before).filter(\.1).map(\.0)
+        }
+        var asked = await press()
+        XCTAssertEqual(asked, [.accessibility])
+        XCTAssertEqual(model.notice, AppModel.executeNeeds(.accessibility))
+
+        // Back from System Settings: shown at once, but Execute stays a choice.
+        backend.grants[.accessibility] = true
+        await model.refreshPermissions()
+        XCTAssertEqual(model.permissions[.accessibility], true)
+        XCTAssertTrue(model.notice?.hasPrefix("Accessibility is on.") == true)
+        XCTAssertFalse(model.execute)
+        XCTAssertFalse(model.executeArmed)
+
+        asked = await press()
+        XCTAssertEqual(asked, [.inputMonitoring])
+        XCTAssertEqual(model.notice, AppModel.executeNeeds(.inputMonitoring))
+        XCTAssertFalse(model.execute)
+
+        backend.grants[.inputMonitoring] = true
+        asked = await press()
+        XCTAssertFalse(asked.contains(.accessibility) || asked.contains(.inputMonitoring))
+        XCTAssertTrue(model.execute)
+    }
+
+    func testRefreshingPermissionsNeverPromptsAndSeesRevokedOnes() async {
+        let backend = FakeBackend(grants: [.screen: true, .microphone: true])
+        let model = AppModel(backend: backend)
+        await model.refreshPermissions()
+        backend.grants[.microphone] = false
+        await model.refreshPermissions()
+        XCTAssertEqual(model.permissions[.microphone], false)
+        XCTAssertFalse(backend.permissionCalls.contains { $0.1 })
+        XCTAssertNil(model.notice)
+    }
+
     func testDeniedMicrophoneKeepsTyping() async {
         let backend = FakeBackend(grants: [.screen: true, .microphone: false])
         let model = await connectedModel(backend)
