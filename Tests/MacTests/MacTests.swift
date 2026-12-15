@@ -94,23 +94,30 @@ final class MacTests: XCTestCase {
         XCTAssertEqual(String(decoding: output.prefix(count), as: UTF16.self), text)
     }
 
-    func testEscapeNeedsTwoIndependentPressesInOneRun() throws {
+    func testSingleEscapePausesTaskAndApprovalPanelNeedsTwo() throws {
         let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
         var detector = TakeoverDetector()
-        func escape(_ at: Double, run: Int = 1) -> Bool {
+        func escape(_ at: Double, run: Int = 1, confirming: Bool = false) -> Bool {
             detector.shouldPause(type: .keyDown, event: event, marker: 55, now: at, ticket: run,
-                                 confirming: true, ownClick: false)
+                                 confirming: confirming, ownClick: false)
         }
-        XCTAssertFalse(escape(1))
+        // Single non-autorepeat Esc pauses immediately during a running task.
         event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
-        XCTAssertFalse(escape(1.15))
+        XCTAssertFalse(escape(0.5))
         event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
-        XCTAssertFalse(escape(1.7))
-        XCTAssertFalse(escape(1.75, run: 2))
-        XCTAssertTrue(escape(2.1, run: 2))
+        XCTAssertTrue(escape(0.6))
+
+        // While an approval panel is open, single Esc lets Deny handle it; two within 0.6 s take over.
+        XCTAssertFalse(escape(1, confirming: true))
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        XCTAssertFalse(escape(1.15, confirming: true))
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertFalse(escape(1.7, confirming: true))
+        XCTAssertFalse(escape(1.75, run: 2, confirming: true))
+        XCTAssertTrue(escape(2.1, run: 2, confirming: true))
     }
 
-    func testPhysicalMotionAndApprovalPanel() throws {
+    func testMouseMovementDoesNotPauseWhileClicksAndDragsDo() throws {
         var event = try XCTUnwrap(CGEvent(source: nil))
         var detector = TakeoverDetector()
         func pause(_ type: CGEventType, confirming: Bool = false, own: Bool = false) -> Bool {
@@ -121,13 +128,14 @@ final class MacTests: XCTestCase {
         XCTAssertFalse(pause(.leftMouseDown))
         event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
                                       mouseCursorPosition: .zero, mouseButton: .left))
-        event.setIntegerValueField(.mouseEventDeltaX, value: 5)
+        event.setIntegerValueField(.mouseEventDeltaX, value: 100)
         XCTAssertFalse(pause(.mouseMoved, confirming: true))
+        XCTAssertFalse(pause(.mouseMoved))
+        XCTAssertFalse(pause(.mouseMoved))
         XCTAssertFalse(pause(.leftMouseDown, confirming: true, own: true))
         XCTAssertTrue(pause(.leftMouseDown, confirming: true))
+        XCTAssertTrue(pause(.leftMouseDown))
         XCTAssertTrue(pause(.rightMouseDragged))
-        XCTAssertFalse(pause(.mouseMoved))
-        XCTAssertTrue(pause(.mouseMoved))
     }
 
     @MainActor func testSettingsLinksArePermissionSpecific() {

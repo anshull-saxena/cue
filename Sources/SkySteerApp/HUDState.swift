@@ -148,7 +148,7 @@ extension Rejection {
         case .noProgress: return "No progress after several tries."
         case .timeout: return "Timed out."
         case .cancelled: return "Cancelled."
-        case .takeover: return "You moved the mouse or keyboard. Press Resume when ready."
+        case .takeover: return "You took control with Esc or the mouse. Press Resume when ready."
         case .listeningLost: return "SkySteer has not seen your mouse or keyboard. Move the mouse or press a key, then send the task again. If that fails, turn Execute off and on."
         }
     }

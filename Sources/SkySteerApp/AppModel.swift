@@ -274,7 +274,7 @@ import SkySteerSim
         "Screenshots and your task go to OpenAI. Nothing is clicked or typed. Click the window you want to use, "
         + "then choose Type a Task."
     static let executeReadyNotice =
-        "Execute is on. Move the mouse or press a key once before sending a task. Moving the mouse later pauses SkySteer."
+        "Execute is on. Move the mouse or press a key once before sending a task. Press Esc or click to pause SkySteer."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Execute… again. "
