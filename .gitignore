@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+.swiftpm/
+build/
+dist/
+runs/
+*.dmg
+*.zip
+*.log
+.env
+.env.*
+*.key
+*.pem
+*.secret
