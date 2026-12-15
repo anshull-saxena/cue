@@ -153,7 +153,7 @@ public final class Takeover: @unchecked Sendable {
             let confirming = session.gate.isConfirming
             let ownClick = confirming && (type == .leftMouseDown || type == .rightMouseDown) &&
                 (event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) ||
-                 Accessibility.windows().first(where: { $0.bounds.contains(event.location) })?.isOwn == true)
+                 Accessibility.isOverOwnWindow(event.location))
             if detector.shouldPause(type: type, event: event, marker: sink.marker, now: labNow(),
                                     ticket: session.gate.ticket, confirming: confirming, ownClick: ownClick) {
                 session.stop(Rejection.takeover.rawValue)

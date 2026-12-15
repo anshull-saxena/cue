@@ -79,6 +79,7 @@ import SkySteerSim
 
     func verifyModel() async {
         let snapshot = draft
+        let current = generation
         switch snapshot.config(environment: backend.environment) {
         case .failure(let problem):
             vision = .failed(problem.message)
@@ -92,7 +93,9 @@ import SkySteerSim
                 outcome = .failed("Vision check failed: \(Self.describe(error)). Real control stays off.")
             }
             // A changed choice voids an answer for the old one.
-            if draft == snapshot { vision = outcome }
+            guard draft == snapshot else { return }
+            vision = outcome
+            if outcome == .passed && current == generation { backend.prime(config) }
         }
     }
 
@@ -207,6 +210,12 @@ import SkySteerSim
     static let executeReadyNotice =
         "Execute is on. Move the mouse or press a key once before sending a task. Moving the mouse later pauses SkySteer."
 
+    func primeForTask() {
+        guard hasLive, vision == .passed,
+              case .success(let config) = draft.config(environment: backend.environment) else { return }
+        backend.prime(config)
+    }
+
     func submitTask(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -253,11 +262,13 @@ import SkySteerSim
             notice = "Talk sends audio to api.openai.com and needs OPENAI_API_KEY. You can still type."
             return
         }
+        let current = generation
         guard await check(.microphone, request: true) else {
             notice = "Microphone access is off. You can still type a task."
             return
         }
-        let current = generation
+        guard current == generation else { return }
+        primeForTask()
         talking = true
         do {
             try await live.startVoice(apiKey: key) { [weak self] status in

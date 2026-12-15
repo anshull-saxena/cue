@@ -111,6 +111,7 @@ struct LiveCallbacks {
     func check(_ permission: Permission, request: Bool) async -> Bool
     func openSettings(for permission: Permission)
     func checkVision(_ config: ProviderConfig) async throws
+    func prime(_ config: ProviderConfig)
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
     func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun
     /// Which planner live sessions use.
@@ -145,6 +146,10 @@ extension Backend {
         try await ProviderFactory.checkVision(config)
     }
 
+    func prime(_ config: ProviderConfig) {
+        Task.detached { await ProviderFactory.prime(config) }
+    }
+
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
         if brain == .live {
             return try await LiveBrainRun.make(config: request.config, execute: request.execute, callbacks: callbacks)
@@ -154,7 +159,10 @@ extension Backend {
         try await capture.start()
         let sink: any InputSink = request.execute ? EventSink() : GhostSink(onGhost: callbacks.onGhost)
         let session = Session(source: capture, sink: sink, model: model,
-                              confirm: callbacks.confirm, onEvent: callbacks.onEvent)
+                              confirm: callbacks.confirm, onEvent: { event in
+                                  capture.record(event)
+                                  callbacks.onEvent(event)
+                              })
         var takeover: Takeover?
         if request.execute {
             // No real input until the takeover monitor is listening.

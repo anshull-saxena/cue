@@ -21,6 +21,24 @@ public protocol HTTPTransport: Sendable {
 /// (and its key) can never be forwarded to another origin.
 public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     private let session: URLSession
+    private let observer: RedirectBlocker
+
+    private static let cacheLock = NSLock()
+    private static var cache: [TimeInterval: URLSessionTransport] = [:]
+
+    /// One process-wide transport per timeout, so every client (vision check, priming, each new
+    /// session) shares the same URLSession and therefore its open TLS / HTTP/2 connection.
+    public static func shared(timeout: TimeInterval = 60) -> URLSessionTransport {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let existing = cache[timeout] { return existing }
+        let made = URLSessionTransport(timeout: timeout)
+        cache[timeout] = made
+        return made
+    }
+
+    /// What the most recently finished request used on the wire, for latency diagnostics.
+    public var lastConnection: ConnectionInfo? { observer.last }
 
     public init(timeout: TimeInterval = 60) {
         let configuration = URLSessionConfiguration.ephemeral
@@ -33,13 +51,21 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = max(timeout * 4, 120)
         configuration.waitsForConnectivity = false
-        session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
+        configuration.httpMaximumConnectionsPerHost = 4
+        observer = RedirectBlocker()
+        session = URLSession(configuration: configuration, delegate: observer, delegateQueue: nil)
     }
 
     deinit { session.finishTasksAndInvalidate() }
 
     public func open(_ request: URLRequest) async throws -> (HTTPHead, AsyncThrowingStream<Data, Error>) {
-        let (bytes, response) = try await session.bytes(for: request)
+        let bytes: URLSession.AsyncBytes, response: URLResponse
+        do {
+            (bytes, response) = try await session.bytes(for: request)
+        } catch let error as URLError where error.code == .networkConnectionLost {
+            // A pooled connection can die unnoticed while idle. Nothing was answered, so one retry is safe.
+            (bytes, response) = try await session.bytes(for: request)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw ProviderError.invalidResponse("The server did not answer with HTTP.")
         }
@@ -71,7 +97,26 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     }
 }
 
+/// Wire facts about one finished request. Contains no URL, header or body.
+public struct ConnectionInfo: Sendable, Equatable {
+    public let reused: Bool
+    public let protocolName: String?
+}
+
 final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastInfo: ConnectionInfo?
+
+    var last: ConnectionInfo? { lock.lock(); defer { lock.unlock() }; return lastInfo }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let t = metrics.transactionMetrics.last(where: { $0.resourceFetchType == .networkLoad }) ?? metrics.transactionMetrics.last else { return }
+        let info = ConnectionInfo(reused: t.isReusedConnection, protocolName: t.networkProtocolName)
+        lock.lock()
+        lastInfo = info
+        lock.unlock()
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)

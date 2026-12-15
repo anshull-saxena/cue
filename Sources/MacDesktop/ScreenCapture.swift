@@ -9,13 +9,21 @@ struct FreshFrames {
     private(set) var frame: Frame?
     private(set) var freshAt: TimeInterval = 0
 
-    mutating func receive(_ sample: Frame?, at time: TimeInterval, now: TimeInterval) {
-        guard time.isFinite, time > freshAt, time <= now, frame != nil || sample != nil else { return }
+    // Display time can refer to the next refresh. Never let it advance the local clock.
+    static func streamTime(displayTime: TimeInterval?, receivedAt: TimeInterval, idle: Bool) -> TimeInterval {
+        guard !idle, let displayTime, displayTime.isFinite, displayTime > 0 else { return receivedAt }
+        return min(displayTime, receivedAt)
+    }
+
+    @discardableResult
+    mutating func receive(_ sample: Frame?, at time: TimeInterval, now: TimeInterval) -> Bool {
+        guard time.isFinite, time > freshAt, time <= now, frame != nil || sample != nil else { return false }
         if let sample {
-            guard sample.isValid else { return }
+            guard sample.isValid else { return false }
             frame = sample
         }
         freshAt = time
+        return true
     }
 
     func ready(since: TimeInterval, now: TimeInterval) -> Bool {
@@ -60,6 +68,8 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
     private let accessibility = Accessibility()
     private var active: Capture?
     private var frames = FreshFrames()
+    private let log = DesktopLog()
+    private var counts = CaptureCounts()
     private var generation = 0
     private var panelIsKey = false
     private var fallbackID: UUID?
@@ -68,6 +78,8 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
         self.onStopped = onStopped
         super.init()
     }
+
+    package func record(_ event: LabEvent) { log.record(event) }
 
     public func start() async throws {
         let token = try lock.withLock { () -> Int in
@@ -103,6 +115,10 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
         lock.withLock {
             if let expected, expected !== active { return nil }
             let previous = active
+            if previous != nil {
+                log.capture(counts, frameID: frames.frame?.id, fresh: nil, ms: nil)
+                counts = CaptureCounts()
+            }
             generation += 1
             active = nil
             frames = FreshFrames()
@@ -112,7 +128,10 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
     }
 
     public func stop() async {
-        if let old = remove() { try? await old.stream.stopCapture() }
+        if let old = remove() {
+            try? await old.stream.stopCapture()
+            log.flush()
+        }
     }
 
     private func fail(_ capture: Capture) {
@@ -148,43 +167,59 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
     public func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
                        of type: SCStreamOutputType) {
         guard type == .screen, let capture = lock.withLock({ active }), capture.stream === stream else { return }
-        receive(sample, capture: capture)
-    }
-
-    private func receive(_ sample: CMSampleBuffer, capture: Capture,
-                         fallback: (id: UUID, deadline: TimeInterval)? = nil) {
-        guard lock.withLock({ active === capture }) else { return }
+        let receivedAt = labNow()
         guard capture.isCurrentDisplay else { return fail(capture) }
-        guard sample.isValid,
-              let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+        guard sample.isValid else { return drop(.invalidSample, capture) }
+        guard let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                           as? [[SCStreamFrameInfo: Any]])?.first,
-              let code = info[.status] as? Int, let status = SCFrameStatus(rawValue: code) else { return }
+              let code = info[.status] as? Int, let status = SCFrameStatus(rawValue: code) else {
+            return drop(.missingStatus, capture)
+        }
         switch status {
-        case .blank, .suspended, .stopped: return fail(capture)
+        case .blank, .suspended, .stopped:
+            drop(.streamStopped, capture)
+            return fail(capture)
         case .started, .complete, .idle: break
         @unknown default: return fail(capture)
         }
 
-        let time: TimeInterval
-        if let ticks = info[.displayTime] as? UInt64, ticks != 0 {
-            time = CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(ticks))
-        } else {
-            guard status != .idle else { return }
-            time = sample.presentationTimeStamp.seconds
+        let displayTime = (info[.displayTime] as? UInt64).map {
+            CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits($0))
         }
-        guard time >= capture.started, time <= labNow() else { return }
-        let pixels = status == .idle ? nil : sample.imageBuffer.flatMap(Self.copyBGRA)
-        guard status == .idle || pixels != nil else { return }
+        let time = FreshFrames.streamTime(displayTime: displayTime, receivedAt: receivedAt, idle: status == .idle)
+        if status == .idle {
+            lock.withLock {
+                guard active === capture else { return }
+                guard frames.frame != nil else { return counts.drop(.idleWithoutFrame) }
+                if frames.receive(nil, at: time, now: receivedAt) { counts.idle += 1 }
+                else { counts.drop(.oldSample) }
+            }
+            return
+        }
+        guard time >= capture.started else { return drop(.oldSample, capture) }
+        guard let buffer = sample.imageBuffer else { return drop(.missingBuffer, capture) }
+        publish(buffer, capture: capture, time: time, clamped: (displayTime ?? 0) > receivedAt)
+    }
+
+    private func drop(_ reason: CaptureCounts.Drop, _ capture: Capture) {
+        lock.withLock { if active === capture { counts.drop(reason) } }
+    }
+
+    private func publish(_ buffer: CVPixelBuffer, capture: Capture, time: TimeInterval,
+                         clamped: Bool = false, screenshot: (id: UUID, deadline: TimeInterval)? = nil) {
+        guard let pixels = Self.copyBGRA(buffer) else { return drop(.invalidSample, capture) }
+        let geometry = FrameGeometry(origin: capture.bounds.origin, screenSize: capture.bounds.size)
         lock.withLock {
             guard active === capture else { return }
-            if let fallback, fallback.id != fallbackID || labNow() > fallback.deadline { return }
-            var image: Frame?
-            if let pixels, let buffer = sample.imageBuffer {
-                image = Frame(id: (frames.frame?.id ?? 0) + 1, width: CVPixelBufferGetWidth(buffer),
-                              height: CVPixelBufferGetHeight(buffer), pixels: pixels, capturedAt: time,
-                              geometry: FrameGeometry(origin: capture.bounds.origin, screenSize: capture.bounds.size))
+            if let screenshot, screenshot.id != fallbackID || labNow() > screenshot.deadline {
+                return counts.drop(.expiredScreenshot)
             }
-            frames.receive(image, at: time, now: labNow())
+            let image = Frame(id: (frames.frame?.id ?? 0) + 1, width: CVPixelBufferGetWidth(buffer),
+                              height: CVPixelBufferGetHeight(buffer), pixels: pixels,
+                              capturedAt: time, geometry: geometry)
+            guard frames.receive(image, at: time, now: labNow()) else { return counts.drop(.oldSample) }
+            if clamped { counts.clamped += 1 }
+            if screenshot != nil { counts.screenshots += 1 } else { counts.complete += 1 }
         }
     }
 
@@ -205,14 +240,26 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
         }
     }
 
-    // The deadline belongs to the caller. A late screenshot cannot extend it or update another stream.
+    // SCScreenshotManager supplies a single image, without SCStream frame attachments.
+    static func screenshotBuffer(_ sample: CMSampleBuffer?) -> CVPixelBuffer? {
+        guard let sample, sample.isValid, sample.dataReadiness == .ready else { return nil }
+        return sample.imageBuffer
+    }
+
     private func requestScreenshot(_ capture: Capture, id: UUID, deadline: TimeInterval) {
+        // Use the start of this request as a lower bound. A later stream update must win.
+        let requestedAt = labNow()
         SCScreenshotManager.captureSampleBuffer(contentFilter: capture.filter, configuration: capture.config) {
-            [weak self] sample, _ in
-            guard let self, let sample, labNow() <= deadline, self.lock.withLock({ self.fallbackID == id }) else {
-                return
+            [weak self] sample, error in
+            guard let self, self.lock.withLock({ self.active === capture }) else { return }
+            guard labNow() <= deadline, self.lock.withLock({ self.fallbackID == id }) else {
+                return self.drop(.expiredScreenshot, capture)
             }
-            self.receive(sample, capture: capture, fallback: (id, deadline))
+            guard capture.isCurrentDisplay else { return self.fail(capture) }
+            guard error == nil, let buffer = Self.screenshotBuffer(sample) else {
+                return self.drop(.screenshotFailed, capture)
+            }
+            self.publish(buffer, capture: capture, time: requestedAt, screenshot: (id, deadline))
         }
     }
 
@@ -222,7 +269,15 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
         let deadline = start + min(1, timeout)
         let id = UUID()
         var requested = false
-        defer { lock.withLock { if fallbackID == id { fallbackID = nil } } }
+        var fresh = false
+        defer {
+            lock.withLock {
+                if fallbackID == id { fallbackID = nil }
+                guard active === capture else { return }
+                log.capture(counts, frameID: frames.frame?.id, fresh: fresh, ms: (labNow() - start) * 1000)
+                counts = CaptureCounts()
+            }
+        }
         while !Task.isCancelled && labNow() < deadline {
             guard lock.withLock({ active === capture }) else { return false }
             guard capture.isCurrentDisplay, CGPreflightScreenCaptureAccess(),
@@ -231,7 +286,10 @@ public final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStre
                 fail(capture)
                 return false
             }
-            if lock.withLock({ active === capture && frames.ready(since: time, now: labNow()) }) { return true }
+            if lock.withLock({ active === capture && frames.ready(since: time, now: labNow()) }) {
+                fresh = true
+                return true
+            }
             if !requested && labNow() - start >= 0.35 {
                 requested = true
                 guard lock.withLock({

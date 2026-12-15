@@ -326,17 +326,97 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(f.events.value.last?.reason, .partialInput)
     }
 
-    func testUnknownButtonRequiresApprovalAndDryRunNeverPosts() async throws {
+    func testUnlabeledCanvasClickUsesWindowAndPixelsWithoutApproval() async throws {
         for dry in [true, false] {
             let f = Fixture()
-            f.desktop.state.change { $0.target = TargetInfo(label: nil, isSecure: nil, element: "A") }
-            let session = f.session("click 24 18 \"Details\"", dryRun: dry)
+            f.desktop.state.change { $0.target = TargetInfo(label: nil, isSecure: nil, element: nil) }
+            let session = f.session("click 24 18 \"Grid cell\"", dryRun: dry)
             session.submit("Click")
             try await f.ended()
-            XCTAssertTrue(f.desktop.state.value.sent.isEmpty)
-            XCTAssertEqual(f.approvals.value.count, dry ? 0 : 1)
-            XCTAssertEqual(f.events.value.last?.kind, dry ? .finished : .failed)
+            XCTAssertEqual(f.desktop.state.value.sent, dry ? [] : [.click(CGPoint(x: 24.5, y: 18.5), count: 1)])
+            XCTAssertTrue(f.approvals.value.isEmpty)
+            XCTAssertEqual(f.events.value.last?.kind, .finished)
             XCTAssertEqual(f.events.value.contains { $0.kind == .dryRun }, dry)
+            if !dry {
+                let posted = try XCTUnwrap(f.events.value.first { $0.kind == .posted })
+                XCTAssertEqual(posted.changed, 0)
+                XCTAssertEqual(posted.frameID, 1)
+            }
+        }
+    }
+
+    func testHighRiskLabelsAndDragStillRequireApprovalWithoutAnElement() async throws {
+        for (line, label) in [("click 24 18 \"Pay now\"", nil), ("click 24 18 \"Details\"", "Send"),
+                              ("right_click 24 18 \"Delete\"", nil), ("drag 24 18 72 24 \"Move\"", nil)] {
+            let f = Fixture()
+            f.desktop.state.change { $0.target = TargetInfo(label: label, isSecure: nil, element: nil) }
+            let session = f.session(line)
+            session.submit("Try action")
+            try await f.ended()
+            XCTAssertEqual(f.approvals.value.count, 1, line)
+            XCTAssertEqual(f.events.value.last?.reason, .declined)
+            XCTAssertTrue(f.desktop.state.value.sent.isEmpty)
+        }
+    }
+
+    func testUnlabeledApprovalRechecksPixels() async throws {
+        let f = Fixture()
+        f.desktop.state.change { $0.target = TargetInfo(label: nil, isSecure: false, element: nil) }
+        let session = f.session("click 24 18 \"Send\"", approve: {
+            f.desktop.state.change { $0.changePixels(nearTarget: true) }
+            return true
+        })
+        session.submit("Try action")
+        try await f.ended()
+        XCTAssertTrue(f.desktop.state.value.sent.isEmpty)
+        let blocked = try XCTUnwrap(f.events.value.first { $0.kind == .rejected })
+        XCTAssertEqual(blocked.reason, .staleTarget)
+        XCTAssertEqual(blocked.frameID, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(blocked.changed), 0.08)
+    }
+
+    func testAXOwnerControlsPreviewAndCannotBypassAppDenyList() async throws {
+        for app in ["browser", "com.apple.Terminal", "com.apple.Passwords"] {
+            let f = Fixture()
+            f.desktop.state.change { $0.target = TargetInfo(label: nil, isSecure: false, element: nil,
+                                                            ownerPID: 72, ownerApp: app) }
+            let session = f.session("click 24 18 \"File\"", dryRun: app == "browser")
+            session.submit("Open")
+            try await f.ended()
+            if app == "browser" {
+                XCTAssertTrue(f.events.value.last?.note?.contains("in browser") == true)
+            } else {
+                XCTAssertEqual(f.events.value.last?.reason, .blockedApp)
+            }
+            XCTAssertTrue(f.desktop.state.value.sent.isEmpty)
+        }
+    }
+
+    func testMenuBelongsToFrontAppEvenWhenAXReportsSystemProcess() async throws {
+        let f = Fixture()
+        f.desktop.state.change {
+            $0.window.isMenuBar = true
+            $0.target = TargetInfo(label: "File", isSecure: false, element: "File", ownerPID: 15, ownerApp: "system")
+        }
+        let session = f.session("click 24 18 \"File\"", dryRun: true)
+        session.submit("Open")
+        try await f.ended()
+        XCTAssertTrue(f.events.value.last?.note?.contains("in editor") == true)
+    }
+
+    func testUnlabeledSecureTargetAndUnverifiedTypingRemainBlocked() async throws {
+        for typing in [false, true] {
+            let f = Fixture()
+            f.desktop.state.change {
+                $0.target = TargetInfo(label: nil, isSecure: typing ? nil : true, element: nil)
+                if typing { $0.focus.isSecure = nil }
+            }
+            let session = f.session(typing ? "type \"Example\"" : "click 24 18 \"Field\"", approve: { true })
+            session.submit("Try action")
+            try await f.ended()
+            XCTAssertEqual(f.events.value.last?.reason, typing ? .unknownTarget : .secureField)
+            XCTAssertTrue(f.approvals.value.isEmpty)
+            XCTAssertTrue(f.desktop.state.value.sent.isEmpty)
         }
     }
 

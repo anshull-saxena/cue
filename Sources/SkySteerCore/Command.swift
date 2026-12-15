@@ -67,6 +67,11 @@ public enum Command: Sendable, Equatable {
         }
     }
 
+    var typeLength: Int? {
+        if case .type(let text) = self { return text.count }
+        return nil
+    }
+
     public var point: CGPoint? {
         switch self {
         case let .click(p, _, _), let .rightClick(p, _), let .scroll(p, _), let .drag(p, _, _): return p

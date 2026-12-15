@@ -15,9 +15,17 @@ extension Session {
         let targets: [TargetInfo]
         let geometry: FrameGeometry
         let reason: String?
+
+        var app: String { targets.first?.application(in: window) ?? window.app }
     }
 
-    private func inspect(_ command: Command, observed: Observation, since: TimeInterval = 0) async throws -> Evidence {
+    private struct Inspection {
+        let evidence: Evidence
+        let frameID: Int
+        let changed: Double?
+    }
+
+    private func inspect(_ command: Command, observed: Observation, since: TimeInterval = 0) async throws -> Inspection {
         let current = try await observe(since: since)
         let screen = current.frame
         let check = StaleGuard()
@@ -39,7 +47,9 @@ extension Session {
             if let window, hit != window { throw Rejection.windowChanged }
             window = hit
             let info = source.target(at: location)
-            try SafetyPolicy.check(app: hit.app, target: info)
+            try SafetyPolicy.check(window: hit, target: info)
+            if let first = targets.first, first.application(in: hit) != info.application(in: hit) ||
+                first.ownerPID != info.ownerPID { throw Rejection.windowChanged }
             targets.append(info)
         }
         if points.isEmpty {
@@ -54,7 +64,7 @@ extension Session {
                 throw Rejection.focusChanged
             }
             let info = source.target(at: nil)
-            try SafetyPolicy.check(app: window.app, target: info)
+            try SafetyPolicy.check(window: window, target: info)
             if !sink.isDryRun {
                 guard info.isSecure == false, info.element != nil else { throw Rejection.unknownTarget }
                 guard info.element == focus.element else { throw Rejection.focusChanged }
@@ -62,16 +72,18 @@ extension Session {
             targets.append(info)
         }
 
-        guard let window else { throw Rejection.unknownTarget }
-        let reason = try SafetyPolicy.confirmationReason(command, app: window.app, targets: targets)
-        if !sink.isDryRun && reason != nil && targets.contains(where: { $0.element?.isEmpty != false }) {
-            throw Rejection.unknownTarget
-        }
-        if case .drag = command, !sink.isDryRun, targets.contains(where: { $0.isSecure != false }) {
-            throw Rejection.unknownTarget
-        }
+        guard let window, let target = targets.first else { throw Rejection.unknownTarget }
+        let reason = try SafetyPolicy.confirmationReason(command, app: target.application(in: window), targets: targets)
 
-        // Re-read the window stack after AX, and compare even if the frame ID is unchanged.
+        // Slow AX queries may outlive the image. Spend at most half a second on revalidation.
+        let elapsed = labNow() - start
+        if elapsed > 0.15 {
+            guard elapsed < 0.5,
+                  await source.confirmFresh(since: labNow() - 0.25, timeout: 0.5 - elapsed) else {
+                throw Rejection.staleTarget
+            }
+        }
+        // Read the window stack after any wait and compare even if the frame ID is unchanged.
         let finalScene = source.scene()
         try SafetyPolicy.checkContext(finalScene.focus)
         guard let latest = source.latestFrame() else { throw Rejection.streamStalled }
@@ -80,18 +92,21 @@ extension Session {
         }
         guard finalScene.focus == focus else { throw Rejection.focusChanged }
         if points.isEmpty, !finalScene.windows.contains(window) { throw Rejection.windowChanged }
+        var changed: Double?
         for point in points {
             let result = check.checkPoint(point, observed: observed, frame: latest, scene: finalScene)
             if let issue = result.rejection {
                 throw TargetChange(reason: issue, fraction: result.changed, frameID: latest.id)
             }
+            changed = max(changed ?? 0, result.changed)
         }
-        guard labNow() - start <= 0.25 else { throw Rejection.staleTarget }
-        return Evidence(window: window, focus: focus, targets: targets, geometry: screen.geometry, reason: reason)
+        guard labNow() - start <= 0.5 else { throw Rejection.staleTarget }
+        let evidence = Evidence(window: window, focus: focus, targets: targets, geometry: screen.geometry, reason: reason)
+        return Inspection(evidence: evidence, frameID: latest.id, changed: changed)
     }
 
     private func summary(_ command: Command, evidence: Evidence, frame: Frame) -> String {
-        let app = evidence.window.app
+        let app = evidence.app
         let description: String
         switch command {
         case .key(let chord): description = "press \(chord)"
@@ -100,7 +115,12 @@ extension Session {
         case .scroll(_, let lines): description = "scroll \(lines) lines"
         default: description = command.verb.replacingOccurrences(of: "_", with: " ")
         }
-        let target = evidence.targets.map { $0.label ?? "Unverified target" }.joined(separator: " to ")
+        let fallback: String
+        switch command {
+        case .click(_, _, let label), .rightClick(_, let label): fallback = label + ", model label"
+        default: fallback = "Unlabeled target"
+        }
+        let target = evidence.targets.map { $0.label ?? fallback }.joined(separator: " to ")
         return "\(description) in \(app) (\(target))"
     }
 
@@ -135,7 +155,8 @@ extension Session {
     /// A non-nil result describes a preview. Only the gate can deliver an input.
     func act(_ command: Command, observed: Observation, since: TimeInterval, run: Int, turn: Int) async throws -> String? {
         let start = labNow()
-        let evidence = try await inspect(command, observed: observed, since: since)
+        var inspection = try await inspect(command, observed: observed, since: since)
+        let evidence = inspection.evidence
         let description = summary(command, evidence: evidence, frame: observed.frame)
         if sink.isDryRun {
             let frame = observed.frame
@@ -154,8 +175,8 @@ extension Session {
         }
         if let reason = evidence.reason {
             try await ask(ConfirmRequest(run: run, turn: turn, reason: reason, summary: description))
-            let refreshed = try await inspect(command, observed: observed, since: labNow())
-            guard refreshed == evidence else { throw Rejection.staleTarget }
+            inspection = try await inspect(command, observed: observed, since: labNow())
+            guard inspection.evidence == evidence else { throw Rejection.staleTarget }
         }
         try Task.checkCancellation()
         var posted = false
@@ -166,8 +187,8 @@ extension Session {
             catch { throw Rejection.inputFailed }
             if !posted {
                 posted = true
-                emit(LabEvent(.posted, run: run, turn: turn, frameID: observed.frame.id, verb: command.verb,
-                              ms: (labNow() - start) * 1000))
+                emit(LabEvent(.posted, run: run, turn: turn, frameID: inspection.frameID, verb: command.verb,
+                              ms: (labNow() - start) * 1000, changed: inspection.changed, typeLength: command.typeLength))
             }
         }
         let frame = observed.frame
@@ -177,7 +198,7 @@ extension Session {
                 try send(.click(frame.screenPoint(point), count: 1))
                 if count == 2 {
                     let check = try await inspect(command, observed: observed, since: labNow() + 0.08)
-                    guard check == evidence else { throw Rejection.staleTarget }
+                    guard check.evidence == evidence else { throw Rejection.staleTarget }
                     try send(.click(frame.screenPoint(point), count: 2))
                 }
             case .rightClick(let point, _): try send(.rightClick(frame.screenPoint(point)))
@@ -187,7 +208,7 @@ extension Session {
                 for chunk in try Self.chunks(text) {
                     if posted {
                         let current = try await inspect(command, observed: observed)
-                        guard current == evidence else { throw Rejection.focusChanged }
+                        guard current.evidence == evidence else { throw Rejection.focusChanged }
                     }
                     try send(.text(chunk))
                 }
@@ -207,7 +228,7 @@ extension Session {
                           source.latestFrame()?.geometry == evidence.geometry else { throw Rejection.windowChanged }
                     if step == steps {
                         let destination = source.target(at: to)
-                        try SafetyPolicy.check(app: evidence.window.app, target: destination)
+                        try SafetyPolicy.check(window: evidence.window, target: destination)
                         guard destination == evidence.targets.last else { throw Rejection.staleTarget }
                         try send(.dragUp(to))
                     } else {

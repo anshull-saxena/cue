@@ -88,6 +88,7 @@ enum SkySteerMain {
 
     @objc private func typeTask() {
         guard model.hasLive else { return showConnect() }
+        model.primeForTask()
         hud?.beginTyping()
     }
 
