@@ -8,26 +8,34 @@ public struct OpenAIResponsesClient: ModelClient {
     /// Upper bound on streamed text per reply; anything larger is treated as a protocol error.
     static let maxOutputBytes = 256 * 1024
 
+    public static let defaultServiceTier = "fast"
+
     public let config: ProviderConfig
     public let effort: String?
+    /// Requested processing tier; nil sends no `service_tier`. If the server refuses the field,
+    /// the request is sent once more without it and the tier is skipped for this host and model.
+    public let serviceTier: String?
     private let endpoint: URL
     private let apiKey: String
     private let transport: any HTTPTransport
 
-    public init(config: ProviderConfig, effort: String? = "low", transport: (any HTTPTransport)? = nil) throws {
+    public init(config: ProviderConfig, effort: String? = "low", serviceTier: String? = OpenAIResponsesClient.defaultServiceTier,
+                transport: (any HTTPTransport)? = nil) throws {
         guard config.kind == .openai else { throw ProviderError.invalidConfig("This client only serves OpenAI.") }
         try config.validate()
         self.config = config
         self.effort = effort
+        self.serviceTier = serviceTier
         endpoint = try config.endpoint()
         apiKey = config.apiKey ?? ""
-        self.transport = transport ?? URLSessionTransport(timeout: config.timeout)
+        self.transport = transport ?? URLSessionTransport.shared(timeout: config.timeout)
     }
+
+    private var tierKey: String { "\(endpoint.host ?? "")|\(config.model)" }
 
     public func stream(_ request: TurnRequest) -> ModelStream {
         makeModelStream { [self] box in
-            let urlRequest = try self.urlRequest(request)
-            let body = try await openChecked(transport, urlRequest)
+            let body = try await self.open(request)
             var parser = SSEParser()
             var total = 0
             for try await chunk in body {
@@ -50,12 +58,31 @@ public struct OpenAIResponsesClient: ModelClient {
         }
     }
 
-    func urlRequest(_ request: TurnRequest) throws -> URLRequest {
-        var r = try jsonRequest(endpoint, body: try body(request), timeout: config.timeout, stream: true)
+    /// Opens the stream, falling back once to no `service_tier` when the server rejects that field.
+    private func open(_ request: TurnRequest) async throws -> AsyncThrowingStream<Data, Error> {
+        var payload = try body(request)
+        let (head, stream) = try await transport.open(try urlRequest(payload))
+        if head.status == 200 { return stream }
+        let data = (try? await collectBody(stream, limit: 65_536)) ?? Data()
+        guard head.status == 400, payload["service_tier"] != nil,
+              String(decoding: data, as: UTF8.self).contains("service_tier") else {
+            throw ProviderError.from(status: head.status, headers: head.headers, body: data)
+        }
+        TierMemory.markUnsupported(tierKey)
+        payload["service_tier"] = nil
+        return try await openChecked(transport, try urlRequest(payload))
+    }
+
+    func urlRequest(_ request: TurnRequest) throws -> URLRequest { try urlRequest(try body(request)) }
+
+    private func urlRequest(_ payload: [String: Any]) throws -> URLRequest {
+        var r = try jsonRequest(endpoint, body: payload, timeout: config.timeout, stream: true)
         r.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         return r
     }
 
+    /// Same shape as livecu's Responses request: stream, no storage, low effort, fast tier,
+    /// one screenshot at frame size with `detail: high`.
     func body(_ request: TurnRequest) throws -> [String: Any] {
         let image = try ImageEncoder.base64JPEG(request.observation.frame)
         var body: [String: Any] = [
@@ -73,7 +100,34 @@ public struct OpenAIResponsesClient: ModelClient {
             ] as [String: Any]],
         ]
         if let effort { body["reasoning"] = ["effort": effort] }
+        if let serviceTier, !TierMemory.isUnsupported(tierKey) { body["service_tier"] = serviceTier }
         return body
+    }
+
+    /// Instruction for a priming request; the answer is thrown away.
+    public static let primeInstruction = "Instruction: none yet. Write done."
+
+    /// A synthetic screen-sized picture. Priming never uses a real screenshot, so nothing from other
+    /// windows leaves the Mac in the background.
+    static func primeRequest() -> TurnRequest {
+        let marker = VisionMarker(width: 1280, height: 800, center: CGPoint(x: 640, y: 400))
+        let scene = DesktopScene(windows: [], focus: Focus(app: "dev.skysteer.prime", windowID: nil))
+        return TurnRequest(turn: 0, instructions: [primeInstruction], results: [],
+                           observation: Observation(frame: marker.frame(id: 0), scene: scene))
+    }
+
+    /// Sends one throwaway request with the same model, tier and effort as real turns, so the TLS /
+    /// HTTP/2 connection in the shared URLSession and the server's path are warm before the user's
+    /// first task. Returns the time to the end of the reply. Runs no command.
+    @discardableResult
+    public func prime() async throws -> TimeInterval {
+        let started = labNow()
+        let stream = stream(Self.primeRequest())
+        for try await event in stream.events {
+            if case .delta = event { continue }
+            break
+        }
+        return labNow() - started
     }
 
     private struct ServerEvent: Decodable {

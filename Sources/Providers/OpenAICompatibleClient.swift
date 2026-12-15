@@ -20,7 +20,7 @@ public struct OpenAICompatibleClient: ModelClient {
         self.maxTokens = maxTokens
         endpoint = try config.endpoint()
         apiKey = (config.apiKey ?? "").isEmpty ? nil : config.apiKey
-        self.transport = transport ?? URLSessionTransport(timeout: config.timeout)
+        self.transport = transport ?? URLSessionTransport.shared(timeout: config.timeout)
     }
 
     public func stream(_ request: TurnRequest) -> ModelStream {
