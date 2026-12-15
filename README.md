@@ -20,10 +20,11 @@ Scripts/try.sh
 
 This builds, signs locally, verifies and opens `dist/try/SkySteer.app`. If SkySteer is running, choose **Quit SkySteer** yourself and retry. Look for the cursor icon in the menu bar. There is no Dock icon.
 
-1. **Connect OpenAI** from the welcome screen or open **Settings…** from the cursor icon. Paste your key into **API key** yourself. Choose **Check Model** and look for **Can see and point**. The check uses a synthetic image and may incur API charges.
-2. **Start Rehearsal** with only **Screen Recording** enabled. Hide private windows and notifications first. Rehearsal sends screenshots of your main display to OpenAI during tasks. It sends no mouse or keyboard input to macOS.
-3. Close Settings. Bring a blank TextEdit document to the front on your main display. Check for **REHEARSAL**, choose **Type a Task** from the cursor icon, enter `Click File in the menu bar.` and press **Send**. Look for the preview near File. The panel shows **Preview** and the task ends there. Each rehearsal task previews one step, because the screen never changes to show a second one.
-4. Choose **Settings… → End Session** to stop capture. **Stop** interrupts a task but leaves the session open.
+1. The **Connect OpenAI** window opens by itself. Allow **Screen Recording** first, because macOS may reopen SkySteer and clear a pasted key. No other permission is needed yet.
+2. Paste your key into **API key** yourself. Choose **Check Model** and look for **Can see and point**. The check uses synthetic images, never your screen, and may incur API charges. If it fails, the reason appears there and you can correct the key and check again.
+3. Hide private windows and notifications, then choose **Start Rehearsal**. Rehearsal sends screenshots of your main display to OpenAI during tasks. It sends no mouse or keyboard input to macOS. The window closes once the rehearsal runs.
+4. Bring a blank TextEdit document to the front on your main display. Check for **REHEARSAL**, choose **Type a Task** from the cursor icon, enter `Click File in the menu bar.` and press **Send**. Look for the preview near File. The panel shows **Preview** and the task ends there. Each rehearsal task previews one step, because the screen never changes to show a second one.
+5. Choose **Settings… → End Session** to stop capture. **Stop** interrupts a task but leaves the session open.
 
 ### Install with your AI agent
 
@@ -56,7 +57,7 @@ Open **System Settings → Privacy & Security**. Check the entry for the SkyStee
 
 | Permission | Symptom | What to do |
 | --- | --- | --- |
-| Screen Recording (Screen & System Audio Recording on some Macs) | Rehearsal cannot start | Allow SkySteer to capture the display, then retry Start Rehearsal. |
+| Screen Recording (Screen & System Audio Recording on some Macs) | Rehearsal cannot start | Allow SkySteer to capture the display, then retry Start Rehearsal. If it is already on, quit and reopen SkySteer. |
 | Accessibility | Execute stays off | Enable SkySteer in Accessibility, then retry Execute. |
 | Input Monitoring | Execute cannot detect takeover | Enable SkySteer here too. After reopening, move the mouse before the first task. |
 | Microphone | Talk cannot start | Allow SkySteer, check the selected sound input, or use Type a Task. |

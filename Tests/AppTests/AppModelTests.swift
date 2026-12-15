@@ -48,7 +48,11 @@ import SkySteerCore
         XCTAssertTrue(backend.liveRequests.isEmpty)
         XCTAssertEqual(model.mode, .idle)
         XCTAssertTrue(model.notice?.contains("Screen Recording") == true)
-        XCTAssertTrue(model.fallbacks.contains { $0.contains("Screen Recording") })
+        XCTAssertTrue(model.wasRefused(.screen))
+        XCTAssertFalse(model.wasRefused(.microphone), "never asked for")
+        backend.grants[.screen] = true
+        await model.refreshPermissions()
+        XCTAssertFalse(model.wasRefused(.screen))
     }
 
     func testDeniedAccessibilityKeepsRehearsal() async {
@@ -65,7 +69,6 @@ import SkySteerCore
         XCTAssertEqual(backend.liveRequests.count, 1, "The rehearsal session keeps running")
         XCTAssertTrue(model.hasLive)
         XCTAssertTrue(model.notice?.contains("rehearsal") == true)
-        XCTAssertTrue(model.fallbacks.contains { $0.contains("Rehearsal still works") })
     }
 
     func testExecuteAsksForOneMissingPermissionPerPressAndNamesIt() async {
@@ -145,9 +148,9 @@ import SkySteerCore
 
     func testFailedVisionCheckKeepsRealControlOff() async {
         let backend = FakeBackend(grants: [.screen: true])
-        backend.visionError = Rejection.modelFailed
+        backend.visionError = ProviderError.unauthorized
         let model = await connectedModel(backend)
-        if case .failed = model.vision {} else { XCTFail("Expected a failed check") }
+        XCTAssertEqual(model.vision, .failed("The provider rejected the API key (401)."))
         XCTAssertTrue(backend.primedModels.isEmpty)
 
         await model.startRehearsal()

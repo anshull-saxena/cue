@@ -31,10 +31,10 @@ enum Permission: String, CaseIterable, Identifiable {
 
     var purpose: String {
         switch self {
-        case .screen: return "Required. Lets the model see your main display."
-        case .accessibility: return "Only for Execute. Sends real clicks and keys and checks targets."
-        case .inputMonitoring: return "Only for Execute. Notices when you take over the mouse or keyboard."
-        case .microphone: return "Optional. Only for Talk. Typing always works."
+        case .screen: return "Lets SkySteer see your main display. Allow it first: macOS may reopen SkySteer, which clears the key."
+        case .accessibility: return "For Execute. Sends real clicks and keys and checks targets."
+        case .inputMonitoring: return "For Execute. Notices when you take over the mouse or keyboard."
+        case .microphone: return "For Talk. Typing always works."
         }
     }
 }

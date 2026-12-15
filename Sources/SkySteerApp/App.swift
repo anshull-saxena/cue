@@ -23,7 +23,6 @@ enum SkySteerMain {
     private var ghost: GhostOverlayController?
     private var windows: [String: NSWindow] = [:]
     private var items: [Item: NSMenuItem] = [:]
-    private let defaults: UserDefaults
     private let activate: () -> Void
     private let makeWindow: (NSViewController) -> NSWindow
 
@@ -33,13 +32,10 @@ enum SkySteerMain {
 
     let history: TraceModel
 
-    static let welcomedKey = "SkySteerShowedWelcome"
-
-    init(model: AppModel, defaults: UserDefaults = .standard, history: TraceModel? = nil,
+    init(model: AppModel, history: TraceModel? = nil,
          activate: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
          makeWindow: @escaping (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }) {
         self.model = model
-        self.defaults = defaults
         self.history = history ?? TraceModel()
         self.activate = activate
         self.makeWindow = makeWindow
@@ -61,14 +57,14 @@ enum SkySteerMain {
         confirm.onKeyChange = { [weak self] isKey in self?.model.panelKeyChanged(isKey) }
         self.confirm = confirm
         ghost = GhostOverlayController(model: model)
-        showLaunchWindow()
+        showConnect()
     }
 
     /// Opening the app from Finder while it runs. The visible-windows flag also counts the capsule, so it is ignored.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // An open question is already on screen and keeps the keyboard.
         guard model.confirms.current == nil else { return false }
-        if windows["connect"] == nil, windows["welcome"] != nil { showWelcome() } else { showConnect() }
+        showConnect()
         return false
     }
 
@@ -139,20 +135,15 @@ enum SkySteerMain {
 
     // MARK: Windows
 
-    func showLaunchWindow() {
-        if defaults.bool(forKey: Self.welcomedKey) { return showConnect() }
-        defaults.set(true, forKey: Self.welcomedKey)
-        showWelcome()
-    }
-
-    private func showWelcome() {
-        show("welcome", title: "Welcome to SkySteer",
-             WelcomeView(connect: { [weak self] in self?.closeWindow("welcome"); self?.showConnect() }))
-    }
-
-    private func showConnect() {
+    func showConnect() {
         show("connect", title: "Connect OpenAI",
-             ConnectView(model: model))
+             ConnectView(model: model, start: { [weak self] in Task { await self?.startFromSetup() } }))
+    }
+
+    /// Setup gets out of the way of the target once a rehearsal runs, and stays to say why when it does not.
+    func startFromSetup() async {
+        guard await model.startRehearsal() else { return }
+        windows["connect"]?.close()
     }
 
     /// What the local logs say about recent tasks. An open question keeps the keyboard.
@@ -195,10 +186,6 @@ enum SkySteerMain {
         window.center()
         window.makeKeyAndOrderFront(nil)
         windows[id] = window
-    }
-
-    private func closeWindow(_ id: String) {
-        windows[id]?.close()
     }
 
     /// Coming back to Settings, also from System Settings, shows what macOS allows now.

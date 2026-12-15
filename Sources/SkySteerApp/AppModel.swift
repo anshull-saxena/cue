@@ -37,6 +37,8 @@ import SkySteerSim
     private var live: LiveRun?
     /// The permission the last try to turn on Execute stopped at.
     private var missingForExecute: Permission?
+    /// Asked for since launch and still off. macOS shows its question only once.
+    @Published private var refused: Set<Permission> = []
     private let backend: Backend
 
     /// Launching never asks for a permission, reads a keychain or opens a connection.
@@ -60,29 +62,17 @@ import SkySteerSim
         }
     }
 
-    /// Ways in that still work with what the user has allowed.
-    var fallbacks: [String] {
-        var notes: [String] = []
-        if permissions[.screen] == false {
-            notes.append("Without Screen Recording SkySteer cannot see the screen, so it cannot plan.")
-        }
-        if permissions[.accessibility] == false || permissions[.inputMonitoring] == false {
-            notes.append("Rehearsal still works; Execute needs Accessibility and Input Monitoring.")
-        }
-        if permissions[.microphone] == false {
-            notes.append("Talk is off; typing a task always works.")
-        }
-        return notes
-    }
-
     // MARK: Permissions and model check
 
     @discardableResult
     func check(_ permission: Permission, request: Bool) async -> Bool {
         let granted = await backend.check(permission, request: request)
         permissions[permission] = granted
+        if granted { refused.remove(permission) } else if request { refused.insert(permission) }
         return granted
     }
+
+    func wasRefused(_ permission: Permission) -> Bool { refused.contains(permission) }
 
     /// Looks without prompting, also at what was already known: the user may just be back from System Settings.
     func refreshPermissions() async {
@@ -120,7 +110,7 @@ import SkySteerSim
                 try await backend.checkVision(config)
                 outcome = .passed
             } catch {
-                outcome = .failed("Vision check failed: \(Self.describe(error)). Real control stays off.")
+                outcome = .failed("\(Self.describe(error)).")
             }
             guard check == visionCheck else { return }
             vision = outcome
@@ -141,10 +131,12 @@ import SkySteerSim
         demo.start(scenario)
     }
 
-    func startRehearsal() async {
+    /// Whether a new rehearsal is now running because of this call.
+    @discardableResult
+    func startRehearsal() async -> Bool {
         let leaving = execute
         // A rehearsal that is already starting needs no second one.
-        guard leaving || !starting else { return }
+        guard leaving || !starting else { return false }
         if leaving {
             // Real input ends before anything that can wait or fail.
             _ = beginGeneration(.live)
@@ -153,12 +145,13 @@ import SkySteerSim
         }
         attempt += 1
         let request = attempt
-        await startLive(execute: false, attempt: request)
+        let started = await startLive(execute: false, attempt: request)
         // Still the latest request, so no session was begun.
         if leaving, request == attempt {
             starting = false
             mode = .idle
         }
+        return started
     }
 
     func confirmExecute() async {
@@ -186,20 +179,21 @@ import SkySteerSim
         await startRehearsal()
     }
 
-    private func startLive(execute wantsExecute: Bool, attempt request: Int) async {
+    @discardableResult
+    private func startLive(execute wantsExecute: Bool, attempt request: Int) async -> Bool {
         guard case .success(let config) = draft.config(environment: backend.environment) else {
             notice = "Connect OpenAI first."
-            return
+            return false
         }
-        guard visionPassed() else { return }
+        guard visionPassed() else { return false }
         let screen = await check(.screen, request: true)
-        guard request == attempt else { return }
+        guard request == attempt else { return false }
         guard screen else {
             notice = "Screen Recording is off. SkySteer needs it to see the screen."
-            return
+            return false
         }
         // Another check may have started while macOS was asking.
-        guard visionPassed() else { return }
+        guard visionPassed() else { return false }
         let current = beginGeneration(.live)
         execute = wantsExecute
         starting = true
@@ -220,24 +214,26 @@ import SkySteerSim
             let run = try await backend.makeLive(LiveRequest(config: config, execute: wantsExecute), callbacks: callbacks)
             guard current == generation else {
                 await run.shutdown()
-                return
+                return false
             }
             live = run
             starting = false
             // Real input stays locked until the takeover monitor has seen one event from the user.
             notice = wantsExecute ? Self.executeReadyNotice : Self.rehearsalNotice
+            return true
         } catch {
-            guard current == generation else { return }
+            guard current == generation else { return false }
             starting = false
             mode = .idle
             self.execute = false
             notice = "Could not start: \(Self.describe(error))."
+            return false
         }
     }
 
     private func visionPassed() -> Bool {
         if vision == .passed { return true }
-        notice = "Run the vision check first. Real control stays off until it passes."
+        notice = "Choose Check Model first."
         return false
     }
 
@@ -447,6 +443,6 @@ import SkySteerSim
 
     static func describe(_ error: Error) -> String {
         if let rejection = error as? Rejection { return rejection.userText.trimmingCharacters(in: .punctuationCharacters) }
-        return (error as NSError).localizedDescription
+        return (error as NSError).localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 }

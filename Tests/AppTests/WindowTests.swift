@@ -8,11 +8,10 @@ import SkySteerCore
     private var opened: [FakeWindow] = []
     private var activations = 0
 
-    private func makeDelegate(_ model: AppModel, welcomed: Bool) -> AppDelegate {
-        let defaults = MemoryDefaults()
-        defaults.flags[AppDelegate.welcomedKey] = welcomed
-        return AppDelegate(model: model, defaults: defaults, history: TraceModel(folder: "/nonexistent"), activate: { [unowned self] in activations += 1 },
-                           makeWindow: { [unowned self] controller in
+
+    private func makeDelegate(_ model: AppModel) -> AppDelegate {
+        AppDelegate(model: model, history: TraceModel(folder: "/nonexistent"), activate: { [unowned self] in activations += 1 },
+                    makeWindow: { [unowned self] controller in
             let window = FakeWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
                                     styleMask: [.titled], backing: .buffered, defer: true)
             window.contentViewController = controller
@@ -29,7 +28,7 @@ import SkySteerCore
         let app = NSApplication.shared
         let previous = app.mainMenu
         defer { app.mainMenu = previous }
-        makeDelegate(AppModel(backend: FakeBackend()), welcomed: true)
+        makeDelegate(AppModel(backend: FakeBackend()))
             .applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
 
         let edit = try XCTUnwrap(app.mainMenu?.item(withTitle: "Edit")?.submenu)
@@ -46,24 +45,50 @@ import SkySteerCore
         }
     }
 
-    func testWelcomeShowsOnceThenLaunchOpensConnect() {
-        let delegate = makeDelegate(AppModel(backend: FakeBackend()), welcomed: false)
-        delegate.showLaunchWindow()
-        XCTAssertEqual(opened.map(\.title), ["Welcome to SkySteer"])
+    func testSetupLeavesOnlyOnceTheRehearsalRuns() async {
+        let backend = FakeBackend(grants: [.screen: false])
+        let model = AppModel(backend: backend), delegate = makeDelegate(model)
+        delegate.showConnect()
+        model.draft.key = "test-key"
 
-        // Reopening brings the welcome window back instead of skipping it.
-        reopen(delegate)
-        XCTAssertEqual(opened.count, 1)
-        XCTAssertEqual(opened[0].fronted, 2)
+        // Unchecked key, refused screen access, then a capture that does not start: the reason stays in view.
+        await delegate.startFromSetup()
+        XCTAssertEqual(model.notice, "Choose Check Model first.")
+        await model.verifyModel()
+        await delegate.startFromSetup()
+        XCTAssertTrue(model.wasRefused(.screen))
+        backend.grants[.screen] = true
+        backend.liveError = Rejection.streamStalled
+        await delegate.startFromSetup()
+        XCTAssertTrue(model.notice?.hasPrefix("Could not start") == true)
+        XCTAssertEqual(opened[0].closed, 0)
 
-        opened[0].close()
-        delegate.showLaunchWindow()
-        XCTAssertEqual(opened.map(\.title), ["Welcome to SkySteer", "Connect OpenAI"])
+        backend.liveError = nil
+        await delegate.startFromSetup()
+        XCTAssertTrue(model.hasLive)
+        XCTAssertFalse(model.execute)
+        XCTAssertFalse(model.talking)
+        XCTAssertEqual(opened[0].closed, 1)
+    }
+
+    /// The key changed while the session was opening: that session is gone, so setup is still needed.
+    func testSetupStaysWhenTheStartIsOvertaken() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let model = await connectedModel(backend), delegate = makeDelegate(model)
+        delegate.showConnect()
+        backend.holdLive = true
+        let start = Task { await delegate.startFromSetup() }
+        while !backend.isHoldingLive { await Task.yield() }
+        model.draft.key = "other-key"
+        backend.releaseLive()
+        await start.value
+        XCTAssertFalse(model.hasLive)
+        XCTAssertEqual(opened[0].closed, 0)
     }
 
     func testReopenRestoresTheSameWindow() {
-        let delegate = makeDelegate(AppModel(backend: FakeBackend()), welcomed: true)
-        delegate.showLaunchWindow()
+        let delegate = makeDelegate(AppModel(backend: FakeBackend()))
+        delegate.showConnect()
         opened[0].minimized = true
 
         reopen(delegate)
@@ -77,8 +102,8 @@ import SkySteerCore
         let backend = FakeBackend(grants: [.screen: true])
         let model = await connectedModel(backend)
         await model.startRehearsal()
-        let delegate = makeDelegate(model, welcomed: true)
-        delegate.showLaunchWindow()
+        let delegate = makeDelegate(model)
+        delegate.showConnect()
         opened[0].close()
         let generation = model.generation
 
@@ -96,8 +121,8 @@ import SkySteerCore
 
     func testReturningToSettingsLooksAtPermissionsAgainWithoutPrompting() async {
         let backend = FakeBackend()
-        let model = AppModel(backend: backend), delegate = makeDelegate(model, welcomed: true)
-        delegate.showLaunchWindow()
+        let model = AppModel(backend: backend), delegate = makeDelegate(model)
+        delegate.showConnect()
         await drainMain()
         backend.grants[.accessibility] = true
         delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: opened[0]))
@@ -108,7 +133,7 @@ import SkySteerCore
 
     func testHistoryOpensOnceAndNeverOverAnOpenQuestion() async {
         let model = AppModel(backend: FakeBackend(), confirms: ConfirmBroker(frontApp: { nil }))
-        let delegate = makeDelegate(model, welcomed: true)
+        let delegate = makeDelegate(model)
         let answer = Task { await model.confirms.ask(ConfirmRequest(run: 1, turn: 1, reason: "Sends", summary: "Click Send")) }
         while model.confirms.current == nil { await Task.yield() }
         delegate.showHistory()
@@ -125,7 +150,7 @@ import SkySteerCore
 
     func testReopenLeavesAnOpenQuestionAlone() async {
         let model = AppModel(backend: FakeBackend(), confirms: ConfirmBroker(frontApp: { nil }))
-        let delegate = makeDelegate(model, welcomed: true)
+        let delegate = makeDelegate(model)
         let request = ConfirmRequest(run: 1, turn: 1, reason: "Sending cannot be undone.", summary: "Click Send")
         let answer = Task { await model.confirms.ask(request) }
         while model.confirms.current == nil { await Task.yield() }
@@ -147,15 +172,13 @@ import SkySteerCore
 private final class FakeWindow: NSWindow {
     var fronted = 0
     var minimized = false
+    var closed = 0
 
     override var isMiniaturized: Bool { minimized }
     override func deminiaturize(_ sender: Any?) { minimized = false }
     override func makeKeyAndOrderFront(_ sender: Any?) { fronted += 1 }
-}
-
-private final class MemoryDefaults: UserDefaults {
-    var flags: [String: Bool] = [:]
-
-    override func bool(forKey defaultName: String) -> Bool { flags[defaultName] ?? false }
-    override func set(_ value: Bool, forKey defaultName: String) { flags[defaultName] = value }
+    override func close() {
+        closed += 1
+        super.close()
+    }
 }
