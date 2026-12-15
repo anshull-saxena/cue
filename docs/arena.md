@@ -1,6 +1,6 @@
 # Desktop CUA Arena field notes
 
-On December 15, 2026, we repeated three tasks with a SkySteer prototype. We used the same Mac, Chrome viewport (1504 × 733 CSS pixels), fixed seed 3141 and typed prompts. The browser scored the actions it received. The results describe those attempts only.
+On December 15, 2026, we repeated three tasks with a SkySteer prototype. We used the same Mac, Chrome viewport (1504 × 729 CSS pixels), fixed seed 3141 and typed prompts. The browser scored the actions it received. The results describe those attempts only.
 
 [arena.json](arena.json) contains all nine prototype trials from `2026-12-15-2003-SL/arena.json`, with the agent label normalized. The diagnostics excerpt comes from that batch's `timing.json`. The test notes below come from its `comparison.html`. The other builds used in development are outside this sample.
 

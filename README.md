@@ -92,7 +92,7 @@ The page runs locally and saves results in your browser. SkySteer still sends sc
 
 ### Earlier measurements
 
-**Historical prototype data. The current checkout has no published score.** We ran three repeats of each task on one Mac in Chrome (1504 × 733, seed 3141), with typed prompts, Execute and `gpt-6.1-terra`. The time column shows medians across trials and excludes speech recognition. Repeating the same sequence says little about unfamiliar apps.
+**Historical prototype data. The current checkout has no published score.** We ran three repeats of each task on one Mac in Chrome (1504 × 729, seed 3141), with typed prompts, Execute and `gpt-6.1-terra`. The time column shows medians across trials and excludes speech recognition. Repeating the same sequence says little about unfamiliar apps.
 
 | Task | Prototype outcome | Time measured |
 | --- | --- | --- |
