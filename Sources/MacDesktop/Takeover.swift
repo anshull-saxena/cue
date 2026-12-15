@@ -43,6 +43,19 @@ struct TakeoverDetector {
     }
 }
 
+/// What the takeover monitor watches over. It reads the run ticket and approval state on every
+/// event and calls `stop` with a `Rejection` raw value when the user takes over or monitoring is lost.
+public protocol TakeoverTarget: AnyObject, Sendable {
+    var takeoverTicket: Int { get }
+    var isConfirming: Bool { get }
+    func stop(_ reason: String)
+}
+
+extension Session: TakeoverTarget {
+    public var takeoverTicket: Int { gate.ticket }
+    public var isConfirming: Bool { gate.isConfirming }
+}
+
 public final class Takeover: @unchecked Sendable {
     private let lock = NSLock()
     private var listener: Listener?
@@ -50,11 +63,16 @@ public final class Takeover: @unchecked Sendable {
     public init() {}
 
     public func start(session: Session) throws {
-        guard let sink = session.sink as? EventSink, CGPreflightListenEventAccess(),
-              CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
+        guard let sink = session.sink as? EventSink else { throw Rejection.listeningLost }
+        try start(target: session, sink: sink)
+    }
+
+    /// Real input from `sink` is allowed only while this monitor is listening and has seen the user.
+    public func start(target: any TakeoverTarget, sink: EventSink) throws {
+        guard CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
         try lock.withLock {
             guard listener == nil else { throw Rejection.unavailable }
-            let next = Listener(session: session, sink: sink)
+            let next = Listener(session: target, sink: sink)
             try next.start()
             listener = next
         }
@@ -72,7 +90,7 @@ public final class Takeover: @unchecked Sendable {
 
     /// Detector state belongs only to the tap thread. A listener is never reused.
     private final class Listener: @unchecked Sendable {
-        private let session: Session
+        private let session: any TakeoverTarget
         private let sink: EventSink
         private var detector = TakeoverDetector()
         private let lifecycle = NSLock()
@@ -80,7 +98,7 @@ public final class Takeover: @unchecked Sendable {
         private var port: CFMachPort?
         private var inputSource: CFRunLoopSource?
 
-        init(session: Session, sink: EventSink) {
+        init(session: any TakeoverTarget, sink: EventSink) {
             self.session = session
             self.sink = sink
         }
@@ -150,12 +168,12 @@ public final class Takeover: @unchecked Sendable {
             }
             guard event.getIntegerValueField(.eventSourceUserData) != sink.marker else { return }
             sink.observedInput(port)
-            let confirming = session.gate.isConfirming
+            let confirming = session.isConfirming
             let ownClick = confirming && (type == .leftMouseDown || type == .rightMouseDown) &&
                 (event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) ||
                  Accessibility.isOverOwnWindow(event.location))
             if detector.shouldPause(type: type, event: event, marker: sink.marker, now: labNow(),
-                                    ticket: session.gate.ticket, confirming: confirming, ownClick: ownClick) {
+                                    ticket: session.takeoverTicket, confirming: confirming, ownClick: ownClick) {
                 session.stop(Rejection.takeover.rawValue)
             }
         }
