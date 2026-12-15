@@ -60,6 +60,30 @@ import XCTest
         XCTAssertFalse(window.isVisible)
     }
 
+    /// Screen Recording looks like the first thing to do, but Return still checks the model before and after it is allowed.
+    func testReturnChecksTheModelWhateverIsAllowed() async throws {
+        for allowed in [false, true] {
+            let backend = FakeBackend(grants: [.screen: allowed])
+            let model = AppModel(backend: backend)
+            // With a key there, the password field does not take the keyboard.
+            model.draft.key = "test-key"
+            await model.refreshPermissions()
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 560), styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: ConnectView(model: model, start: { XCTFail("Return never starts a rehearsal") }))
+            window.contentView?.layoutSubtreeIfNeeded()
+            await drainMain()
+            let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                       windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                                       charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+            XCTAssertTrue(window.performKeyEquivalent(with: enter), "allowed: \(allowed)")
+            await drainMain()
+            XCTAssertEqual(backend.visionCalls, 1, "allowed: \(allowed)")
+            XCTAssertFalse(backend.permissionCalls.contains { $0.1 })
+            XCTAssertFalse(window.isVisible)
+        }
+    }
+
     /// Drawing setup looks at permissions and never asks, checks or sends.
     func testOpeningSetupAsksForNothing() async throws {
         let backend = FakeBackend()

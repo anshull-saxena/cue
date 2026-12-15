@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Small tinted button for the capsule. The capsule rarely has the keyboard, and macOS draws its own prominent
+/// Small tinted button, mostly for the capsule. The capsule rarely has the keyboard, and macOS draws its own prominent
 /// buttons gray in such a window, so the one that matters now would not stand out.
 struct CapsuleButtonStyle: ButtonStyle {
     /// Nil for a button that is there but not the next thing to do.
@@ -19,11 +19,12 @@ struct CapsuleButtonStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
             configuration.label
-                .font(.system(size: 11, weight: tint == nil || !isEnabled ? .regular : .semibold))
+                .font(.subheadline.weight(tint == nil || !isEnabled ? .regular : .semibold))
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 8)
-                .frame(height: 20)
+                .padding(.vertical, 2)
+                .frame(minHeight: 20)
                 // Text keeps the label color, which stays readable whatever accent color the user chose.
                 .foregroundStyle(isEnabled ? Color.primary : Color(nsColor: .tertiaryLabelColor))
                 .background(fill, in: shape)

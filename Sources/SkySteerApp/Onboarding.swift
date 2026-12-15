@@ -29,9 +29,7 @@ struct ConnectView: View {
                     }
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Button("Check Model") { Task { await model.verifyModel() } }
-                                .keyboardShortcut(model.vision == .passed ? nil : .defaultAction)
-                                .disabled(model.vision == .checking)
+                            checkButton
                             visionStatus
                         }
                         fact("photo", "Sends synthetic test images to \(ProviderDraft.host), never your screen. Starting a session, "
@@ -120,10 +118,19 @@ struct ConnectView: View {
         .accessibilityValue(state.spoken)
     }
 
-    /// Blue only once it can be pressed. Never the default button: Return alone must not start sharing the screen.
+    /// Return checks the model at any time. macOS paints such a button blue, so while Screen Recording is still to be
+    /// allowed it wears a plain style: checking first is possible, but a restart would lose the key and the check.
+    @ViewBuilder private var checkButton: some View {
+        let button = Button("Check Model") { Task { await model.verifyModel() } }
+            .keyboardShortcut(model.vision == .passed ? nil : .defaultAction)
+            .disabled(model.vision == .checking)
+        if mark(1).isNext { button.buttonStyle(CapsuleButtonStyle()) } else { button }
+    }
+
+    /// Blue only when it is the next step. Never the default button: Return alone must not start sharing the screen.
     @ViewBuilder private var startButton: some View {
         let button = Button("Start Rehearsal", action: start).disabled(model.vision != .passed || model.starting)
-        if model.vision == .passed, !model.hasLive { button.buttonStyle(.borderedProminent) } else { button }
+        if mark(3).isNext { button.buttonStyle(.borderedProminent) } else { button }
     }
 
     /// One thing to know before pressing the button above it.
@@ -176,6 +183,11 @@ struct StepMark: View {
     enum State: Equatable {
         case done, next(Int), later(Int)
 
+        var isNext: Bool {
+            if case .next = self { return true }
+            return false
+        }
+
         var spoken: String {
             switch self {
             case .done: return "Done"
@@ -219,21 +231,39 @@ struct PermissionRow: View {
                     .foregroundStyle(granted == true ? Color.green : Color.secondary)
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(permission.title).font(step == nil ? .body : .headline)
-                if granted != true {
-                    Text(refused ? "Already on in System Settings? Quit and reopen SkySteer." : permission.purpose)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            if let step {
+                // Read out like the titles of the other steps.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(permission.title).font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityValue(step.spoken)
+                    explanation
                 }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(permission.title)
+                    explanation
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(granted == true ? "Allowed" : granted == false ? "Not allowed" : "Not checked")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(granted == true ? "Allowed" : granted == false ? "Not allowed" : "Not checked")
             Spacer()
             if granted != true {
-                Button(refused ? "Open System Settings" : "Allow…", action: refused ? open : ask).controlSize(.small)
-                    .accessibilityLabel(refused ? "Open System Settings for \(permission.title)" : "Allow \(permission.title)")
+                if step?.isNext == true { button.buttonStyle(.borderedProminent) } else { button }
             }
         }
+    }
+
+    @ViewBuilder private var explanation: some View {
+        if granted != true {
+            Text(refused ? "Already on in System Settings? Quit and reopen SkySteer." : permission.purpose)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var button: some View {
+        Button(refused ? "Open System Settings" : "Allow…", action: refused ? open : ask).controlSize(.small)
+            .accessibilityLabel(refused ? "Open System Settings for \(permission.title)" : "Allow \(permission.title)")
     }
 }
