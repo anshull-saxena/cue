@@ -86,11 +86,28 @@ import SkySteerCore
         XCTAssertEqual(backend.runs[0].submits, ["Open the Downloads folder."])
     }
 
+    func testPrimingFollowsVerificationAndLiveInputOnly() async {
+        let backend = FakeBackend(grants: [.screen: true, .microphone: true])
+        let model = await connectedModel(backend)
+        XCTAssertEqual(backend.primedModels, [model.draft.model])
+        await model.startRehearsal()
+        model.primeForTask()
+        await model.toggleTalk()
+        XCTAssertEqual(backend.primedModels, Array(repeating: model.draft.model, count: 3))
+        await model.toggleTalk()
+        model.draft.model = "another-model"
+        model.primeForTask()
+        model.startOfflineDemo(.popup)
+        model.primeForTask()
+        XCTAssertEqual(backend.primedModels.count, 3)
+    }
+
     func testFailedVisionCheckKeepsRealControlOff() async {
         let backend = FakeBackend(grants: [.screen: true])
         backend.visionError = Rejection.modelFailed
         let model = await connectedModel(backend)
         if case .failed = model.vision {} else { XCTFail("Expected a failed check") }
+        XCTAssertTrue(backend.primedModels.isEmpty)
 
         await model.startRehearsal()
         XCTAssertTrue(backend.liveRequests.isEmpty)

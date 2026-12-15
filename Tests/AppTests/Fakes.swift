@@ -47,6 +47,7 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
     private(set) var permissionCalls: [(Permission, Bool)] = []
     private(set) var settingsOpened: [Permission] = []
     private(set) var visionCalls = 0
+    private(set) var primedModels: [String] = []
     private(set) var liveRequests: [LiveRequest] = []
     private(set) var callbacks: [LiveCallbacks] = []
     private(set) var runs: [FakeLiveRun] = []
@@ -76,6 +77,8 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
         visionCalls += 1
         if let visionError { throw visionError }
     }
+
+    func prime(_ config: ProviderConfig) { primedModels.append(config.model) }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
         liveRequests.append(request)

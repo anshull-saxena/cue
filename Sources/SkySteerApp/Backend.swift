@@ -111,6 +111,7 @@ struct LiveCallbacks {
     func check(_ permission: Permission, request: Bool) async -> Bool
     func openSettings(for permission: Permission)
     func checkVision(_ config: ProviderConfig) async throws
+    func prime(_ config: ProviderConfig)
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
     func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun
 }
@@ -135,6 +136,10 @@ struct LiveCallbacks {
 
     func checkVision(_ config: ProviderConfig) async throws {
         try await ProviderFactory.checkVision(config)
+    }
+
+    func prime(_ config: ProviderConfig) {
+        Task.detached { await ProviderFactory.prime(config) }
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
