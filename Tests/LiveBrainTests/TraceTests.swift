@@ -101,6 +101,63 @@ import SkySteerCore
         XCTAssertEqual(task.events.first { $0.name == "command_refused" }?.number("posts"), Double(sink.actions.count))
     }
 
+    /// The end of a sentence that a newer one interrupted can open a task of its own, under the run of the last task.
+    func testATaskOpenedByAnEarlierSentenceIsStoppedNotReplaced() async throws {
+        let events = Collector(), log = try LiveRunLog(folder: folder), sink = RecordingSink()
+        let brain = brain([["done"]], sink: sink, log: log, events: events)
+        brain.submit("Open it")
+        _ = await waitUntil { !brain.isTaskOpen && events.kinds().contains(.finished) }
+        let sentence = brain.gate.advance()
+        brain.holdForSpeech(ticket: brain.gate.advance())
+        brain.hearEarlier(text: "Open the report", utterance: sentence, ticket: sentence)
+        XCTAssertTrue(brain.isTaskOpen)
+        brain.stopTask(.takeover)
+        _ = await waitUntil { !brain.isTaskOpen }
+        let tasks = TraceHistory.load(folder: folder)
+        XCTAssertEqual(tasks.map(\.outcome), [.stopped, .finished])
+        XCTAssertEqual(tasks.first?.reason, "takeover")
+        XCTAssertEqual(tasks.first?.events.filter { $0.name == "task_ended" }.count, 1)
+        XCTAssertEqual(sink.actions, [])
+    }
+
+    // MARK: Damaged or cut logs
+
+    func testANewLogWithoutItsFirstLineIsNotReadAsAnOlderOne() throws {
+        try write("20261201-101500-live-12.jsonl", [
+            #"{"event":"words_used","t_ms":1093,"sent_ms":1000,"wait_ms":92,"typed":true,"task":1}"#,
+            #"{"event":"text_submitted","t_ms":1500,"utterance":3}"#,
+            #"{"event":"request_sent","t_ms":1510,"task":1,"request":2}"#,
+            #"{"event":"command_executed","t_ms":2302,"started_ms":2300,"name":"click","task":1,"request":2}"#,
+            #"{"event":"task_ended","t_ms":2400,"outcome":"finished","task":1}"#,
+        ])
+        XCTAssertEqual(TraceHistory.load(folder: folder), [], "it can be neither dated nor timed")
+    }
+
+    func testOnlyInputTheLogConfirmsIsCounted() throws {
+        func task(_ command: String) -> [String] {
+            [#"{"event":"task_started","t_ms":1000,"sent_ms":1000,"wall_ms":1800000000000,"dry_run":false,"task":1}"#,
+             #"{"event":"\#(command),"name":"click","task":1}"#]
+        }
+        let posted = #""started_ms":1100,"posted_ms":1105,"posts":1"#
+        for (command, actions) in [
+            (#"command_executed","t_ms":1110,"dry_run":false,\#(posted)"#, [105.0]),
+            (#"command_refused","t_ms":1110,"dry_run":false,\#(posted)"#, [105]),
+            (#"command_executed","t_ms":1110,\#(posted)"#, []),
+            (#"command_refused","t_ms":1110,\#(posted)"#, []),
+            (#"command_executed","t_ms":1110,"dry_run":false,"started_ms":1100"#, []),
+        ] {
+            try write("20261201-101500-live-12.jsonl", task(command))
+            let read = try XCTUnwrap(TraceHistory.load(folder: folder).first)
+            XCTAssertEqual(read.actionMs, actions, command)
+            XCTAssertEqual(read.previewCount, 0, command)
+        }
+        try write("20261201-101500-live-12.jsonl", [
+            #"{"event":"text_submitted","t_ms":1000,"utterance":1}"#, #"{"event":"request_sent","t_ms":1010}"#,
+            #"{"event":"command_executed","t_ms":1110,"started_ms":1100,"name":"click","utterance":1}"#,
+        ])
+        XCTAssertEqual(try XCTUnwrap(TraceHistory.load(folder: folder).first).actionMs, [], "an older log that does not say it was real")
+    }
+
     // MARK: Older logs
 
     private let older = [
@@ -136,6 +193,32 @@ import SkySteerCore
         XCTAssertFalse(tasks[1].events.contains { ["stream_cancelled", "first_output"].contains($0.name) }, "those belong to the task before")
         XCTAssertEqual(tasks[2].events.last?.name, "stream_cancelled")
         XCTAssertEqual(tasks[0].startedAt.timeIntervalSince1970, 1_800_000_000 - 0.5, accuracy: 0.01)
+    }
+
+    func testAnOlderCommandStaysWithTheWordsItRanFor() throws {
+        func run(_ utterance: Int, started: Int) -> String {
+            #"{"event":"command_executed","t_ms":3005,"ready_ms":2880,"started_ms":\#(started),"name":"click","dry_run":false,"utterance":\#(utterance)}"#
+        }
+        func log(_ late: String) -> [String] {
+            [#"{"event":"text_submitted","t_ms":1000,"utterance":1}"#, #"{"event":"request_sent","t_ms":1010}"#,
+             #"{"event":"command_ready","t_ms":2880,"name":"click","utterance":1}"#,
+             #"{"event":"text_submitted","t_ms":3000,"utterance":5}"#, #"{"event":"stream_cancelled","t_ms":3001,"reason":"words"}"#,
+             late, #"{"event":"request_sent","t_ms":3010}"#, #"{"event":"task_stopped","t_ms":3500,"reason":"takeover"}"#]
+        }
+        try write("20261201-101500-live-12.jsonl", log(run(1, started: 2900)))
+        var tasks = TraceHistory.load(folder: folder)
+        XCTAssertEqual(tasks.map(\.outcome), [.stopped, .replaced])
+        XCTAssertEqual(tasks.map(\.actionMs), [[], [1900]], "the click was for the words before")
+        XCTAssertEqual(tasks[0].events.map(\.name), ["text_submitted", "request_sent", "task_stopped"])
+        XCTAssertFalse(String(decoding: TraceHistory.export(tasks[0]), as: UTF8.self).contains("click"))
+
+        // Words the log does not have, or a start before the words it names: it belongs to no task we can name.
+        for late in [run(3, started: 2900), run(5, started: 2900)] {
+            try write("20261201-101500-live-12.jsonl", log(late))
+            tasks = TraceHistory.load(folder: folder)
+            XCTAssertEqual(tasks.map(\.actionMs), [[], []])
+            XCTAssertFalse(tasks.flatMap(\.events).contains { $0.name == "command_executed" })
+        }
     }
 
     // MARK: Safety

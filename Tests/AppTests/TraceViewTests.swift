@@ -51,6 +51,21 @@ import XCTest
         ])
     }
 
+    func testInputTheLogDoesNotConfirmIsNotShownAsDone() async throws {
+        let file = folder + "/20261201-101500-live-9.jsonl", lines = try String(contentsOfFile: file, encoding: .utf8)
+        for damage in [#""dry_run":false,"stale""#, #""posted_ms":2300,"#] {
+            let damaged = lines.split(separator: "\n").filter { !$0.contains(#""name":"key""#) }.joined(separator: "\n")
+                .replacingOccurrences(of: damage, with: damage.hasSuffix(",") ? "" : #""stale""#)
+            try damaged.write(toFile: file, atomically: true, encoding: .utf8)
+            let history = TraceModel(folder: folder)
+            await history.reload().value
+            let task = history.tasks[1], shown = TraceText.timeline(task).map(\.text)
+            XCTAssertEqual(TraceText.actions(task), "No real input recorded", damage)
+            XCTAssertFalse(shown.contains("Did click"), damage)
+            XCTAssertTrue(shown.contains("Ran click, but the log does not confirm real input"), damage)
+        }
+    }
+
     /// Draws the view the way its window would, at the narrowest and the usual width.
     func testLayoutFitsItsWindow() async throws {
         let history = TraceModel(folder: folder)

@@ -608,9 +608,10 @@ public struct Sent: Sendable {
 
     /// Each run gets at most one terminal event.
     private func end(_ run: Int, _ event: LabEvent, failure: String? = nil) {
-        guard ended.insert(run).inserted else { return }
+        // A task opened by the end of an earlier sentence still has the run of the task before it, which has ended.
         closeTask(event.kind == .finished ? (previewed ? "previewed" : "finished") : event.kind == .failed ? "failed" : "stopped",
                   reason: event.reason, failure: failure)
+        guard ended.insert(run).inserted else { return }
         onEvent(event)
     }
 }

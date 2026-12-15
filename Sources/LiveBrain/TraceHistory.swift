@@ -5,6 +5,8 @@ public struct TraceEvent: Equatable, Sendable {
     public let name: String
     /// Milliseconds since the task began.
     public let ms: Double
+    /// When this command began to send real input, if the log confirms that it did.
+    public let inputMs: Double?
     let fields: [String: TraceValue]
 
     public func number(_ key: String) -> Double? { if case .number(let value)? = fields[key] { return value } else { return nil } }
@@ -87,7 +89,8 @@ public enum TraceHistory {
                   let record = TraceSchema.clean(object), record.number("t_ms") != nil else { return nil }
             return record
         }
-        let marked = records.contains { ["task_started", "send_dropped"].contains($0.word("event")) }
+        // The size limit can cut off the first line of a task. Older logs never number their tasks.
+        let marked = records.contains { $0.number("task") != nil || ["task_started", "send_dropped"].contains($0.word("event")) }
         return marked ? parseMarked(records, id: id, isOpen: isOpen) : parseOlder(records, id: id, modified: modified)
     }
 
@@ -143,6 +146,15 @@ public enum TraceHistory {
                 continue
             }
             guard event != "prime_done", let last = entries.indices.last else { continue }
+            // A command can end after newer words were logged, but it names the words it ran for. One that fits no
+            // entry, or began before its own, is left out rather than given to another task.
+            if let utterance = record.number("utterance") {
+                let began = ["t_ms", "ready_ms", "started_ms"].compactMap(record.number).min()!
+                guard let owner = entries.lastIndex(where: { $0.utterance == utterance }),
+                      began >= entries[owner].records[0].number("t_ms")! else { continue }
+                entries[owner].records.append(record)
+                continue
+            }
             switch event {
             case "request_sent": (entries[last].awaitsRequest, entries[last].requestOpen) = (false, true)
             case "stream_cancelled":
@@ -179,18 +191,23 @@ public enum TraceHistory {
 
     private static func make(_ records: [Record], id: String, start: Double, date: Date, isOlder: Bool, mode: TraceTask.Mode,
                              outcome: TraceTask.Outcome, reason: String? = nil, failure: String? = nil, end: Double?) -> TraceTask {
-        var actions: [Double] = [], previews = 0
-        for record in records where ["command_executed", "command_refused"].contains(record.word("event")) {
-            let ran = record.word("event") == "command_executed", isWait = ["wait", "done"].contains(record.word("name"))
-            if record.flag("dry_run") == true {
-                if ran, !isWait { previews += 1 }
-            } else if let at = record.number("posted_ms") ?? (isOlder && ran && !isWait ? record.number("started_ms") : nil) {
-                actions.append(at - start)
+        var previews = 0
+        let events = records.map { record in
+            let event = record.word("event") ?? "other", ran = event == "command_executed"
+            let isWait = ["wait", "done"].contains(record.word("name"))
+            var input: Double?
+            if ran || event == "command_refused" {
+                // Without the flag, a preview and real input look the same.
+                switch record.flag("dry_run") {
+                case true?: if ran, !isWait { previews += 1 }
+                case false?: input = record.number("posted_ms") ?? (isOlder && ran && !isWait ? record.number("started_ms") : nil)
+                case nil: break
+                }
             }
+            return TraceEvent(name: event, ms: record.number("t_ms")! - start, inputMs: input.map { $0 - start }, fields: record)
         }
-        let events = records.map { TraceEvent(name: $0.word("event") ?? "other", ms: $0.number("t_ms")! - start, fields: $0) }
         return TraceTask(id: id, startedAt: date, isOlderLog: isOlder, mode: mode, outcome: outcome, reason: reason, failure: failure,
-                         durationMs: end.map { $0 - start }, actionMs: actions.sorted(), previewCount: previews, events: events)
+                         durationMs: end.map { $0 - start }, actionMs: events.compactMap(\.inputMs).sorted(), previewCount: previews, events: events)
     }
 
     // MARK: Export

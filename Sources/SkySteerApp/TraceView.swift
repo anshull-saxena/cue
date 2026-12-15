@@ -151,8 +151,11 @@ enum TraceText {
 
     static func actions(_ task: TraceTask) -> String {
         guard let first = task.firstActionMs else {
-            return task.previewCount > 0 ? "Previewed \(task.previewCount) step\(task.previewCount == 1 ? "" : "s"), no real input"
-                : task.isOlderLog ? "No real input recorded" : "No real input"
+            let unconfirmed = task.events.contains {
+                $0.name == "command_executed" && $0.word("name") != "wait" && $0.flag("dry_run") != true
+            }
+            return task.previewCount > 0 && !unconfirmed ? "Previewed \(task.previewCount) step\(task.previewCount == 1 ? "" : "s"), no real input"
+                : task.isOlderLog || unconfirmed ? "No real input recorded" : "No real input"
         }
         var parts = ["First input after \(seconds(first))", "\(task.actionMs.count) action\(task.actionMs.count == 1 ? "" : "s")"]
         if let gap = task.medianGapMs { parts.append("\(seconds(gap)) apart") }
@@ -223,11 +226,13 @@ enum TraceText {
             case "command_executed":
                 if event.word("name") == "wait" {
                     add(event, event.flag("woke_early") == true ? "Wait ended: the screen changed" : "Wait ended")
-                } else if event.flag("dry_run") == true { add(event, "Previewed \(verb)") } else {
+                } else if event.flag("dry_run") == true { add(event, "Previewed \(verb)") } else if event.inputMs == nil {
+                    add(event, "Ran \(verb), but the log does not confirm real input")
+                } else {
                     add(event, "Did \(verb)", at: event.number("posted_ms").map { $0 - event.number("t_ms")! + event.ms })
                 }
             case "command_refused":
-                add(event, "Did not do \(verb): \(reason)" + (event.number("posts") == nil ? "" : ", after part of it was sent"))
+                add(event, "Did not do \(verb): \(reason)" + (event.inputMs == nil ? "" : ", after part of it was sent"))
             case "line_rejected": add(event, "Could not read a \(event.word("name") == "other" ? "line" : verb + " line"): \(reason)")
             case "no_command": add(event, "Reply had nothing to do: \(reason)")
             case "approval_asked": add(event, "Asked for your approval")
