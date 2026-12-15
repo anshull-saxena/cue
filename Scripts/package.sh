@@ -87,7 +87,7 @@ else
   <key>CFBundleExecutable</key>
   <string>SkySteerApp</string>
   <key>CFBundleIdentifier</key>
-  <string>com.withalignai.skysteer</string>
+  <string>io.github.withalignai.skysteer</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -127,7 +127,7 @@ fi
 echo "[3/5] Validating Info.plist..."
 plutil -lint "${CONTENTS_DIR}/Info.plist"
 
-BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${CONTENTS_DIR}/Info.plist" 2>/dev/null || echo 'com.withalignai.skysteer')"
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${CONTENTS_DIR}/Info.plist" 2>/dev/null || echo 'io.github.withalignai.skysteer')"
 BUNDLE_EXEC="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${CONTENTS_DIR}/Info.plist" 2>/dev/null || echo 'SkySteerApp')"
 
 if [[ ! -x "${MACOS_DIR}/${BUNDLE_EXEC}" ]]; then
