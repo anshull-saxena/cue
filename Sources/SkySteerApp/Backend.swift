@@ -119,6 +119,17 @@ struct LiveCallbacks {
     func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun
 }
 
+/// Every warm-up image the app sends goes through here. Each one costs money, so checking the model, starting a
+/// session and opening the task field in a row send only one. The key is never part of the name.
+enum WarmUp {
+    static let interval: TimeInterval = 20
+
+    static func run(_ config: ProviderConfig, now: TimeInterval = labNow(), send: () -> Void) {
+        guard PrimeThrottle.claim("\(config.destinationHost)|\(config.model)", minInterval: interval, now: now) else { return }
+        send()
+    }
+}
+
 @MainActor final class SystemBackend: Backend {
     let environment: [String: String]
 
@@ -144,7 +155,7 @@ struct LiveCallbacks {
     /// Warms the live brain's own connection with a synthetic image. No screen is sent.
     func prime(_ config: ProviderConfig) {
         guard let key = config.apiKey, !key.isEmpty else { return }
-        LiveBrain.prime(options: LiveOptions(model: config.model), key: key)
+        WarmUp.run(config) { LiveBrain.prime(options: LiveOptions(model: config.model), key: key) }
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {

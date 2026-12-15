@@ -27,11 +27,11 @@ enum TierMemory {
 }
 
 /// Keeps priming to one request per host and model within `minInterval`.
-enum PrimeThrottle {
+package enum PrimeThrottle {
     private static let lock = NSLock()
     private static var last: [String: TimeInterval] = [:]
 
-    static func claim(_ key: String, minInterval: TimeInterval, now: TimeInterval = labNow()) -> Bool {
+    package static func claim(_ key: String, minInterval: TimeInterval, now: TimeInterval = labNow()) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if let previous = last[key], now - previous < minInterval { return false }

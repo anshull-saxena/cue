@@ -161,7 +161,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             takeover = monitor
         }
         brain.start()
-        brain.prime()
+        WarmUp.run(config) { brain.prime() }
         return LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover)
     }
 
