@@ -134,6 +134,24 @@ import SkySteerCore
         XCTAssertEqual(model.hud.phase, .paused)
     }
 
+    func testDenyShowsAStopAndKeepsListening() async {
+        let backend = FakeBackend(environment: ["OPENAI_API_KEY": "voice-key"],
+                                  grants: [.screen: true, .microphone: true])
+        let model = AppModel(backend: backend)
+        await model.verifyModel()
+        await model.startRehearsal()
+        await model.toggleTalk()
+        model.receive(LabEvent(.instruction, run: 1, note: "Submit the form"), generation: model.generation)
+        model.receive(LabEvent(.stopped, run: 1, reason: .declined), generation: model.generation)
+        XCTAssertEqual(model.hud.phase, .stopped)
+        XCTAssertEqual(model.hud.detail, "Not approved, so the task stopped. Steps already done are kept.")
+        XCTAssertTrue(model.talking)
+
+        model.receive(LabEvent(.instruction, run: 3, note: "Click Cancel"), generation: model.generation)
+        model.receive(LabEvent(.stopped, run: 1, reason: .declined), generation: model.generation)
+        XCTAssertEqual(model.hud.phase, .planning, "a late refusal does not touch the new task")
+    }
+
     func testSupersededStopKeepsListening() async {
         let backend = FakeBackend(environment: ["OPENAI_API_KEY": "voice-key"],
                                   grants: [.screen: true, .microphone: true])

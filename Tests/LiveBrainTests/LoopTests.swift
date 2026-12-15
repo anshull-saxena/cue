@@ -5,8 +5,8 @@ import SkySteerCore
 
 /// The live pacing: lines run as they arrive, at most six per turn, a refusal drops the rest and looks again.
 @MainActor final class LoopTests: XCTestCase {
-    private func brain(lines: [[String]], frames: FakeFrames, sink: RecordingSink, events: Collector,
-                       log: LiveRunLog? = nil, desktop: FakeDesktop? = nil,
+    private func brain(lines: [[String]], frames: FakeFrames, sink: any InputSink, events: Collector,
+                       log: LiveRunLog? = nil, desktop: FakeDesktop? = nil, confirm: @escaping @Sendable () async -> Bool = { false },
                        beforeLines: (@Sendable (Int) -> Void)? = nil) -> (LiveBrain, Counter) {
         let calls = Counter()
         let reader: LiveReader = { _, log, first, onLine in
@@ -17,7 +17,7 @@ import SkySteerCore
             for line in call <= lines.count ? lines[call - 1] : ["done"] { onLine(line) }
         }
         let brain = LiveBrain(options: LiveOptions(), key: "sk-test-secret", frames: frames, desktop: desktop ?? FakeDesktop(), sink: sink,
-                              log: log, confirm: { _ in false }, onEvent: { events.add($0) }, reader: reader)
+                              log: log, confirm: { _ in await confirm() }, onEvent: { events.add($0) }, reader: reader)
         brain.start()
         return (brain, calls)
     }
@@ -110,6 +110,41 @@ import SkySteerCore
             XCTAssertEqual(calls.count, LiveBrain.maxEmptyReplies)
             XCTAssertTrue(sink.actions.isEmpty)
         }
+    }
+
+    func testDenyEndsTheTaskKeepsEarlierStepsAndSendsNothingMore() async {
+        let sink = RecordingSink(), events = Collector()
+        let (brain, calls) = self.brain(lines: [["click 20 20", "click 40 20", "click 60 20", "confirm click 100 60", "click 10 10", "done"]],
+                                        frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
+        brain.submit("Fill in the form and submit it")
+        let closed = await waitUntil { events.kinds().contains(.stopped) && !brain.isTaskOpen }
+        XCTAssertTrue(closed)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(calls.count, 1, "the model is not asked again")
+        XCTAssertEqual(sink.actions.count, 3, "earlier steps stay, later lines never run")
+        let ends = events.events.filter { [.stopped, .finished, .failed].contains($0.kind) }
+        XCTAssertEqual(ends.map(\.reason), [.declined])
+
+        brain.submit("Open the File menu")
+        let finished = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertTrue(finished, "a new task is not affected")
+        XCTAssertEqual(calls.count, 2)
+    }
+
+    func testNewWordsBeforeTheDenyAreNotStoppedByIt() async {
+        final class Box: @unchecked Sendable { weak var brain: LiveBrain? }
+        let sink = RecordingSink(), events = Collector(), box = Box()
+        let (brain, _) = self.brain(lines: [["confirm click 100 60"], ["click 20 20", "done"]], frames: FakeFrames(makeFrame(id: 1)),
+                                    sink: sink, events: events, confirm: {
+            await MainActor.run { box.brain?.submit("Click the other one instead") }
+            return false
+        })
+        box.brain = brain
+        brain.submit("Submit the form")
+        let finished = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertTrue(finished)
+        XCTAssertFalse(events.kinds().contains(.stopped))
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)])
     }
 
     func testDoneAfterOnlyRefusalsFailsWithTheReason() async {

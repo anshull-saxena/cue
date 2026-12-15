@@ -30,8 +30,8 @@ public final class LiveGate: @unchecked Sendable {
 
     /// Advances only when nothing newer has happened since `ticket`; nil otherwise. One step under the lock,
     /// so a stop from another thread can never be overtaken by late speech.
-    public func advance(from ticket: Int, held: Bool = false) -> Int? {
-        lock.withLock { epoch == ticket ? step(held: held, stop: false) : nil }
+    public func advance(from ticket: Int, held: Bool = false, stop: Bool = false) -> Int? {
+        lock.withLock { epoch == ticket ? step(held: held, stop: stop) : nil }
     }
 
     /// The user or the monitor stopped everything after `ticket` was taken.

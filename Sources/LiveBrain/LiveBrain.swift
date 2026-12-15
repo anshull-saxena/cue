@@ -391,6 +391,9 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                 }
                 // Without a live takeover monitor nothing may be posted; asking the model again cannot fix that.
                 if reason == .listeningLost { stopTask(.listeningLost) }
+                // A refused approval ends the task; what already ran stays. Words that arrived since the answer
+                // have moved the gate on, and then they decide instead.
+                if reason == .declined, gate.advance(from: run, stop: true) != nil { stopTask(.declined, advance: false) }
             }
             let wokeEarly = step.name == "wait" && outcome.ran && executor.wokeEarly
             results.append("\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"

@@ -126,7 +126,7 @@ extension Rejection {
         case .secureField: return "Password fields are off limits."
         case .blockedApp: return "This app is off limits."
         case .blockedKey: return "That shortcut is off limits."
-        case .declined: return "You declined the action."
+        case .declined: return "Not approved, so the task stopped. Steps already done are kept."
         case .invalid: return "The model sent a command SkySteer could not read."
         case .superseded: return "A newer task replaced this one."
         case .inputFailed: return "macOS did not accept the input."

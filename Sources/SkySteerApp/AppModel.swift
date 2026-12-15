@@ -309,7 +309,8 @@ import SkySteerSim
     }
 
     static func endsAttention(_ event: LabEvent) -> Bool {
-        if event.kind == .stopped { return event.reason != .superseded }
+        // Denying one action is an answer, not a takeover: the user may go on talking.
+        if event.kind == .stopped { return event.reason != .superseded && event.reason != .declined }
         return event.reason == .takeover || event.reason == .listeningLost
     }
 
