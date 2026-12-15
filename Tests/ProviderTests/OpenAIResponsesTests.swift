@@ -4,6 +4,9 @@ import XCTest
 import SkySteerCore
 
 final class OpenAIResponsesTests: XCTestCase {
+    override func setUp() { TierMemory.reset() }
+    override func tearDown() { TierMemory.reset() }
+
     private func client(_ transport: FakeTransport) throws -> OpenAIResponsesClient {
         try OpenAIResponsesClient(config: ProviderConfig(kind: .openai, model: "gpt-6.1-terra", apiKey: fakeKey), transport: transport)
     }
@@ -20,7 +23,7 @@ final class OpenAIResponsesTests: XCTestCase {
         XCTAssertEqual(body["model"] as? String, "gpt-6.1-terra")
         XCTAssertEqual(body["stream"] as? Bool, true)
         XCTAssertEqual(body["store"] as? Bool, false)
-        XCTAssertNil(body["service_tier"], "a faster paid tier must never be switched on silently")
+        XCTAssertEqual(body["service_tier"] as? String, "fast", "same tier as livecu")
         XCTAssertEqual((body["reasoning"] as? [String: Any])?["effort"] as? String, "low")
         XCTAssertTrue((body["instructions"] as? String ?? "").contains(Command.instructions))
         XCTAssertFalse((body["instructions"] as? String ?? "").contains("exactly one command"))

@@ -46,7 +46,7 @@ public enum Prompt {
 /// JPEG encoding of request frames. Frames are sent at their own pixel size so model
 /// coordinates stay in frame pixels.
 public enum ImageEncoder {
-    public static func jpeg(_ frame: Frame, quality: Double = 0.82) throws -> Data {
+    public static func jpeg(_ frame: Frame, quality: Double = 0.7) throws -> Data {
         let data = NSMutableData()
         guard let image = frame.cgImage(),
               let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
