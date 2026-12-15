@@ -10,7 +10,7 @@ SkySteer lives in the menu bar. Try **“Click File in the menu bar.”** In Reh
 
 ## Your first 60 seconds after building
 
-Use a Mac running macOS 14 or later with Swift 5.9 or newer. If you need the Command Line Tools, run `xcode-select --install` first. For a task, you'll need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`.
+Use a Mac running macOS 14 or later with Swift 5.9 or newer. If you need the Command Line Tools, run `xcode-select --install` first. SkySteer is currently built from source; no notarized downloads or release binaries are published yet. For a task, you'll need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`.
 
 From the root of the current SkySteer trial checkout, run this in Terminal.
 
@@ -45,9 +45,9 @@ permissions, change security settings, or enable Execute.
 
 ### When you want real input
 
-In the floating panel choose **Execute… → Turn On Execute**. Grant **Accessibility** and **Input Monitoring** to SkySteer. It asks for one at a time, so choose **Execute…** again after each. Move the mouse once before sending a task so the monitor can see you. Start in a disposable document. To try voice, choose **Talk** and grant **Microphone**. Talk sends microphone audio to OpenAI for transcription. Use **Stop Talking** when finished.
+In the floating panel choose **Execute… → Turn On Execute**. Grant **Accessibility** and **Input Monitoring** to SkySteer. It asks for one at a time, so choose **Execute…** again after each. Move the mouse once (or press a key) before the first Execute task so the monitor confirms it can see you. Start in a disposable document. To try voice, choose **Talk** and grant **Microphone**. Talk sends microphone audio to OpenAI for realtime transcription. Use **Stop Talking** when finished.
 
-To interrupt, use **Stop**. In Execute, pressing **Esc** or clicking can also pause the task. If an approval panel is open, choose **Deny** (or press **Esc**) to refuse. **Resume** resubmits the last task and can repeat steps. Choose **Back to Rehearsal** to return to previews.
+To interrupt, use **Stop**. During an Execute task, a single **Esc**, manual click, drag, or scroll pauses the task; ordinary mouse movement does not. While an approval panel is open, a single **Esc** chooses **Deny**, and pressing **Esc** twice within 0.6 s takes over. **Resume** resubmits the last task and can repeat steps. Choose **Back to Rehearsal** to return to previews.
 
 ### See what a task did
 
@@ -72,7 +72,7 @@ If **Check Model** fails, check billing, model access and the key in the app. Th
 
 Suppose you say “Export this report as a PDF.” The model sees **Export PDF**, but a warning puts **Replace** under the same coordinates before the reply arrives. SkySteer compares the window at those coordinates and the pixels around the proposed click with what the model saw. If the window changes or enough pixels differ, it drops the click and the rest of that response. The next turn can look again.
 
-SkySteer reads complete action lines as they arrive from the OpenAI Responses API. Turns of one task share a WebSocket and send only what is new. If it is unavailable, SkySteer uses HTTPS. It can start checking one action while the model is still writing the next. The app is native Swift, built with Apple frameworks and no third-party Swift packages.
+SkySteer reads complete action lines as they arrive from the OpenAI Responses API inside `LiveBrain`. Turns of one task share a WebSocket and send only what is new. If it is unavailable, SkySteer uses HTTPS. It can start checking one action while the model is still writing the next. Voice input uses OpenAI Realtime transcription. The app is a single native Swift macOS menu-bar app with no CLI or offline demo product, built with Apple frameworks and no third-party Swift packages.
 
 ## What leaves your Mac
 
@@ -89,7 +89,7 @@ SkySteer blocks recognized password fields, listed apps such as Terminal and pas
 
 ## Desktop CUA Arena
 
-For a practice task with no real accounts, use [CUA Arena](https://github.com/withalignai/cua-arena). This separate private repository requires its own read access. Download or clone it, then run this command from the Arena repository root.
+If you have access to [CUA Arena](https://github.com/withalignai/cua-arena), download or clone it and run this command from the Arena repository root.
 
 ```sh
 open index.html
@@ -99,19 +99,18 @@ Start with **Speed Grid**. Copy the **Standard Prompt** into **Type a Task**. Re
 
 The page runs locally and saves results in your browser. SkySteer still sends screenshots to OpenAI during the task. Keep other windows out of view.
 
-### Earlier measurements
+### Speed Grid measurements
 
-**Historical prototype data. The current checkout has no published score.** We ran three repeats of each task on one Mac in Chrome (1504 × 729, seed 3141), with typed prompts, Execute and `gpt-6.1-terra`. The time column shows medians across trials and excludes speech recognition. Repeating the same sequence says little about unfamiliar apps.
+Each row below is a single run (`n = 1`) on an 8 × 8 grid (seed `3141`), and every run finished 10/10 targets with 0 misses. The three SkySteer runs used typed Execute on Chrome `1504 × 729` (Arena `160c9cd`); `eea4470` used `low` from source defaults, while `688794c` and `cee6f2e` are local experiment builds (`effort=none` is not the default, and none are release builds). The earlier Skydive reference ran on `1504 × 728` with an older Arena build and an unknown speed tier and reasoning effort, so the conditions do not match.
 
-| Task | Prototype outcome | Time measured |
-| --- | --- | --- |
-| Speed Grid | 30/30 targets, 0 misses | 1.391 s median interval after the first hit |
-| Popup Trap | 15/15 safe exports | 5.641 s per round, excluding gaps |
-| Moving form | 3/3 completed, 0 wrong clicks | 3.039 s from Start, including prompt delivery |
+| Build | Settings | p50 | p90 |
+| --- | --- | ---: | ---: |
+| `eea4470` | `gpt-6.1-terra`, `fast`, `low` (source default) | 1229 ms | 1367 ms |
+| `688794c` (experiment) | `gpt-6.1-terra`, `fast`, `low` | 1222 ms | 1299 ms |
+| `cee6f2e` (experiment) | `gpt-6.1-terra`, `fast`, `none` | 1003 ms | 1208 ms |
+| Skydive (earlier reference) | `ChatGPT · Skydive`, tier and effort unknown | 704 ms | 786 ms |
 
-The grid clock misses a real delay. The median time from submitting the task to the first input was **3.481 s**. Two runs needed a second request before a command appeared. One popup trial logged 11 inputs for five exports. The page scores dangerous clicks, so a pass does not rule out extra input.
-
-[Inspect the trial data](docs/arena.json) or [read the scoring notes, failures and earlier reference runs](docs/arena.md).
+See [docs/arena.md](docs/arena.md) for TTFT, Send-to-first-input, Popup Trap and Moving form runs, the earlier 9-trial prototype recalculation, and limits, or inspect [docs/arena.json](docs/arena.json).
 
 ## How a task runs
 
@@ -143,7 +142,7 @@ flowchart TD
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) for the code layout, offline tests and safety checks. Run `swift build` and `swift test` before sharing changes. When reporting a missed click, include a minimal example with fake data and the result you expected.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for the code layout, offline tests, commit conventions, and safety checks. Report security issues following [SECURITY.md](SECURITY.md), review community standards in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and see [CHANGELOG.md](CHANGELOG.md) for recent changes. Run `swift build` and `swift test` offline before sharing changes. When reporting a missed click, include a minimal example with fake data and the result you expected.
 
 ## License
 
