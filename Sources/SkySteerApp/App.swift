@@ -22,6 +22,9 @@ enum SkySteerMain {
     private var ghost: GhostOverlayController?
     private var windows: [String: NSWindow] = [:]
     private var items: [Item: NSMenuItem] = [:]
+    private let defaults: UserDefaults
+    private let activate: () -> Void
+    private let makeWindow: (NSViewController) -> NSWindow
 
     private enum Item: CaseIterable {
         case type, talk, stop, resume, settings, quit
@@ -29,8 +32,13 @@ enum SkySteerMain {
 
     static let welcomedKey = "SkySteerShowedWelcome"
 
-    init(model: AppModel) {
+    init(model: AppModel, defaults: UserDefaults = .standard,
+         activate: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
+         makeWindow: @escaping (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }) {
         self.model = model
+        self.defaults = defaults
+        self.activate = activate
+        self.makeWindow = makeWindow
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -45,10 +53,15 @@ enum SkySteerMain {
         confirm.onKeyChange = { [weak self] isKey in self?.model.panelKeyChanged(isKey) }
         self.confirm = confirm
         ghost = GhostOverlayController(model: model)
-        if !UserDefaults.standard.bool(forKey: Self.welcomedKey) {
-            UserDefaults.standard.set(true, forKey: Self.welcomedKey)
-            showWelcome()
-        }
+        showLaunchWindow()
+    }
+
+    /// Opening the app from Finder while it runs. The visible-windows flag also counts the capsule, so it is ignored.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // An open question is already on screen and keeps the keyboard.
+        guard model.confirms.current == nil else { return false }
+        if windows["connect"] == nil, windows["welcome"] != nil { showWelcome() } else { showConnect() }
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -106,6 +119,12 @@ enum SkySteerMain {
 
     // MARK: Windows
 
+    func showLaunchWindow() {
+        if defaults.bool(forKey: Self.welcomedKey) { return showConnect() }
+        defaults.set(true, forKey: Self.welcomedKey)
+        showWelcome()
+    }
+
     private func showWelcome() {
         show("welcome", title: "Welcome to SkySteer",
              WelcomeView(connect: { [weak self] in self?.closeWindow("welcome"); self?.showConnect() }))
@@ -117,13 +136,14 @@ enum SkySteerMain {
     }
 
     private func show(_ id: String, title: String, _ view: some View) {
-        NSApp.activate(ignoringOtherApps: true)
+        activate()
         if let window = windows[id] {
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             return
         }
         let host = NSHostingController(rootView: view)
-        let window = NSWindow(contentViewController: host)
+        let window = makeWindow(host)
         window.title = title
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
