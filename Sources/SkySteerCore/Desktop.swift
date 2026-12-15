@@ -1,13 +1,6 @@
 import Foundation
 import CoreGraphics
 
-public protocol ScreenSource: AnyObject, Sendable {
-    func latestFrame() -> Frame?
-    func confirmFresh(since time: TimeInterval, timeout: TimeInterval) async -> Bool
-    func scene() -> DesktopScene
-    func target(at point: CGPoint?) -> TargetInfo
-}
-
 public struct WindowInfo: Equatable, Sendable {
     public var id: Int
     public var app: String
@@ -43,26 +36,6 @@ public struct Focus: Equatable, Sendable {
     }
 }
 
-public struct TargetInfo: Equatable, Sendable {
-    public let label: String?
-    public let isSecure: Bool?
-    public let element: String?
-    public let ownerPID: Int32?
-    public let ownerApp: String?
-
-    public init(label: String?, isSecure: Bool?, element: String?, ownerPID: Int32? = nil, ownerApp: String? = nil) {
-        self.ownerPID = ownerPID
-        self.ownerApp = ownerApp
-        self.label = label
-        self.isSecure = isSecure
-        self.element = element
-    }
-
-    func application(in window: WindowInfo) -> String {
-        window.isMenuBar ? window.app : (ownerApp ?? window.app)
-    }
-}
-
 public struct DesktopScene: Equatable, Sendable {
     public let windows: [WindowInfo]
     public let focus: Focus
@@ -70,10 +43,6 @@ public struct DesktopScene: Equatable, Sendable {
     public init(windows: [WindowInfo], focus: Focus) {
         self.windows = windows
         self.focus = focus
-    }
-
-    public func topWindow(at point: CGPoint) -> WindowInfo? {
-        windows.first { $0.bounds.contains(point) }
     }
 }
 
@@ -101,14 +70,11 @@ public protocol InputSink: AnyObject, Sendable {
     func perform(_ action: InputAction) throws
 }
 
-public final class DryRunSink: InputSink, @unchecked Sendable {
-    public let isDryRun = true
-    private let lock = NSLock()
-    private var preview: InputAction?
-
-    public init() {}
-    public var lastAction: InputAction? { lock.withLock { preview } }
-    public func perform(_ action: InputAction) { lock.withLock { preview = action } }
+/// A device may construct its event pair before entering the critical section.
+package protocol PreparedInputSink: InputSink {
+    func prepare(_ action: InputAction) throws -> @Sendable () throws -> Void
+    /// Throws unless the takeover monitor is listening, for actions that post no events of their own.
+    func checkListening() throws
 }
 
 public struct TurnRequest: Sendable {

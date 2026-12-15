@@ -10,7 +10,6 @@ import SkySteerCore
     var voiceStarts = 0
     var voiceStops = 0
     var shutdowns = 0
-    var keyChanges: [Bool] = []
     /// The status callback of each start, in order.
     var statuses: [@Sendable (VoiceStatus) -> Void] = []
     var holdVoice = false
@@ -26,7 +25,6 @@ import SkySteerCore
         if let voiceError { throw voiceError }
     }
     func stopVoice() { voiceStops += 1 }
-    func panelIsKey(_ value: Bool) { keyChanges.append(value) }
     func shutdown() async { shutdowns += 1 }
 }
 

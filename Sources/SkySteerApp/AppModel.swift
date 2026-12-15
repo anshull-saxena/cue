@@ -418,10 +418,6 @@ import SkySteerCore
         hud.fail("Screen capture stopped. Choose Start Rehearsal in Settings.")
     }
 
-    func panelKeyChanged(_ isKey: Bool) {
-        live?.panelIsKey(isKey)
-    }
-
     static func describe(_ error: Error) -> String {
         if let rejection = error as? Rejection { return rejection.userText.trimmingCharacters(in: .punctuationCharacters) }
         return (error as NSError).localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: "."))

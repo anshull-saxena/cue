@@ -248,8 +248,6 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
     }
 
-    func panelIsKey(_ value: Bool) {}
-
     func shutdown() async {
         guard !closed else { return }
         closed = true

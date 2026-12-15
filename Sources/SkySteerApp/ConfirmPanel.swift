@@ -72,7 +72,6 @@ import SwiftUI
     private var panel: KeyPanel?
     private var shown: Int?
     private var watch: AnyCancellable?
-    var onKeyChange: ((Bool) -> Void)?
 
     init(broker: ConfirmBroker) {
         self.broker = broker
@@ -123,9 +122,6 @@ import SwiftUI
         // Closing the panel is a refusal.
         if let id = shown { broker.answer(id, allow: false) }
     }
-
-    func windowDidBecomeKey(_ notification: Notification) { onKeyChange?(true) }
-    func windowDidResignKey(_ notification: Notification) { onKeyChange?(false) }
 }
 
 final class KeyPanel: NSPanel {

@@ -48,8 +48,6 @@ public enum Command: Sendable, Equatable {
     wait SECONDS (full duration) | until SECONDS (until changed and stable) | look | say "Text" | done "Result"
     Seconds must be positive and at most 60. Each line is limited to 2000 characters.
     """
-    static let verbs: Set<String> = ["click", "double_click", "right_click", "dclick", "rclick",
-                                     "drag", "scroll", "key", "type", "wait", "until", "look", "say", "done"]
 
     public var verb: String {
         switch self {
@@ -64,25 +62,6 @@ public enum Command: Sendable, Equatable {
         case .look: return "look"
         case .say: return "say"
         case .done: return "done"
-        }
-    }
-
-    var typeLength: Int? {
-        if case .type(let text) = self { return text.count }
-        return nil
-    }
-
-    public var point: CGPoint? {
-        switch self {
-        case let .click(p, _, _), let .rightClick(p, _), let .scroll(p, _), let .drag(p, _, _): return p
-        default: return nil
-        }
-    }
-
-    public var touchesDesktop: Bool {
-        switch self {
-        case .click, .rightClick, .drag, .scroll, .key, .type: return true
-        default: return false
         }
     }
 }
@@ -140,34 +119,5 @@ public enum CommandParser {
         case "look" where rest.isEmpty: return .success(.look)
         default: return invalid
         }
-    }
-}
-
-/// Only a newline or an explicit completion commits a line. EOF alone discards the tail.
-public struct LineAssembler: Sendable {
-    private var bytes: [UInt8] = []
-    private var received = 0
-
-    public init() {}
-
-    public mutating func push(_ chunk: String) throws -> [String] {
-        try chunk.utf8.compactMap { try append($0) }
-    }
-
-    mutating func append(_ byte: UInt8) throws -> String? {
-        guard received < 65_536 else { throw Rejection.invalid }
-        received += 1
-        if byte == 10 { return try finish() }
-        guard bytes.count < 16_384 else { throw Rejection.invalid }
-        bytes.append(byte)
-        return nil
-    }
-
-    public mutating func finish() throws -> String? {
-        defer { bytes.removeAll(keepingCapacity: true) }
-        if bytes.last == 13 { bytes.removeLast() }
-        let line = String(decoding: bytes, as: UTF8.self)
-        guard line.count <= 2000 else { throw Rejection.invalid }
-        return line.allSatisfy(\.isWhitespace) ? nil : line
     }
 }

@@ -23,7 +23,7 @@ public enum VoiceEvent: Sendable, Equatable {
     case closed
 }
 
-/// What voice input drives. `Session` conforms; tests use a recorder.
+/// What voice input drives. The app connects it to the live brain; tests use a recorder.
 public protocol SpeechTarget: AnyObject, Sendable {
     var speechTicket: Int { get }
     /// Speech started, or with `ticket` went on after its words were prepared. Voids whatever is running and
@@ -32,15 +32,6 @@ public protocol SpeechTarget: AnyObject, Sendable {
     @discardableResult func prepare(_ text: String, ticket: Int?) -> Int?
     @discardableResult func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool
     func stop(_ reason: String)
-}
-
-extension Session: SpeechTarget {
-    public var speechTicket: Int { gate.ticket }
-    public func holdForSpeech(ticket: Int?) -> Int? {
-        if let ticket, !gate.isCurrent(ticket) { return nil }
-        holdForSpeech()
-        return gate.ticket
-    }
 }
 
 public struct VoiceOptions: Sendable {
@@ -53,7 +44,7 @@ public struct VoiceOptions: Sendable {
     /// prepared. If the sentence goes on, the plan is voided at once and may be prepared again.
     public var prepareAfterQuiet: TimeInterval = 0.25
     public var minPrepareCharacters = 4
-    /// After a confirmed pause, hand a stable partial to `Session.prepare`, which may execute at once,
+    /// After a confirmed pause, hand a stable partial to `SpeechTarget.prepare`, which may execute at once,
     /// instead of waiting for the final transcript. The final still follows with the same ticket.
     public var prepareAtPause = true
     /// Quiet that ends a sentence in continuous mode.
@@ -75,13 +66,9 @@ public struct VoiceOptions: Sendable {
 }
 
 /// Real-time voice input: local energy VAD, streaming transcription over WebSocket, local
-/// stop words, stable-partial planning and ordered finals tied to Session tickets.
+/// stop words, stable-partial planning and ordered finals tied to the target's tickets.
 public final class VoiceInput: Sendable {
     private let controller: VoiceController
-
-    public convenience init(session: Session, apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) {
-        self.init(target: session, apiKey: apiKey, onStatus: onStatus)
-    }
 
     /// The microphone and OpenAI transcription, driving any target.
     public convenience init(target: any SpeechTarget, apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) {

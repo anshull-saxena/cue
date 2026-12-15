@@ -1,55 +1,9 @@
 import CoreGraphics
-import CoreVideo
 import SkySteerCore
 import XCTest
 @testable import MacDesktop
 
 final class MacTests: XCTestCase {
-    func testCompleteIdleAndLateTimestamps() {
-        var frames = FreshFrames()
-        let image = Frame(id: 1, width: 1, height: 1, pixels: [1, 2, 3, 255], capturedAt: 1)
-        frames.receive(nil, at: 0.8, now: 1)
-        XCTAssertEqual(frames.freshAt, 0)
-        frames.receive(image, at: 1, now: 1)
-        XCTAssertTrue(frames.ready(since: 0.9, now: 1.25))
-        XCTAssertFalse(frames.ready(since: 0.9, now: 1.26))
-        frames.receive(nil, at: 1.3, now: 1.31)
-        XCTAssertTrue(frames.ready(since: 1.28, now: 1.4))
-        XCTAssertEqual(frames.frame?.capturedAt, 1)
-        frames.receive(image, at: 1.2, now: 1.4)
-        frames.receive(nil, at: 1.8, now: 1.4)
-        XCTAssertEqual(frames.freshAt, 1.3)
-        XCTAssertFalse(frames.ready(since: 1.31, now: 1.4))
-    }
-
-    func testCopyRemovesPaddingAndDoesNotRetainSystemBuffer() throws {
-        var buffer: CVPixelBuffer?
-        let options = [kCVPixelBufferBytesPerRowAlignmentKey: 64] as CFDictionary
-        XCTAssertEqual(CVPixelBufferCreate(nil, 3, 2, kCVPixelFormatType_32BGRA, options, &buffer), kCVReturnSuccess)
-        let value = try XCTUnwrap(buffer)
-        XCTAssertEqual(CVPixelBufferLockBaseAddress(value, []), kCVReturnSuccess)
-        let bytes = try XCTUnwrap(CVPixelBufferGetBaseAddress(value))
-        let stride = CVPixelBufferGetBytesPerRow(value)
-        XCTAssertGreaterThan(stride, 12)
-        memset(bytes, 0, 2 * stride)
-        memset(bytes, 1, 12)
-        memset(bytes + stride, 2, 12)
-        CVPixelBufferUnlockBaseAddress(value, [])
-        let result = try XCTUnwrap(ScreenCapture.copyBGRA(value))
-        CVPixelBufferLockBaseAddress(value, [])
-        memset(bytes, 0, 2 * stride)
-        CVPixelBufferUnlockBaseAddress(value, [])
-        XCTAssertEqual(result, [UInt8](repeating: 1, count: 12) + [UInt8](repeating: 2, count: 12))
-    }
-
-    func testStoppedCaptureCannotReportFreshness() async {
-        let capture = ScreenCapture { XCTFail("Manual stop is not a failure") }
-        await capture.stop()
-        XCTAssertNil(capture.latestFrame())
-        let ok = await capture.confirmFresh(since: labNow(), timeout: 1)
-        XCTAssertFalse(ok)
-    }
-
     func testMissingMonitorRefusesInput() {
         let sink = EventSink()
         XCTAssertThrowsError(try sink.prepare(.rightClick(.zero))) { error in

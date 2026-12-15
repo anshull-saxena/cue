@@ -40,7 +40,7 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
     }
 }
 
-/// In-memory only. Persist TimingRecord instead.
+/// In-memory only: a note can hold the user's words. Never log it.
 public struct LabEvent: Sendable {
     public enum Kind: String, Sendable, Codable {
         case instruction, speechStarted, speechEnded, transcriptFinal, preparing
@@ -57,12 +57,11 @@ public struct LabEvent: Sendable {
     public let reason: Rejection?
     public let ms: Double?
     public let changed: Double?
-    public let typeLength: Int?
     public let note: String?
 
     public init(_ kind: Kind, at: TimeInterval = labNow(), run: Int, turn: Int = 0, frameID: Int? = nil,
                 verb: String? = nil, reason: Rejection? = nil, ms: Double? = nil, changed: Double? = nil,
-                typeLength: Int? = nil, note: String? = nil) {
+                note: String? = nil) {
         self.kind = kind
         self.at = at
         self.run = run
@@ -72,54 +71,6 @@ public struct LabEvent: Sendable {
         self.reason = reason
         self.ms = ms
         self.changed = changed
-        self.typeLength = verb == "type" ? typeLength : nil
         self.note = note
-    }
-}
-
-public struct TimingRecord: Encodable, Sendable {
-    public let kind: LabEvent.Kind
-    public let run: Int
-    public let turn: Int
-    public let frameID: Int?
-    public let verb: String?
-    public let reason: Rejection?
-    public let tMS: Double
-    public let ms: Double?
-    public let changed: Double?
-    public let typeLength: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case kind, run, turn, verb, reason, ms, changed
-        case tMS = "t_ms"
-        case frameID = "frame_id"
-        case typeLength = "type_length"
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(kind, forKey: .kind)
-        try fields.encode(run, forKey: .run)
-        try fields.encode(turn, forKey: .turn)
-        try fields.encode(frameID, forKey: .frameID)
-        try fields.encode(verb, forKey: .verb)
-        try fields.encode(reason, forKey: .reason)
-        try fields.encode(tMS, forKey: .tMS)
-        try fields.encode(ms, forKey: .ms)
-        try fields.encode(changed, forKey: .changed)
-        try fields.encodeIfPresent(typeLength, forKey: .typeLength)
-    }
-
-    public init(event: LabEvent, since: TimeInterval) {
-        kind = event.kind
-        run = event.run
-        turn = event.turn
-        frameID = event.frameID
-        verb = event.verb.flatMap { Command.verbs.contains($0) ? $0 : nil }
-        reason = event.reason
-        tMS = (event.at - since) * 1000
-        ms = event.ms
-        changed = event.changed
-        typeLength = event.typeLength
     }
 }

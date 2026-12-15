@@ -52,9 +52,7 @@ enum SkySteerMain {
         item.menu = makeMenu()
         statusItem = item
         hud = HUDPanelController(model: model, connect: { [weak self] in self?.showConnect() })
-        let confirm = ConfirmPanelController(broker: model.confirms)
-        confirm.onKeyChange = { [weak self] isKey in self?.model.panelKeyChanged(isKey) }
-        self.confirm = confirm
+        confirm = ConfirmPanelController(broker: model.confirms)
         ghost = GhostOverlayController(model: model)
         showConnect()
     }

@@ -48,21 +48,11 @@ public protocol TakeoverTarget: AnyObject, Sendable {
     func stop(_ reason: String)
 }
 
-extension Session: TakeoverTarget {
-    public var takeoverTicket: Int { gate.ticket }
-    public var isConfirming: Bool { gate.isConfirming }
-}
-
 public final class Takeover: @unchecked Sendable {
     private let lock = NSLock()
     private var listener: Listener?
 
     public init() {}
-
-    public func start(session: Session) throws {
-        guard let sink = session.sink as? EventSink else { throw Rejection.listeningLost }
-        try start(target: session, sink: sink)
-    }
 
     /// Real input from `sink` is allowed only while this monitor is listening and has seen the user.
     public func start(target: any TakeoverTarget, sink: EventSink) throws {
@@ -157,6 +147,21 @@ public final class Takeover: @unchecked Sendable {
             session.stop(Rejection.listeningLost.rawValue)
         }
 
+        // Approval panels live above the ordinary windows of other apps.
+        private static func isOverOwnWindow(_ point: CGPoint) -> Bool {
+            let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                     kCGNullWindowID) as? [[String: Any]] ?? []
+            for entry in entries {
+                guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+                      let dictionary = entry[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: dictionary), !rect.isEmpty,
+                      (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0, rect.contains(point) else { continue }
+                if pid == getpid() { return true }
+                if entry[kCGWindowLayer as String] as? Int == 0 { return false }
+            }
+            return false
+        }
+
         private func receive(_ type: CGEventType, _ event: CGEvent) {
             guard let port, CFMachPortIsValid(port) else { return }
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -168,7 +173,7 @@ public final class Takeover: @unchecked Sendable {
             let confirming = session.isConfirming
             let ownClick = confirming && (type == .leftMouseDown || type == .rightMouseDown) &&
                 (event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) ||
-                 Accessibility.isOverOwnWindow(event.location))
+                 Self.isOverOwnWindow(event.location))
             if detector.shouldPause(type: type, event: event, marker: sink.marker, now: labNow(),
                                     ticket: session.takeoverTicket, confirming: confirming, ownClick: ownClick) {
                 session.stop(Rejection.takeover.rawValue)

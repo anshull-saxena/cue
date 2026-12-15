@@ -160,9 +160,7 @@ class HUDPanel: NSPanel {
         panel.setFrame(panel.frame, display: true)
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { model.panelKeyChanged(true) }
     func windowDidResignKey(_ notification: Notification) {
-        model.panelKeyChanged(false)
         if state.typing, state.text.isEmpty { state.typing = false }
     }
 }

@@ -78,7 +78,6 @@ final class GhostSink: InputSink {
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws
     /// Takes effect before it returns, so a later start is never closed by an earlier stop.
     func stopVoice()
-    func panelIsKey(_ value: Bool)
     /// Stops the task and releases capture, input monitoring, audio and network.
     func shutdown() async
 }
