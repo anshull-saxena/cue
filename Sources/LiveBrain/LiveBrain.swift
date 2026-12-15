@@ -392,12 +392,14 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                 // Without a live takeover monitor nothing may be posted; asking the model again cannot fix that.
                 if reason == .listeningLost { stopTask(.listeningLost) }
             }
-            results.append("\(step.name): \(outcome.forModel)")
+            let wokeEarly = step.name == "wait" && outcome.ran && executor.wokeEarly
+            results.append("\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
+                                              : outcome.forModel))
             commands += 1
             screenReplans = 0
             if outcome.ran { lastRun = nowMs() }
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
-            if !outcome.ran { break }
+            if !outcome.ran || wokeEarly { break }
         }
         try Task.checkCancellation()
         let cancelled = readerTask.isCancelled

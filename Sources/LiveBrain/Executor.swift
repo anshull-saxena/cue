@@ -268,7 +268,8 @@ struct StepContext {
         let started = nowMs()
         // What had the keyboard before a click, so typing can tell whether the click moved it.
         let before = !dryRun && step.command.isPointer ? desktop.focusedElement() : nil
-        try await inject(step.command, points, target: target, run: context.run)
+        try await inject(step.command, points, target: target, seen: context.frame, run: context.run)
+        if case .wait = step.command {} else { earlyWakes = 0 }
         switch step.command {
         case .click:
             lastClick = Click(turn: context.turn, target: target, pid: inspected.app, focusBefore: before)
@@ -287,7 +288,7 @@ struct StepContext {
     private var lastClick: Click?
 
     /// A new task starts from whatever the user focused in the meantime.
-    func forgetClick() { lastClick = nil }
+    func forgetClick() { (lastClick, earlyWakes) = (nil, 0) }
 
     private enum FocusDoubt {
         /// Not safe to type now; the model has to look first.
@@ -500,10 +501,10 @@ struct StepContext {
         }
     }
 
-    private func inject(_ command: LiveCommand, _ points: [CGPoint], target: LiveTarget, run: Int) async throws {
+    private func inject(_ command: LiveCommand, _ points: [CGPoint], target: LiveTarget, seen: LiveFrame, run: Int) async throws {
         func post(_ action: InputAction) throws { try gate.post(action, run: run, sink: sink) }
         switch command {
-        case .wait(let ms): try await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
+        case .wait(let ms): try await wait(ms, seen: seen)
         case .openApp(let name):
             if LiveHardLines.isBlocked(bundleID: name) {
                 throw Refusal(code: "blocked_app", message: "this app is off limits", reason: .blockedApp)
@@ -536,6 +537,34 @@ struct StepContext {
         case .type(let text): try await type(text, target: target, run: run)
         case .done: break
         }
+    }
+
+    /// True when the last wait ended because the screen changed. Whatever the model planned after it assumed the
+    /// full wait and the old screen, so the brain must drop that and look again.
+    private(set) var wokeEarly = false
+    private var earlyWakes = 0
+
+    /// Waits for the screen to differ from the one the model saw, at most `ms`. A screen that never rests must not
+    /// use up every turn: after two early ends without another action in between, one wait runs its full length.
+    private func wait(_ ms: Int, seen: LiveFrame) async throws {
+        wokeEarly = false
+        let deadline = nowMs() + Double(ms)
+        var checked = seen.id
+        while true {
+            try user()
+            if earlyWakes < 2, let latest = frames.latest, latest.id != checked {
+                checked = latest.id
+                if latest.differsMaterially(from: seen) {
+                    earlyWakes += 1
+                    wokeEarly = true
+                    return
+                }
+            }
+            let left = deadline - nowMs()
+            guard left > 0 else { break }
+            try await Task.sleep(nanoseconds: UInt64(min(left, 20) * 1_000_000))
+        }
+        earlyWakes = 0
     }
 
     private func type(_ text: String, target: LiveTarget, run: Int) async throws {

@@ -149,6 +149,68 @@ import SkySteerCore
         XCTAssertFalse(text.contains("one two"))
     }
 
+    // MARK: Waiting for the screen
+
+    private static let calm = [UInt8](repeating: 100, count: 2560)
+    private static func signature(changedCells: Int) -> [UInt8] { [UInt8](repeating: 200, count: changedCells) + calm.dropFirst(changedCells) }
+
+    func testWaitEndsWhenTheScreenChangesAndDropsTheOldPlan() async {
+        let sink = RecordingSink(), events = Collector(), frames = FakeFrames(makeFrame(id: 1, signature: Self.calm))
+        let (brain, calls) = self.brain(lines: [["wait 5000", "click 100 60", "done"], ["click 20 20", "done"]], frames: frames,
+                                        sink: sink, events: events)
+        let started = nowMs()
+        brain.submit("Close the warning when it shows up")
+        _ = await waitUntil { events.kinds().contains(.command) }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(calls.count, 1)
+        frames.latest = makeFrame(id: 2, signature: Self.signature(changedCells: 40))
+        let finished = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertTrue(finished)
+        XCTAssertLessThan(nowMs() - started, 2000)
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "neither the old click nor the old done counted")
+        XCTAssertEqual(calls.count, 2)
+    }
+
+    func testNewFramesWithoutARealChangeDoNotEndTheWait() async {
+        let sink = RecordingSink(), events = Collector(), frames = FakeFrames(makeFrame(id: 1, signature: Self.calm))
+        let (brain, calls) = self.brain(lines: [["wait 300", "click 100 60", "done"]], frames: frames, sink: sink, events: events)
+        let started = nowMs()
+        brain.submit("Wait a moment, then click")
+        // A caret or clock: few cells, in every new frame.
+        for id in 2..<12 {
+            frames.latest = makeFrame(id: id, signature: Self.signature(changedCells: id % 2 * 3))
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let finished = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertTrue(finished)
+        XCTAssertGreaterThanOrEqual(nowMs() - started, 300)
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    func testAScreenThatNeverRestsDoesNotUseUpEveryTurn() async throws {
+        let frames = FakeFrames(makeFrame(id: 2, signature: Self.signature(changedCells: 40))), gate = LiveGate(), desktop = FakeDesktop()
+        let executor = Executor(sink: RecordingSink(), gate: gate, desktop: desktop, frames: frames)
+        var early: [Bool] = []
+        for _ in 0..<4 {
+            let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1, signature: Self.calm), windows: desktop.windowList)
+            _ = await executor.perform(try Step(line: "wait 60"), context)
+            early.append(executor.wokeEarly)
+        }
+        XCTAssertEqual(early, [true, true, false, true])
+    }
+
+    func testStopInterruptsAWait() async {
+        let events = Collector()
+        let (brain, _) = self.brain(lines: [["wait 5000", "click 100 60"]], frames: FakeFrames(makeFrame(id: 1, signature: Self.calm)),
+                                    sink: RecordingSink(), events: events)
+        brain.submit("Wait")
+        _ = await waitUntil { events.kinds().contains(.command) }
+        brain.stopTask(.takeover)
+        let closed = await waitUntil(1) { !brain.isTaskOpen }
+        XCTAssertTrue(closed)
+    }
+
     // MARK: Unfinished sentences
 
     private func hear(_ brain: LiveBrain, _ text: String, _ utterance: Int?, final: Bool) -> Int {
