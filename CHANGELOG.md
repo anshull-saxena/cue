@@ -17,5 +17,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Setup numbers its three steps and marks each one when done. The floating panel highlights the main action for its current state.
 - Execute takeover now pauses on a single non-autorepeat `Esc`, manual click, drag, or scroll during a task rather than ordinary mouse movement. Initial listener readiness still requires one user input event before the first Execute task, and while an approval panel is open single `Esc` still chooses **Deny** (two `Esc` presses within 0.6 s trigger takeover).
 - `Scripts/package.sh` and `Scripts/try.sh` prefer a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available so macOS preserves permissions across rebuilds.
