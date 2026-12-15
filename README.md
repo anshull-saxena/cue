@@ -1,39 +1,47 @@
 # SkySteer
 
-Speak or type a task and watch SkySteer work through it on your Mac, one action at a time.
+**Tell your Mac what to do, by voice or text.** SkySteer lives in the menu bar. Preview the next click with a ghost cursor, or let SkySteer click and type while you watch.
 
-SkySteer lives in the menu bar. Try **“Click File in the menu bar.”** In Rehearsal, a ghost cursor shows you where the click would land. The menu stays closed.
+[Quickstart](#quickstart) · [Voice and controls](#execute-voice-and-takeover) · [Privacy](#what-leaves-your-mac) · [Setup help](docs/setup.md) · [Architecture](docs/architecture.md)
 
-![Illustration of an Export PDF button replaced by a warning. SkySteer rejects the changed click target.](docs/assets/target-check.gif)
+![Illustration of SkySteer dropping a click when a warning replaces Export PDF with Replace.](docs/assets/target-check.gif)
 
-*Illustration of the target check. [Try it](#your-first-60-seconds-after-building) · [Build with an agent](#install-with-your-ai-agent) · [What leaves your Mac](#what-leaves-your-mac) · [Test results](#desktop-cua-arena)*
+*Target check illustrated.* You ask SkySteer to export a PDF. A warning appears, putting **Replace** where **Export PDF** used to be. SkySteer checks the window and nearby pixels before clicking. If it detects a changed target, it skips the click and looks again.
 
-## Your first 60 seconds after building
+## Quickstart
 
-Use a Mac running macOS 14 or later with Swift 5.9 or newer. If you need the Command Line Tools, run `xcode-select --install` first. SkySteer is currently built from source; no notarized downloads or release binaries are published yet. For a task, you'll need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`.
+Build from source on **macOS 14+** with **Swift 5.9+**. Install the Command Line Tools with `xcode-select --install` if needed. There’s no notarized download yet.
 
-From the root of the current SkySteer trial checkout, run this in Terminal.
+You’ll need your own OpenAI API key with billing and access to a vision model. The default is `gpt-6.1-terra`. Model checks and warm-up requests use synthetic images and can incur charges before your first task.
 
 ```sh
+git clone https://github.com/withalignai/skysteer.git
+cd skysteer
 Scripts/try.sh
 ```
 
-This builds, signs locally, verifies and opens `dist/try/SkySteer.app`. If SkySteer is running, choose **Quit SkySteer** yourself and retry. Look for the cursor icon in the menu bar. There is no Dock icon.
+The script builds, signs, verifies, and opens `dist/try/SkySteer.app`. Look for the cursor icon in the menu bar. If SkySteer is already running, quit it before running the script.
 
-1. The **Connect OpenAI** window opens by itself. Allow **Screen Recording** first, because macOS may reopen SkySteer and clear a pasted key. No other permission is needed yet.
-2. Paste your key into **API key** yourself. Choose **Check Model** and look for **Can see and point**. The check uses synthetic images, never your screen, and may incur API charges. If it fails, the reason appears there and you can correct the key and check again.
-3. Hide private windows and notifications, then choose **Start Rehearsal**. Rehearsal sends screenshots of your main display to OpenAI during tasks. It sends no mouse or keyboard input to macOS. The window closes once the rehearsal runs.
-4. Bring a blank TextEdit document to the front on your main display. Check for **REHEARSAL**, choose **Type a Task** in the panel or from the cursor icon, enter `Click File in the menu bar.` and press **Send**. Look for the preview near File. The panel shows **Preview** and the task ends there. Each rehearsal task previews one step, because the screen never changes to show a second one.
-5. Choose **Settings… → End Session** to stop capture. **Stop** interrupts a task but leaves the session open.
+### First rehearsal in TextEdit
 
-For the next task, choose **Type a Task** again, or open SkySteer from Finder or Spotlight. When you are connected, no task is running and Talk is off, that goes straight to the task field. **Settings…** stays in the cursor menu. **Esc** closes the field and keeps your draft.
+**Rehearsal** previews one step without clicking or typing. Tasks still send screenshots of your main display to OpenAI. Hide private windows and notifications first.
 
-### Install with your AI agent
+1. In **Connect OpenAI**, allow **Screen Recording** before pasting your key. macOS may restart the app.
+2. Paste your key, choose **Check Model**, and wait for **Can see and point**. Choose **Start Rehearsal**.
+3. Bring a blank TextEdit document to the front on your main display. In the floating panel, check for **REHEARSAL** and choose **Type a Task**.
+4. Enter `Click File in the menu bar.` and press **Send**.
 
-Paste this into a coding agent with access to the checked-out project. Keep your key out of chat.
+**Look for the ghost cursor near File.** The panel shows **Preview** and the menu stays closed.
+
+Choose **Settings… → End Session** to stop screen capture. **Stop** interrupts a task but leaves the session open.
+
+<details>
+<summary>Build with an AI coding agent (build only, no launch or key access)</summary>
+
+Paste this into a coding agent with access to the checked-out repository. Keep your API key out of chat.
 
 ```text
-In this SkySteer trial checkout, check macOS and Swift first. Read
+In this SkySteer checkout, check macOS and Swift first. Read
 Scripts/try.sh and Scripts/package.sh. Stop if this is an old checkout,
 SkySteer is running, or the output would replace an existing app.
 Build only with Scripts/package.sh --skip-cli --out "$PWD/dist/try"
@@ -43,107 +51,47 @@ Rehearsal. Do not launch anything, request or read keys, grant
 permissions, change security settings, or enable Execute.
 ```
 
-### When you want real input
+</details>
 
-In the floating panel choose **Execute… → Turn On Execute**. Grant **Accessibility** and **Input Monitoring** to SkySteer. It asks for one at a time, so choose **Execute…** again after each. Move the mouse once (or press a key) before the first Execute task so the monitor confirms it can see you. Start in a disposable document. To try voice, choose **Talk** and grant **Microphone**. Talk sends microphone audio to OpenAI for realtime transcription. Use **Stop Talking** when finished.
+## Execute, voice, and takeover
 
-To interrupt, use **Stop**. During an Execute task, a single **Esc**, manual click, drag, or scroll pauses the task; ordinary mouse movement does not. While an approval panel is open, a single **Esc** chooses **Deny**, and pressing **Esc** twice within 0.6 s takes over. **Resume** resubmits the last task and can repeat steps. Choose **Back to Rehearsal** to return to previews.
+**To speak a task**, choose **Talk** and allow microphone access. SkySteer sends audio to OpenAI for transcription. It can keep listening across tasks until you choose **Stop Talking** or end the session.
 
-### See what a task did
+**To let SkySteer click and type**, start with a disposable document. Choose **Execute… → Turn On Execute**. Grant Accessibility and Input Monitoring one at a time, reopening **Execute…** after each. Move the mouse or press a key once so SkySteer can detect manual input.
 
-Choose **Task History…** from the cursor icon. Each recent task shows its date, mode, length, the time to the first real input and how it ended. Open a row for its timeline. To report a slow or failed task, choose **Export This Task…** and attach the file yourself. It holds that one task only.
-
-### If a permission looks stuck
-
-Open **System Settings → Privacy & Security**. Check the entry for the SkySteer copy you built. If macOS requests a restart, quit and reopen SkySteer, then check the permission again.
-
-`Scripts/try.sh` and `Scripts/package.sh` automatically sign with a valid **SkySteer Local Development**, **Apple Development**, or **Developer ID Application** certificate in your keychain when available so macOS keeps permissions across rebuilds (override with `CODESIGN_IDENTITY=...`, or pass `CODESIGN_IDENTITY=-` for ad-hoc signing). If you have no Apple Development certificate, create a self-signed Code Signing certificate named `SkySteer Local Development` in **Keychain Access → Certificate Assistant → Create a Certificate…** (Identity Type: Self Signed Root, Certificate Type: Code Signing). When switching from ad-hoc signing to a certificate for the first time, remove the old SkySteer entry in Privacy & Security and grant permissions once more; rebuilds after that keep them.
-
-| Permission | Symptom | What to do |
-| --- | --- | --- |
-| Screen Recording (Screen & System Audio Recording on some Macs) | Rehearsal cannot start | Allow SkySteer to capture the display, then retry Start Rehearsal. If it is already on, quit and reopen SkySteer. |
-| Accessibility | Execute stays off | Enable SkySteer in Accessibility, then retry Execute. |
-| Input Monitoring | Execute cannot detect takeover | Enable SkySteer here too. After reopening, move the mouse before the first task. |
-| Microphone | Talk cannot start | Allow SkySteer, check the selected sound input, or use Type a Task. |
-
-If **Check Model** fails, check billing, model access and the key in the app. The trial script deliberately ignores any shell key. If macOS blocks a copied app, build from a checkout you trust on your own Mac. Keep Gatekeeper enabled.
-
-## Why SkySteer
-
-Suppose you say “Export this report as a PDF.” The model sees **Export PDF**, but a warning puts **Replace** under the same coordinates before the reply arrives. SkySteer compares the window at those coordinates and the pixels around the proposed click with what the model saw. If the window changes or enough pixels differ, it drops the click and the rest of that response. The next turn can look again.
-
-SkySteer reads complete action lines as they arrive from the OpenAI Responses API inside `LiveBrain`. Turns of one task share a WebSocket and send only what is new. If it is unavailable, SkySteer uses HTTPS. It can start checking one action while the model is still writing the next. Voice input uses OpenAI Realtime transcription. The app is a single native Swift macOS menu-bar app with no CLI or offline demo product, built with Apple frameworks and no third-party Swift packages.
+| To do this | Use this control |
+| --- | --- |
+| Pause an Execute task | Press **Esc**, click, drag, or scroll. Moving the mouse alone won’t pause it. |
+| Respond to an approval prompt | Press **Esc** once to deny, or twice within 0.6 seconds to take over. |
+| Retry a paused task | **Resume** resubmits the instruction and may repeat earlier steps. |
+| Return to previews | Choose **Back to Rehearsal**. |
 
 ## What leaves your Mac
 
-- **Setup** uses your key to authenticate with `api.openai.com`. The model check and connection warm-up use synthetic images. Requests can cost money before the first task. The app keeps a pasted key in memory. Choosing **Forget Key**, or changing the key or model, ends the session at once. Quitting clears the in-memory copy.
-- **Rehearsal and Execute** capture the main display continuously on your Mac during a session. A session keeps one connection to OpenAI open, and nothing is sent on it between tasks. Each planning turn sends OpenAI one screenshot, task text and recent context, including earlier commands and results. Visible notifications and windows behind the active app can appear in that image. Hide sensitive content before starting.
-- **Talk** sends microphone audio to OpenAI for realtime transcription. Listening can continue across instructions. Use **Stop Talking** or end the session. Typed tasks need no microphone.
-- **Diagnostics** stay in `~/Library/Logs/SkySteer/` and are never uploaded. They hold timings, action names, counts and fixed reason codes, not your words, typed text, screenshots or keys. OpenAI's data policies apply to requests.
+- **Screen and text.** During a session, SkySteer continuously captures the main display locally. In both modes, each planning turn sends OpenAI one screenshot, your instruction, and recent context, including earlier commands and results.
+- **Audio.** Only **Talk** uses the microphone. Typed tasks need no microphone permission.
+- **API key.** SkySteer uses your key to authenticate with `api.openai.com`. A pasted key stays in memory until you forget it or quit. Changing the key or model ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
+- **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay on your Mac. They contain timings and action metadata, excluding screenshots, audio, task text, and keys.
 
 ## Safety and limits
 
-Rehearsal previews one step per task and sends no input. Execute can change files and send messages. Watch the target, use a test account and stop if the wrong window comes forward. An interruption cannot undo an action already sent to macOS.
+Execute can edit files and send messages. Pausing cannot undo an action already sent to macOS. Stay nearby and review each approval request.
 
-SkySteer blocks recognized password fields, listed apps such as Terminal and password managers, and restricted shortcuts. It can ask you to **Allow Once** or **Deny** when it recognizes a risky action, such as clicking a button labeled Delete. A missing label, an embedded terminal or text that tricks the model can defeat these precautions. The screen or keyboard focus can change between a check and the input. Review every approval request before allowing it.
+SkySteer blocks recognized password fields, certain apps, and restricted shortcuts. It may ask for approval before risky actions such as clicking **Delete**. Missing labels, misleading instructions on screen, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
 
-## Desktop CUA Arena
+## Learn more
 
-If you have access to [CUA Arena](https://github.com/withalignai/cua-arena), download or clone it and run this command from the Arena repository root.
+- [Setup and troubleshooting](docs/setup.md) covers permissions, signing, keyboard shortcuts, and task history.
+- [Architecture](docs/architecture.md) follows a task through the native Swift app, from screen capture to input.
+- [Contributing](CONTRIBUTING.md) covers offline tests and how to report a problem. See also [agent instructions](AGENTS.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
-```sh
-open index.html
-```
-
-Start with **Speed Grid**. Copy the **Standard Prompt** into **Type a Task**. Rehearsal can preview a target. A scored run needs Execute because the page counts actual clicks. In first-hit mode, the first blue hit starts the clock. Choose **Save to Leaderboard** when finished.
-
-The page runs locally and saves results in your browser. SkySteer still sends screenshots to OpenAI during the task. Keep other windows out of view.
-
-### Speed Grid measurements
-
-These are single runs of earlier builds, not of the current version. Each hit 10/10 targets with 0 misses. The two experiments were never released, and `none` is not the default. The Skydive run used an older Arena page and unknown settings, so the rows are not a like-for-like comparison.
-
-| Build | Settings | p50 | p90 |
-| --- | --- | ---: | ---: |
-| `eea4470` | `gpt-6.1-terra`, `fast`, `low` (source default) | 1229 ms | 1367 ms |
-| `688794c` (experiment) | `gpt-6.1-terra`, `fast`, `low` | 1222 ms | 1299 ms |
-| `cee6f2e` (experiment) | `gpt-6.1-terra`, `fast`, `none` | 1003 ms | 1208 ms |
-| Skydive (earlier reference) | `ChatGPT · Skydive`, tier and effort unknown | 704 ms | 786 ms |
-
-See [docs/arena.md](docs/arena.md) for TTFT, Send-to-first-input, Popup Trap and Moving form runs, the earlier 9-trial prototype recalculation, and limits, or inspect [docs/arena.json](docs/arena.json).
-
-## How a task runs
-
-```mermaid
-flowchart TD
-    T["Type a Task"] --> C["Task and recent context"]
-    V["Talk"] -->|audio| R["OpenAI realtime transcription"]
-    R -->|text| C
-    M["Main display"] -->|local frames| F["ScreenCaptureKit"]
-    F -->|one screenshot per turn| P["OpenAI Responses API"]
-    C --> P
-    P -->|streamed text| L["Parse one action line"]
-    L --> G["Check target and local policy"]
-    F -->|latest pixels| G
-    G -->|rejected| C
-    G -->|Rehearsal| H["Ghost preview"]
-    G -->|Execute| A["Request approval when required"]
-    A -->|permitted| B["Check task is still active"]
-    S["Stop or takeover"] -->|cancel| B
-    B -->|active| E["macOS input"]
-    E --> M
-```
-
-## Roadmap
+<details>
+<summary>Roadmap</summary>
 
 - Test more changing layouts, including focus shifts between a click and typing.
 - Measure spoken tasks and interruptions separately from typed tasks.
 - Make setup easier to recover when macOS permissions change.
 
-## Contributing
+</details>
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for the code layout, offline tests, commit conventions, and safety checks. Report security issues following [SECURITY.md](SECURITY.md), review community standards in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and see [CHANGELOG.md](CHANGELOG.md) for recent changes. Run `swift build` and `swift test` offline before sharing changes. When reporting a missed click, include a minimal example with fake data and the result you expected.
-
-## License
-
-[MIT](LICENSE)
+[Changelog](CHANGELOG.md) · [MIT license](LICENSE)

@@ -13,7 +13,7 @@ unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI
 CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli --out "$PWD/dist/try"
 ```
 
-Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/SkySteer.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first rehearsal](README.md#your-first-60-seconds-after-building) uses a typed task and Screen Recording only. `Scripts/try.sh` launches the app and is for a person at the keyboard.
+Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/SkySteer.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first rehearsal](README.md#first-rehearsal-in-textedit) uses a typed task and Screen Recording only. `Scripts/try.sh` launches the app and is for a person at the keyboard.
 
 ## When changing code
 

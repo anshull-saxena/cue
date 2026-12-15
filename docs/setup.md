@@ -1,0 +1,51 @@
+# Setup, Permissions, and Troubleshooting
+
+This guide covers everyday controls, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. For installation and your first Rehearsal, see [Quickstart](../README.md#quickstart).
+
+## Everyday controls
+
+- **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. When connected, idle, and with **Talk** off, reopening SkySteer jumps straight to the task field.
+- **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
+- **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **Settings… → End Session** to stop screen capture. **Stop** interrupts an active task while keeping the session open.
+- **Switch modes:** Choose **Execute… → Turn On Execute** in the floating panel to enable real input, and **Back to Rehearsal** to return to previews.
+
+## Keeping permissions across rebuilds
+
+`Scripts/try.sh` and `Scripts/package.sh` automatically sign `SkySteer.app` with a valid **SkySteer Local Development**, **Apple Development**, or **Developer ID Application** certificate in your keychain when available so macOS preserves Privacy & Security permissions across rebuilds. If none is found, packaging falls back to ad-hoc signing (`-`), which can cause macOS to ask for permissions again after a rebuild.
+
+- Override the signing identity with `CODESIGN_IDENTITY=...`, or force ad-hoc signing with `CODESIGN_IDENTITY=-`.
+- If you do not have an Apple Development certificate, create a local self-signed Code Signing certificate:
+  1. Open **Keychain Access → Certificate Assistant → Create a Certificate…**.
+  2. Set **Name** to `SkySteer Local Development`.
+  3. Set **Identity Type** to **Self Signed Root** and **Certificate Type** to **Code Signing**.
+- When switching from ad-hoc signing to a certificate for the first time, remove the old SkySteer entry in **System Settings → Privacy & Security** and grant permissions once more. Subsequent rebuilds with that certificate keep them.
+
+## Troubleshooting permissions
+
+Open **System Settings → Privacy & Security** and check the entry for the SkySteer bundle you built (for `Scripts/try.sh`, that is `dist/try/SkySteer.app`). If macOS asks for a restart, quit and reopen SkySteer, then check the permission again.
+
+| Permission | Symptom | What to do |
+| --- | --- | --- |
+| **Screen Recording** *(Screen & System Audio Recording on some Macs)* | Rehearsal cannot start | Allow SkySteer to capture the display, then retry **Start Rehearsal**. If it is already enabled, quit and reopen SkySteer. |
+| **Accessibility** | Execute stays off | Enable SkySteer in **Accessibility**, then retry **Execute…**. |
+| **Input Monitoring** | Execute cannot detect takeover | Enable SkySteer in **Input Monitoring** too. After reopening, move the mouse or press a key once before the first Execute task. |
+| **Microphone** | Talk cannot start | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
+
+## Check Model and Gatekeeper
+
+`Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch SkySteer another way and it inherits that variable, SkySteer can use it when the key field is empty. **Forget Key** ends the session and clears the pasted key. To remove an inherited key, quit and reopen the app without that variable.
+
+- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app.
+- **macOS blocks a copied app:** Build from a checkout you trust on your own Mac instead of copying an unsigned or ad-hoc bundle from elsewhere. Keep Gatekeeper enabled.
+
+## Task History and diagnostics
+
+Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks. Each row shows the date, mode, duration, time to first real input, and how the task ended. Open a row to inspect its step timeline.
+
+To report a slow or failed task, choose **Export This Task…** and attach the exported file yourself. The export contains that single task only.
+
+Local diagnostics live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, and fixed reason codes only — never API keys, screenshots, audio, transcripts, or task text.
+
+## Building with an AI coding agent
+
+If you want a coding agent to build `dist/try/SkySteer.app` without launching it or touching keys or permissions, use the pasteable prompt in [Quickstart](../README.md#quickstart) or have the agent follow [AGENTS.md](../AGENTS.md#when-someone-asks-you-to-install).

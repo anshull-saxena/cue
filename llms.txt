@@ -4,7 +4,9 @@
 
 ## Start here
 
-- [First rehearsal and permissions](README.md#your-first-60-seconds-after-building)
+- [Quickstart and first rehearsal](README.md#quickstart)
+- [Permissions, signing, and troubleshooting](docs/setup.md)
+- [Architecture and task flow](docs/architecture.md)
 - [Data sent to OpenAI](README.md#what-leaves-your-mac)
 - [Safety limits](README.md#safety-and-limits)
 - [Agent installation and offline tests](AGENTS.md)
