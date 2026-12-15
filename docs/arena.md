@@ -4,6 +4,8 @@ On December 15, 2026, we repeated three tasks with a SkySteer prototype. We used
 
 [arena.json](arena.json) contains all nine prototype trials from `2026-12-15-2003-SL/arena.json`, with the agent label normalized. The diagnostics excerpt comes from that batch's `timing.json`. The test notes below come from its `comparison.html`. The other builds used in development are outside this sample.
 
+In the core Arena, open **Leaderboard → Import JSON** and select [arena.json](arena.json) to compare all nine prototype trials in the run history. The additional reference data stays out of the leaderboard.
+
 ## Recalculate the numbers
 
 Group the exported runs by `exam` and sort by `date` ascending. All source times are milliseconds. Take the median of the three trial values in each row.

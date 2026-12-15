@@ -80,6 +80,18 @@ SkySteer blocks recognized password fields, listed apps such as Terminal and pas
 
 ## Desktop CUA Arena
 
+For a practice task with no real accounts, use [CUA Arena](https://github.com/withalignai/cua-arena). This separate private repository requires its own read access. Download or clone it, then run this command from the Arena repository root.
+
+```sh
+open index.html
+```
+
+Start with **Speed Grid**. Copy the **Standard Prompt** into **Type a Task**. Rehearsal can preview a target. A scored run needs Execute because the page counts actual clicks. In first-hit mode, the first blue hit starts the clock. Choose **Save to Leaderboard** when finished.
+
+The page runs locally and saves results in your browser. SkySteer still sends screenshots to OpenAI during the task. Keep other windows out of view.
+
+### Earlier measurements
+
 **Historical prototype data. The current checkout has no published score.** We ran three repeats of each task on one Mac in Chrome (1504 × 733, seed 3141), with typed prompts, Execute and `gpt-6.1-terra`. The time column shows medians across trials and excludes speech recognition. Repeating the same sequence says little about unfamiliar apps.
 
 | Task | Prototype outcome | Time measured |
@@ -122,7 +134,7 @@ flowchart TD
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) for the code layout, offline tests and safety checks. Run `swift build` and `swift test` before opening a pull request. When reporting a missed click, include a minimal example with fake data and the result you expected.
+Read [AGENTS.md](AGENTS.md) for the code layout, offline tests and safety checks. Run `swift build` and `swift test` before sharing changes. When reporting a missed click, include a minimal example with fake data and the result you expected.
 
 ## License
 

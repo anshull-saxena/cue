@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "source": "2026-12-15-2003-SL/arena.json",
   "selection": "All nine trials for the Live CU prototype, in export order. Only the agent label is normalized. All durations are milliseconds.",
   "runs": [
