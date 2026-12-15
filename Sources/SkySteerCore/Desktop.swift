@@ -90,10 +90,14 @@ public protocol InputSink: AnyObject, Sendable {
     func perform(_ action: InputAction) throws
 }
 
-public final class DryRunSink: InputSink {
-    public init() {}
+public final class DryRunSink: InputSink, @unchecked Sendable {
     public let isDryRun = true
-    public func perform(_ action: InputAction) throws { throw Rejection.unavailable }
+    private let lock = NSLock()
+    private var preview: InputAction?
+
+    public init() {}
+    public var lastAction: InputAction? { lock.withLock { preview } }
+    public func perform(_ action: InputAction) { lock.withLock { preview = action } }
 }
 
 public struct TurnRequest: Sendable {

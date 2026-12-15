@@ -1,0 +1,131 @@
+import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+import SkySteerCore
+
+/// All posting is synchronous. The same marker identifies every event in this sink's tap.
+public final class EventSink: PreparedInputSink, @unchecked Sendable {
+    public let isDryRun = false
+    let marker = Int64.random(in: 1...Int64.max)
+    private let lock = NSLock()
+    private var monitor: CFMachPort?
+    private var observed = false
+
+    public init() {}
+
+    func attach(_ port: CFMachPort) throws {
+        try lock.withLock {
+            guard monitor == nil else { throw Rejection.unavailable }
+            monitor = port
+            observed = false
+        }
+    }
+
+    func observedInput(_ port: CFMachPort) {
+        lock.withLock { if monitor === port { observed = true } }
+    }
+
+    func detach(_ port: CFMachPort) {
+        lock.withLock {
+            guard monitor === port else { return }
+            monitor = nil
+            observed = false
+        }
+    }
+
+    public func perform(_ action: InputAction) throws {
+        try prepare(action)()
+    }
+
+    package func prepare(_ action: InputAction) throws -> @Sendable () throws -> Void {
+        guard let port = lock.withLock({ observed ? monitor : nil }),
+              CGEvent.tapIsEnabled(tap: port), CGPreflightListenEventAccess(),
+              AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
+        guard !IsSecureEventInputEnabled() else { throw Rejection.secureField }
+        let events = try build(action)
+        let release: Bool
+        if case .dragUp = action { release = true } else { release = false }
+        let batch = Batch(events: events, port: port)
+        return { [self] in
+            try lock.withLock {
+                // A prebuilt mouse-up must still drain if the tap was disabled mid-gesture.
+                guard release || (monitor === batch.port && observed && CGEvent.tapIsEnabled(tap: batch.port)) else {
+                    throw Rejection.listeningLost
+                }
+                for event in batch.events { event.post(tap: .cghidEventTap) }
+            }
+        }
+    }
+
+    private struct Batch: @unchecked Sendable {
+        let events: [CGEvent]
+        let port: CFMachPort
+    }
+
+    func build(_ action: InputAction) throws -> [CGEvent] {
+        func mouse(_ type: CGEventType, _ button: CGMouseButton, _ point: CGPoint, _ count: Int = 1) throws -> CGEvent {
+            guard point.x.isFinite, point.y.isFinite,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                                      mouseButton: button) else { throw Rejection.inputFailed }
+            event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+            event.flags = []
+            return event
+        }
+        func keys(_ code: CGKeyCode, flags: CGEventFlags = [], text: String? = nil) throws -> [CGEvent] {
+            try [true, false].map { down in
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+                    throw Rejection.inputFailed
+                }
+                event.flags = flags
+                if let text {
+                    let units = Array(text.utf16)
+                    guard !units.isEmpty, units.count <= 20, text.count <= 8,
+                          !text.unicodeScalars.contains(where: {
+                              CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+                          }) else { throw Rejection.invalid }
+                    event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                }
+                return event
+            }
+        }
+
+        let events: [CGEvent]
+        switch action {
+        case .click(let point, let count):
+            guard (1...2).contains(count) else { throw Rejection.invalid }
+            events = try [mouse(.leftMouseDown, .left, point, count), mouse(.leftMouseUp, .left, point, count)]
+        case .rightClick(let point):
+            events = try [mouse(.rightMouseDown, .right, point), mouse(.rightMouseUp, .right, point)]
+        case .dragDown(let point): events = try [mouse(.leftMouseDown, .left, point)]
+        case .dragMove(let point): events = try [mouse(.leftMouseDragged, .left, point)]
+        case .dragUp(let point): events = try [mouse(.leftMouseUp, .left, point)]
+        case .scroll(let point, let lines):
+            guard (-30...30).contains(lines), lines != 0, point.x.isFinite, point.y.isFinite,
+                  let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                      wheel1: Int32(-lines), wheel2: 0, wheel3: 0) else { throw Rejection.invalid }
+            event.location = point
+            event.flags = []
+            events = [event]
+        case .key(let chord):
+            guard !SafetyPolicy.isBlocked(chord), let code = Self.codes[chord.key] else { throw Rejection.blockedKey }
+            var flags: CGEventFlags = []
+            if chord.modifiers.contains(.cmd) { flags.insert(.maskCommand) }
+            if chord.modifiers.contains(.shift) { flags.insert(.maskShift) }
+            if chord.modifiers.contains(.opt) { flags.insert(.maskAlternate) }
+            if chord.modifiers.contains(.ctrl) { flags.insert(.maskControl) }
+            events = try keys(code, flags: flags)
+        case .text(let text): events = try keys(0, text: text)
+        }
+        for event in events { event.setIntegerValueField(.eventSourceUserData, value: marker) }
+        return events
+    }
+
+    private static let codes: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
+        "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
+        "o": 31, "u": 32, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "k": 40,
+        "n": 45, "m": 46, "tab": 48, "space": 49, "delete": 51, "escape": 53, "home": 115,
+        "pageup": 116, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+}
