@@ -159,6 +159,21 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         return ticket
     }
 
+    /// Waits until the keyboard is back with the user's app and the newest picture shows it, at most `FocusReturn.limit`.
+    /// False when that could not be confirmed in time. Ends early when anything newer has happened since `ticket`.
+    public func waitForFocus(sentAt: Double, ticket: Int) async -> Bool {
+        var focus = FocusReturn(sentAt: sentAt)
+        while gate.isCurrent(ticket) {
+            let held = desktop.ownsKeyboard || desktop.frontApp().map { $0.pid == getpid() } ?? true
+            switch focus.check(now: nowMs(), held: held, checkedAt: frames.checkedAt) {
+            case .confirmed: return true
+            case .timedOut: return false
+            case .wait: try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+        return false
+    }
+
     /// Words that were refused because the user stopped or took over first. Says so instead of staying silent.
     public func reportDropped(_ reason: Rejection) {
         guard !taskOpen else { return }

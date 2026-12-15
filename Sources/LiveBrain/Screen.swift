@@ -107,6 +107,26 @@ struct Pacing {
     }
 }
 
+/// When a typed task may take its first look. Pressing Send gives the keyboard back to the app the user means, and
+/// the first picture has to come after that: at once when both are confirmed, otherwise when `limit` is over.
+struct FocusReturn {
+    /// An app needs a moment to draw its focus again, so a picture from before that does not count.
+    static let settle = 40.0, limit = 200.0
+
+    enum Verdict { case wait, confirmed, timedOut }
+    let deadline: Double
+    private var returnedAt: Double?
+
+    init(sentAt: Double) { deadline = sentAt + Self.limit }
+
+    /// `held`: SkySteer still has the keyboard. `checkedAt`: time up to which the newest picture is known to be current.
+    mutating func check(now: Double, held: Bool, checkedAt: Double) -> Verdict {
+        returnedAt = held ? nil : returnedAt ?? now
+        if let returnedAt, checkedAt >= returnedAt + Self.settle { return .confirmed }
+        return now < deadline ? .wait : .timedOut
+    }
+}
+
 /// Main display at up to 10 frames a second, long edge 1280, without the pointer or SkySteer's own windows.
 public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()

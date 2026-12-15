@@ -179,14 +179,16 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     func submit(_ text: String) {
         guard !closed else { return }
+        let sentAt = nowMs()
         closeVoice()
         // Old actions stop here, and a stop or takeover from now on also drops these words.
         let ticket = brain.holdForTyping()
         let closing = closing
+        // The first look has to see the app the user means, with the keyboard back in it.
+        let focus = Task { await brain.waitForFocus(sentAt: sentAt, ticket: ticket) }
         Task {
             await closing?.value
-            // Give focus back first so the first look sees the app the user means.
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            _ = await focus.value
             guard !closed else { return }
             guard let next = brain.gate.advance(from: ticket) else {
                 // Newer typed words speak for themselves; a stop has to be shown.
