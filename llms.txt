@@ -1,0 +1,17 @@
+# SkySteer
+
+> A native macOS menu-bar app for spoken or typed tasks. Rehearsal previews actions and sends screenshots to OpenAI. Execute can send real input.
+
+## Start here
+
+- [First rehearsal and permissions](README.md#your-first-60-seconds-after-building)
+- [Data sent to OpenAI](README.md#what-leaves-your-mac)
+- [Safety limits](README.md#safety-and-limits)
+- [Agent installation and offline tests](AGENTS.md)
+- [Build without launching](Scripts/package.sh)
+- [Human-operated launcher](Scripts/try.sh)
+
+## Evidence
+
+- [Historical trial method and failure cases](docs/arena.md)
+- [Browser scores and timing excerpt](docs/arena.json)
