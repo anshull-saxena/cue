@@ -7,7 +7,7 @@ SkySteer captures the main display and, in Execute mode, sends real macOS mouse 
 Requirements:
 
 - macOS 14.0 or later
-- Swift 5.9 or newer (Xcode Command Line Tools are sufficient)
+- Swift 5.9 or newer: Xcode Command Line Tools (`xcode-select --install`) are sufficient to build and package `SkySteer.app` (`swift build`, `Scripts/package.sh`); running the offline `XCTest` suite (`swift test`) requires a full Xcode installation selected via `xcode-select`.
 
 Build and run the offline test suite from the repository root:
 
@@ -20,10 +20,10 @@ swift test
 Package a local `SkySteer.app` bundle:
 
 ```sh
-Scripts/package.sh --skip-cli
+CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli
 ```
 
-`Scripts/package.sh` keeps `--skip-cli` compatibility for app-only builds. It automatically selects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available so macOS preserves permissions across rebuilds, falling back to ad-hoc signing (`-`). Set `CODESIGN_IDENTITY=-` to force ad-hoc signing. Packaging verifies the plist and signature, not the UI.
+`Scripts/package.sh` keeps `--skip-cli` compatibility for app-only builds. Setting `CODESIGN_IDENTITY=-` uses ad-hoc signing so local builds do not auto-select an existing `Apple Development` or `Developer ID Application` certificate from your keychain. Without `CODESIGN_IDENTITY`, the script auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate before falling back to `-`. Packaging verifies the plist and signature, not the UI.
 
 Unit tests in `swift test` must stay offline: use fake screens, fake models, and fake input sinks. Never capture a real desktop, call external APIs, or inject OS events during `swift build` or `swift test`. Live provider smoke tests must stay opt-in behind environment variables.
 
@@ -90,7 +90,7 @@ Pull requests that violate any of the following will not be merged:
 Before opening a PR:
 
 - Rebase on or merge the latest `main`.
-- Confirm `swift build`, `swift test`, and `Scripts/package.sh --skip-cli` pass offline.
+- Confirm `swift build`, `swift test`, and `CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli` pass offline.
 - Keep diffs focused and complete the PR template.
 - Update [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]` for user-visible changes.
 

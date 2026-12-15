@@ -11,14 +11,21 @@ This guide covers everyday controls, keeping macOS permissions across rebuilds, 
 
 ## Keeping permissions across rebuilds
 
-`Scripts/try.sh` and `Scripts/package.sh` automatically sign `SkySteer.app` with a valid **SkySteer Local Development**, **Apple Development**, or **Developer ID Application** certificate in your keychain when available so macOS preserves Privacy & Security permissions across rebuilds. If none is found, packaging falls back to ad-hoc signing (`-`), which can cause macOS to ask for permissions again after a rebuild.
+Quickstart passes `CODESIGN_IDENTITY=-` (ad-hoc signing) so local builds do not automatically sign with an existing `Apple Development` or `Developer ID Application` certificate in your keychain (such as a work or company certificate). Because ad-hoc signing changes the bundle’s code hash on every rebuild, macOS may ask for Privacy & Security permissions again after you rebuild.
 
-- Override the signing identity with `CODESIGN_IDENTITY=...`, or force ad-hoc signing with `CODESIGN_IDENTITY=-`.
-- If you do not have an Apple Development certificate, create a local self-signed Code Signing certificate:
-  1. Open **Keychain Access → Certificate Assistant → Create a Certificate…**.
-  2. Set **Name** to `SkySteer Local Development`.
-  3. Set **Identity Type** to **Self Signed Root** and **Certificate Type** to **Code Signing**.
+If you want macOS to keep permissions across rebuilds without touching a company certificate, create a personal local self-signed Code Signing certificate and pass it explicitly:
+
+1. Open **Keychain Access → Certificate Assistant → Create a Certificate…**.
+2. Set **Name** to `SkySteer Local Development`.
+3. Set **Identity Type** to **Self Signed Root** and **Certificate Type** to **Code Signing**.
+4. Build and launch with:
+
+```sh
+CODESIGN_IDENTITY="SkySteer Local Development" Scripts/try.sh
+```
+
 - When switching from ad-hoc signing to a certificate for the first time, remove the old SkySteer entry in **System Settings → Privacy & Security** and grant permissions once more. Subsequent rebuilds with that certificate keep them.
+- Note: if you run `Scripts/try.sh` or `Scripts/package.sh` with `CODESIGN_IDENTITY` unset, packaging auto-detects the first valid **SkySteer Local Development**, **Apple Development**, or **Developer ID Application** certificate in your keychain before falling back to ad-hoc signing (`-`). Keep `CODESIGN_IDENTITY=-` (or your personal `SkySteer Local Development` name) when you do not want auto-detection.
 
 ## Troubleshooting permissions
 
@@ -29,13 +36,13 @@ Open **System Settings → Privacy & Security** and check the entry for the SkyS
 | **Screen Recording** *(Screen & System Audio Recording on some Macs)* | Rehearsal cannot start | Allow SkySteer to capture the display, then retry **Start Rehearsal**. If it is already enabled, quit and reopen SkySteer. |
 | **Accessibility** | Execute stays off | Enable SkySteer in **Accessibility**, then retry **Execute…**. |
 | **Input Monitoring** | Execute cannot detect takeover | Enable SkySteer in **Input Monitoring** too. After reopening, move the mouse or press a key once before the first Execute task. |
-| **Microphone** | Talk cannot start | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
+| **Microphone** | Talk cannot start | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. Note that **Talk** transcription is currently configured for English only. |
 
 ## Check Model and Gatekeeper
 
 `Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch SkySteer another way and it inherits that variable, SkySteer can use it when the key field is empty. **Forget Key** ends the session and clears the pasted key. To remove an inherited key, quit and reopen the app without that variable.
 
-- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app.
+- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app. If your account does not have access to the default model, expand **Model: gpt-6.1-terra** in **Connect OpenAI** and enter another image-capable OpenAI model.
 - **macOS blocks a copied app:** Build from a checkout you trust on your own Mac instead of copying an unsigned or ad-hoc bundle from elsewhere. Keep Gatekeeper enabled.
 
 ## Task History and diagnostics

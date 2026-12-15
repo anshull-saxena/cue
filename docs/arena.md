@@ -5,7 +5,7 @@ This document records two sets of local measurements:
 1. Single-run checks from December 15, 2026 across three SkySteer Speed Grid builds (plus an earlier Skydive reference) and two additional exams on an experimental `effort=none` build.
 2. Earlier 9-trial prototype data stored in [arena.json](arena.json), with recalculation steps and limits.
 
-None of these runs use a release package, and they do not stand in for testing on real desktop apps. No local user paths, raw logs, screenshots, or credentials are included here.
+None of these runs use a release package, and they do not stand in for testing on real desktop apps. The commit SHAs below are local build labels, and some are not in the public commit history. No local user paths, raw logs, screenshots, or credentials are included here.
 
 ## Single-run checks (December 15, 2026)
 

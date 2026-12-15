@@ -1,13 +1,13 @@
 # SkySteer
 
-> A native macOS menu-bar app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription (no CLI or offline demo). Rehearsal previews actions and sends screenshots to OpenAI. Execute sends real input.
+> An independent open-source native Swift macOS menu-bar app from the VoiceCursor team (not affiliated with OpenAI), built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription (no CLI or offline demo). Rehearsal previews actions and sends screenshots to OpenAI. Execute sends real input.
 
 ## Start here
 
 - [Quickstart and first rehearsal](README.md#quickstart)
 - [Permissions, signing, and troubleshooting](docs/setup.md)
 - [Architecture and task flow](docs/architecture.md)
-- [Data sent to OpenAI](README.md#what-leaves-your-mac)
+- [Cost and privacy](README.md#cost-and-privacy)
 - [Safety limits](README.md#safety-and-limits)
 - [Agent installation and offline tests](AGENTS.md)
 - [Build without launching](Scripts/package.sh)
@@ -20,8 +20,3 @@
 - [Code of conduct](CODE_OF_CONDUCT.md)
 - [Changelog](CHANGELOG.md)
 - [MIT license](LICENSE)
-
-## Evidence
-
-- [Arena notes, single-run measurements, and prototype recalculation](docs/arena.md)
-- [Earlier prototype browser scores and timing excerpt](docs/arena.json)

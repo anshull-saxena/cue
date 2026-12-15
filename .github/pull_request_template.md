@@ -28,7 +28,7 @@
 
 - [ ] `unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI && swift build` passes
 - [ ] `unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI && swift test` passes offline (no network, no real desktop capture, no OS input injection)
-- [ ] `Scripts/package.sh --skip-cli` succeeds (if app or packaging changed)
+- [ ] `CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli` succeeds (if app or packaging changed)
 - [ ] Manual verification performed (if UI or macOS integration changed — describe macOS version and setup, or note not run)
 
 ## Safety and Privacy Checklist

@@ -30,7 +30,7 @@ SkySteer keeps a single native macOS app built around `LiveBrain`, OpenAI Respon
 unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI
 swift build
 swift test
-Scripts/package.sh --skip-cli
+CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli
 ```
 
 Keep unit tests offline. Use fake screens, models, and input sinks. Do not capture a real desktop, submit provider requests, or inject events as part of the build or test suite.

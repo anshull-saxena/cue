@@ -36,9 +36,9 @@ flowchart TD
 | Target | Responsibility |
 | --- | --- |
 | `Sources/SkySteerApp` | Setup (`Connect OpenAI`), menu bar, Rehearsal/Execute mode switching, ghost previews, approval panel, and Task History UI. |
-| `Sources/LiveBrain` | OpenAI Responses requests, WebSocket and HTTPS fallback, connection warm-up, action-line parser, screen and target checks, and input gate. |
+| `Sources/LiveBrain` | OpenAI Responses requests, WebSocket and HTTPS fallback, connection warm-up, action-line parser, pre-click screen/window/pixel target checks, Accessibility password-field and secure-input checks, high-risk approval triggers, and input gate. |
 | `Sources/Providers` | OpenAI model verification, warm-up throttling, and OpenAI Realtime voice transcription. |
 | `Sources/MacDesktop` | macOS permissions, listen-only takeover monitoring, and `CGEvent` mouse/keyboard synthesis. |
-| `Sources/SkySteerCore` | Shared contracts and local safety policy (blocked apps, password checks, restricted shortcuts, approval triggers). |
+| `Sources/SkySteerCore` | Shared domain contracts (commands, desktop/window metadata, frames, events, rejections) and static hard-line policy lists (blocked app bundle IDs and allowed modifier key chords). |
 
 Unit tests in `Tests/` mirror these five targets and run completely offline using fake screens, fake models, and fake input sinks. See [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) for development commands and safety red lines.
