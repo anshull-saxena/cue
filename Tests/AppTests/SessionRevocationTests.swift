@@ -1,3 +1,4 @@
+import Providers
 import XCTest
 import SkySteerCore
 @testable import SkySteerApp
@@ -94,6 +95,100 @@ import SkySteerCore
         backend.releaseVision(Rejection.modelFailed)
         await second.value
         if case .failed = model.vision {} else { XCTFail("The newer check decides") }
+    }
+
+    // MARK: Execute speed
+
+    func testChangingTheSpeedEndsExecuteButKeepsThePaidCheck() async {
+        let backend = FakeBackend(grants: all)
+        let model = await executing(backend)
+        XCTAssertEqual(backend.liveRequests.map(\.config.executeSpeed), [.standard, .standard])
+        await model.toggleTalk()
+        model.submitTask("Open Notes.")
+        await model.toggleTalk()
+        let callbacks = backend.callbacks[1]
+        let answer = Task { await callbacks.confirm(ConfirmRequest(run: 1, turn: 1, reason: "Sends", summary: "Click Send")) }
+        while model.confirms.current == nil { await Task.yield() }
+        let checks = backend.visionCalls, primed = backend.primedModels.count
+
+        model.draft.executeSpeed = .quick
+        XCTAssertEqual(backend.runs[1].stops, ["Switched mode"])
+        XCTAssertFalse(model.talking)
+        XCTAssertNil(model.confirms.current)
+        assertEnded(model)
+        XCTAssertEqual(model.vision, .passed)
+        XCTAssertEqual(model.notice, "The Execute speed changed, so the session ended. Choose Start Rehearsal, then Execute… again.")
+        let approved = await answer.value
+        XCTAssertFalse(approved)
+        callbacks.onEvent(LabEvent(.instruction, run: 2, note: "late"))
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .ready, "the old session can no longer change anything")
+        XCTAssertEqual(backend.runs[1].shutdowns, 1)
+        XCTAssertEqual(backend.visionCalls, checks)
+        XCTAssertEqual(backend.primedModels.count, primed)
+
+        // Execute is asked for again, and only then runs at the new speed.
+        await model.startRehearsal()
+        XCTAssertFalse(model.execute)
+        model.executeArmed = true
+        await model.confirmExecute()
+        XCTAssertTrue(model.execute)
+        XCTAssertEqual(backend.liveRequests.last?.config.executeSpeed, .quick)
+        XCTAssertEqual(backend.visionCalls, checks)
+        model.stop()
+        XCTAssertEqual(backend.runs[3].stops, ["You pressed Stop"])
+    }
+
+    func testChangingTheSpeedDropsACheckUnderWay() async {
+        let backend = FakeBackend(grants: all)
+        let model = AppModel(backend: backend)
+        model.draft.key = "test-key"
+        XCTAssertTrue(model.canChangeSpeed)
+        backend.holdVision = true
+        let check = Task { await model.verifyModel() }
+        while backend.heldVisionChecks < 1 { await Task.yield() }
+        XCTAssertFalse(model.canChangeSpeed, "setup does not offer it now")
+
+        model.draft.executeSpeed = .quick
+        XCTAssertEqual(model.vision, .unchecked)
+        backend.releaseVision()
+        await check.value
+        XCTAssertEqual(model.vision, .unchecked, "the late answer does not count")
+        XCTAssertTrue(backend.primedModels.isEmpty)
+    }
+
+    func testChangingTheSpeedWhileASessionStartsShutsItDown() async {
+        let backend = FakeBackend(grants: all)
+        let model = await connectedModel(backend)
+        backend.holdLive = true
+        let start = Task { await model.startRehearsal() }
+        while !backend.isHoldingLive { await Task.yield() }
+        XCTAssertFalse(model.canChangeSpeed)
+        model.draft.executeSpeed = .quick
+        backend.releaseLive()
+        await start.value
+        assertEnded(model)
+        XCTAssertEqual(backend.runs[0].shutdowns, 1)
+        XCTAssertEqual(model.vision, .passed)
+        XCTAssertTrue(model.canChangeSpeed)
+    }
+
+    func testAnotherModelGoesBackToStandard() {
+        var draft = ProviderDraft()
+        XCTAssertEqual(draft.executeSpeed, .standard)
+        draft.executeSpeed = .quick
+        draft.key = "test-key"
+        XCTAssertEqual(draft.executeSpeed, .quick)
+        draft.model = "custom-model"
+        XCTAssertEqual(draft.executeSpeed, .standard)
+        draft.executeSpeed = .quick
+        draft.model = ProviderDraft.defaultModel
+        XCTAssertEqual(draft.executeSpeed, .standard)
+
+        let model = AppModel(backend: FakeBackend())
+        model.draft.executeSpeed = .quick
+        model.draft.model = "custom-model"
+        XCTAssertEqual(model.draft.executeSpeed, .standard)
     }
 
     // MARK: Leaving Execute

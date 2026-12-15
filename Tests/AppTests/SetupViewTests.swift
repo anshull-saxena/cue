@@ -41,6 +41,27 @@ import XCTest
         XCTAssertFalse(backend.permissionCalls.contains { $0.0 == .microphone && $0.1 })
     }
 
+    func testDrawsTheModelOptions() async throws {
+        let backend = FakeBackend()
+        let model = await connectedModel(backend)
+        func draw(_ name: String) throws {
+            for dark in [false, true] {
+                let form = Form { ModelOptions(model: model) }.formStyle(.grouped)
+                try render(form, size: CGSize(width: 480, height: 220), dark: dark, name: "model-\(name)-\(dark ? "dark" : "light")")
+            }
+        }
+        try draw("1-standard")
+        model.draft.executeSpeed = .quick
+        try draw("2-quick")
+        try self.draw(model, "6-quick-folded")
+        backend.holdVision = true
+        let check = Task { await model.verifyModel() }
+        while backend.heldVisionChecks < 1 { await Task.yield() }
+        try draw("3-checking")
+        backend.releaseVision()
+        await check.value
+    }
+
     /// The longest setup in the smallest window: the last permission can be scrolled into view.
     private func checkScrollsToTheEnd(_ model: AppModel) throws {
         let host = NSHostingView(rootView: ConnectView(model: model, start: {}))

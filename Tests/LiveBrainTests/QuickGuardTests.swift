@@ -1,4 +1,5 @@
 import CoreGraphics
+import Providers
 import XCTest
 import SkySteerCore
 @testable import LiveBrain
@@ -157,6 +158,29 @@ final class RequestShapeTests: XCTestCase {
 
         let request = try LiveAPI.request(options: LiveOptions(), key: "k", body: body)
         XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/responses")
+    }
+
+    func testOnlyRealExecuteUsesTheChosenSpeed() throws {
+        func body(_ speed: ExecuteSpeed, execute: Bool) throws -> [String: Any] {
+            let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", apiKey: "k", executeSpeed: speed), execute: execute)
+            return LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1), speakerStillTalking: false)
+        }
+        func effort(_ body: [String: Any]) -> String? { (body["reasoning"] as? [String: String])?["effort"] }
+        var quick = try body(.quick, execute: true), standard = try body(.standard, execute: true)
+        XCTAssertEqual(effort(quick), "none")
+        XCTAssertEqual(effort(standard), "low")
+        XCTAssertEqual(effort(try body(.quick, execute: false)), "low", "a rehearsal")
+        quick["reasoning"] = nil
+        standard["reasoning"] = nil
+        XCTAssertEqual(quick as NSDictionary, standard as NSDictionary, "picture, tier and instructions are the same")
+    }
+
+    func testWarmUpIsTheSameAtEitherSpeed() throws {
+        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick), execute: true)
+        XCTAssertEqual(options.effort, "none")
+        let data = try XCTUnwrap(LiveBrain.primeRequest(options: options, key: "k").httpBody)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "low")
     }
 
     func testSpeakerNoteOnlyWhileTalking() throws {

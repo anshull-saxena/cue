@@ -34,6 +34,16 @@ final class OpenAIResponsesTests: XCTestCase {
         XCTAssertFalse(String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains(fakeKey))
     }
 
+    func testTheModelCheckNeverUsesTheExecuteSpeed() async throws {
+        XCTAssertEqual(ProviderConfig(model: "custom-model").executeSpeed, .standard)
+        XCTAssertEqual([ExecuteSpeed.standard, .quick].map(\.effort), ["low", "none"])
+        let transport = FakeTransport(chunks: [sse("response.completed")])
+        let config = ProviderConfig(model: "custom-model", apiKey: fakeKey, executeSpeed: .quick)
+        _ = await collect(try OpenAIResponsesClient(config: config, transport: transport).stream(sampleRequest()))
+        let body = jsonBody(try XCTUnwrap(transport.requests.first))
+        XCTAssertEqual((body["reasoning"] as? [String: Any])?["effort"] as? String, "low")
+    }
+
     func testStreamsEveryDeltaUntilTheReplyEnds() async throws {
         // Several command lines in one reply, split across SSE events and TCP chunks, with CRLF.
         let stream = sse("response.created") +

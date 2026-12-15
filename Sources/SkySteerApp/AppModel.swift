@@ -10,7 +10,7 @@ import SkySteerCore
 
     @Published private(set) var mode: Mode = .idle
     @Published private(set) var hud = HUDState()
-    @Published var draft = ProviderDraft() { didSet { if draft != oldValue { draftChanged() } } }
+    @Published var draft = ProviderDraft() { didSet { if draft != oldValue { draftChanged(from: oldValue) } } }
     @Published private(set) var permissions: [Permission: Bool] = [:]
     @Published private(set) var vision: Vision = .unchecked
     @Published private(set) var execute = false
@@ -77,15 +77,21 @@ import SkySteerCore
         backend.openSettings(for: permission)
     }
 
-    /// A session keeps the key and model it started with, so changing either ends it at once.
-    private func draftChanged() {
+    /// A session keeps the key, model and speed it started with, so changing any of them ends it at once.
+    private func draftChanged(from old: ProviderDraft) {
         visionCheck += 1
         attempt += 1
-        vision = .unchecked
+        // The check does not use the speed, so its result still counts and is not paid for twice. One under way is dropped.
+        let speedOnly = draft.key == old.key && draft.model == old.model
+        if !speedOnly || vision == .checking { vision = .unchecked }
         guard mode == .live else { return }
         endSession()
-        notice = "The key or model changed, so the session ended. Press Check Model, then Start Rehearsal."
+        notice = (speedOnly ? "The Execute speed changed" : "The key or model changed") + ", so the session ended. "
+            + (vision == .passed ? "Choose Start Rehearsal, then Execute… again." : "Press Check Model, then Start Rehearsal.")
     }
+
+    /// Changing the speed would throw away a check or a start that is under way, which may have cost money already.
+    var canChangeSpeed: Bool { vision != .checking && !starting }
 
     func verifyModel() async {
         visionCheck += 1

@@ -1,3 +1,4 @@
+import Providers
 import SwiftUI
 
 /// First screen and Settings in one. Nothing is requested until the user chooses it, and the two things that
@@ -36,8 +37,8 @@ struct ConnectView: View {
                              + "opening the task field or turning on Talk may send another.")
                         fact("dollarsign.circle", "Requests may cost money.")
                     }
-                    DisclosureGroup("Model: \(model.draft.model)") {
-                        TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
+                    DisclosureGroup("Model: \(model.draft.model)" + (model.draft.executeSpeed == .quick ? " · Quick Execute" : "")) {
+                        ModelOptions(model: model)
                     }
                 }
                 Section {
@@ -174,6 +175,29 @@ struct ConnectView: View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// What is behind the folded model line: its name, and how long it may reason in Execute.
+struct ModelOptions: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
+        VStack(alignment: .leading, spacing: 5) {
+            Picker("Execute speed", selection: $model.draft.executeSpeed) {
+                Text("Standard").tag(ExecuteSpeed.standard)
+                Text("Quick").tag(ExecuteSpeed.quick)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!model.canChangeSpeed)
+            Text(model.canChangeSpeed
+                 ? "Quick skips reasoning and may make more mistakes on complex tasks. Some models don’t support it. "
+                    + "Changing speed ends this session."
+                 : "You can change speed once the check or start has finished.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

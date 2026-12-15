@@ -295,11 +295,17 @@ public struct Sent: Sendable {
     /// Takes the slow first-request cost with a synthetic image. Runs no command and sends no screen.
     public func prime() { Self.prime(options: options, key: key, log: log) }
 
-    public nonisolated static func prime(options: LiveOptions, key: String, log: LiveRunLog? = nil) {
-        let frame = SyntheticScreen.frame()
+    /// The same request whatever speed the session uses.
+    nonisolated static func primeRequest(options: LiveOptions, key: String) throws -> URLRequest {
+        var options = options
+        options.effort = ExecuteSpeed.standard.effort
         let body = LiveAPI.body(options: options, history: [], words: ["role": "user", "content": "Instruction: none yet. Write done."],
-                                frame: frame, speakerStillTalking: false)
-        guard let request = try? LiveAPI.request(options: options, key: key, body: body) else { return }
+                                frame: SyntheticScreen.frame(), speakerStillTalking: false)
+        return try LiveAPI.request(options: options, key: key, body: body)
+    }
+
+    public nonisolated static func prime(options: LiveOptions, key: String, log: LiveRunLog? = nil) {
+        guard let request = try? primeRequest(options: options, key: key) else { return }
         Task.detached {
             let first = await LiveAPI.prime(request)
             log?.write("prime_done", first.map { ["first_output_ms": ($0 * 10).rounded() / 10] } ?? [:])

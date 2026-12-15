@@ -17,6 +17,12 @@ public struct LiveOptions: Sendable {
     public init(model: String? = nil) {
         if let model, !model.isEmpty { self.model = model }
     }
+
+    /// The chosen speed counts for real input only. A rehearsal always plans the standard way.
+    public init(config: ProviderConfig, execute: Bool) {
+        self.init(model: config.model)
+        effort = (execute ? config.executeSpeed : .standard).effort
+    }
 }
 
 /// One URLSession for every request, so they share its open HTTP/2 connection. It refuses redirects:

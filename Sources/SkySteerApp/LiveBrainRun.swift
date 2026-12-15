@@ -144,7 +144,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
         let eventSink = execute ? EventSink() : nil
         let sink: any InputSink = eventSink ?? GhostSink(onGhost: callbacks.onGhost)
-        let brain = LiveBrain(options: LiveOptions(model: config.model), key: key, frames: screen, desktop: SystemDesktop(),
+        let brain = LiveBrain(options: LiveOptions(config: config, execute: execute), key: key, frames: screen, desktop: SystemDesktop(),
                               sink: sink, log: try? LiveRunLog(), confirm: callbacks.confirm, onEvent: callbacks.onEvent,
                               connect: { try ResponsesSocket(apiKey: key) })
         let box = WeakBrain(brain)

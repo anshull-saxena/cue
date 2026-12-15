@@ -1,14 +1,16 @@
 import Foundation
 import Providers
 
-/// OpenAI settings from Connect a Model. The key lives in memory for this launch only.
+/// OpenAI settings from Connect a Model. All of it lives in memory for this launch only.
 struct ProviderDraft: Equatable {
     static let host = "api.openai.com"
     static let environmentName = "OPENAI_API_KEY"
     static let defaultModel = "gpt-6.1-terra"
 
-    var model = ProviderDraft.defaultModel
+    /// Another model starts at the standard speed again; whether Quick suits it is a new choice.
+    var model = ProviderDraft.defaultModel { didSet { if model != oldValue { executeSpeed = .standard } } }
     var key = ""
+    var executeSpeed = ExecuteSpeed.standard
 
     /// A pasted key wins over OPENAI_API_KEY.
     func resolvedKey(environment: [String: String]) -> String? {
@@ -22,7 +24,7 @@ struct ProviderDraft: Equatable {
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return .failure(.missingModel) }
         guard let apiKey = resolvedKey(environment: environment) else { return .failure(.missingKey) }
-        return .success(ProviderConfig(model: name, apiKey: apiKey))
+        return .success(ProviderConfig(model: name, apiKey: apiKey, executeSpeed: executeSpeed))
     }
 }
 

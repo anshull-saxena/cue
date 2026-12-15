@@ -1,5 +1,19 @@
 import Foundation
 
+/// How much the model reasons before each step of an Execute task. Nothing else about the request changes:
+/// not the picture, not the service tier, and not the model check, warm-up or rehearsal.
+public enum ExecuteSpeed: Sendable {
+    case standard, quick
+
+    /// The `reasoning.effort` sent to OpenAI.
+    public var effort: String {
+        switch self {
+        case .standard: return "low"
+        case .quick: return "none"
+        }
+    }
+}
+
 /// One OpenAI model connection. Lives in memory only; the key is never part of `description`,
 /// `debugDescription`, mirrors, or any request other than one to `endpoint`.
 public struct ProviderConfig: Sendable {
@@ -8,10 +22,12 @@ public struct ProviderConfig: Sendable {
 
     public let model: String
     public let apiKey: String?
+    public let executeSpeed: ExecuteSpeed
 
-    public init(model: String, apiKey: String? = nil) {
+    public init(model: String, apiKey: String? = nil, executeSpeed: ExecuteSpeed = .standard) {
         self.model = model
         self.apiKey = apiKey
+        self.executeSpeed = executeSpeed
     }
 
     /// Host that receives pictures and instructions.

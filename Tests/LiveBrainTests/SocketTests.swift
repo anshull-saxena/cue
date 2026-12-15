@@ -23,10 +23,10 @@ import SkySteerCore
         try? FileManager.default.removeItem(atPath: folder)
     }
 
-    private func start(_ reply: @escaping FakeServer.Reply) throws -> LiveBrain {
+    private func start(options: LiveOptions = LiveOptions(), _ reply: @escaping FakeServer.Reply) throws -> LiveBrain {
         server.reply = reply
         let (server, events, https) = (server!, events, https)
-        let brain = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: sink, log: try LiveRunLog(folder: folder),
+        let brain = LiveBrain(options: options, key: "k", frames: frames, desktop: desktop, sink: sink, log: try LiveRunLog(folder: folder),
                               confirm: { _ in false }, onEvent: { events.add($0) }, reader: { _, _, first, line in
             _ = https.next()
             first()
@@ -86,6 +86,17 @@ import SkySteerCore
         let text = try String(contentsOfFile: folder + "/" + FileManager.default.contentsOfDirectory(atPath: folder)[0], encoding: .utf8)
         for secret in ["resp-", "lane-", "Save the report"] { XCTAssertFalse(text.contains(secret), secret) }
         XCTAssertTrue(text.contains("socket_opened"))
+    }
+
+    func testQuickExecuteChangesOnlyTheEffortAndKeepsTheChain() async throws {
+        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick), execute: true)
+        let brain = try start(options: options) { request, _ in request.answer(request.number == 1 ? ["click 100 60"] : ["done"]) }
+        await run(brain, "Open the report")
+        XCTAssertEqual(server.requests.map { ($0.body["reasoning"] as? [String: String])?["effort"] }, ["none", "none"])
+        XCTAssertEqual(server.requests.map { $0.body["service_tier"] as? String }, ["fast", "fast"])
+        XCTAssertEqual(server.requests.map(\.pictures), [1, 1])
+        XCTAssertEqual(server.requests.last?.body["previous_response_id"] as? String, "resp-1")
+        XCTAssertEqual(try logged("request_sent").map { $0.word("effort") }, ["none", "none"])
     }
 
     func testANewTaskCarriesTextButNoChainAndNoOldPicture() async throws {
