@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 import Providers
 import SkySteerCore
-import SkySteerSim
 @testable import SkySteerApp
 
 @MainActor final class FakeLiveRun: LiveRun {
@@ -31,20 +30,6 @@ import SkySteerSim
     func shutdown() async { shutdowns += 1 }
 }
 
-final class FakeDemoRun: DemoRun, @unchecked Sendable {
-    let onEvent: @Sendable (LabEvent) -> Void
-    var started = 0
-    var stopped = 0
-    var popups = 0
-
-    init(onEvent: @escaping @Sendable (LabEvent) -> Void) { self.onEvent = onEvent }
-    func start() { started += 1 }
-    func stop() { stopped += 1 }
-    func showPopup() { popups += 1 }
-    func latestFrame() -> Frame? { nil }
-    func summary() async -> String { "Passed · 1.2 s" }
-}
-
 @MainActor final class FakeBackend: Backend {
     var environment: [String: String]
     var grants: [Permission: Bool]
@@ -63,7 +48,6 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
     private(set) var runs: [FakeLiveRun] = []
     /// Replaces the fake session with one built by the test.
     var makeRun: (() -> LiveRun)?
-    private(set) var demos: [FakeDemoRun] = []
     private var pending: CheckedContinuation<Void, Never>?
     private var pendingPermission: CheckedContinuation<Void, Never>?
     private var pendingVision: [CheckedContinuation<Error?, Never>] = []
@@ -118,12 +102,6 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
         if let makeRun { return makeRun() }
         let run = FakeLiveRun()
         runs.append(run)
-        return run
-    }
-
-    func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun {
-        let run = FakeDemoRun(onEvent: onEvent)
-        demos.append(run)
         return run
     }
 }

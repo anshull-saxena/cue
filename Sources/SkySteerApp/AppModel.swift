@@ -2,11 +2,10 @@ import AppKit
 import LiveBrain
 import Providers
 import SkySteerCore
-import SkySteerSim
 
 /// App state. Each mode switch starts a new generation; anything from an older one is dropped.
 @MainActor final class AppModel: ObservableObject {
-    enum Mode: Equatable { case idle, offline, live }
+    enum Mode: Equatable { case idle, live }
     enum Vision: Equatable { case unchecked, checking, passed, failed(String) }
 
     @Published private(set) var mode: Mode = .idle
@@ -28,7 +27,6 @@ import SkySteerSim
     private var captureLost = false
 
     let confirms: ConfirmBroker
-    let demo: DemoController
     private(set) var generation = 0
     /// The latest request to start or switch a session. One still waiting for a permission is dropped when this moves on.
     private var attempt = 0
@@ -47,23 +45,13 @@ import SkySteerSim
     init(backend: Backend, confirms: ConfirmBroker? = nil) {
         self.backend = backend
         self.confirms = confirms ?? ConfirmBroker()
-        demo = DemoController(make: { [unowned backend] scenario, seed, onEvent in
-            backend.makeDemo(scenario, seed: seed, onEvent: onEvent)
-        })
-        demo.onEvent = { [weak self] event in self?.hud.apply(event) }
     }
 
     var environment: [String: String] { backend.environment }
     var hasLive: Bool { live != nil }
     var canTakeTask: Bool { hasLive && !captureLost }
-    var isRunning: Bool { hud.isActive || demo.running || talking || talkPending }
-    var canResume: Bool {
-        switch mode {
-        case .live: return hud.isResumable && lastTask != nil
-        case .offline: return !demo.running
-        case .idle: return false
-        }
-    }
+    var isRunning: Bool { hud.isActive || talking || talkPending }
+    var canResume: Bool { mode == .live && hud.isResumable && lastTask != nil }
 
     // MARK: Permissions and model check
 
@@ -127,12 +115,6 @@ import SkySteerSim
     }
 
     // MARK: Modes
-
-    func startOfflineDemo(_ scenario: Scenario? = nil) {
-        _ = beginGeneration(.offline)
-        execute = false
-        demo.start(scenario)
-    }
 
     /// Whether a new rehearsal is now running because of this call.
     @discardableResult
@@ -240,7 +222,7 @@ import SkySteerSim
         return false
     }
 
-    /// Stops the old session or demo and voids its callbacks, questions and voice.
+    /// Stops the old session and voids its callbacks, questions and voice.
     private func beginGeneration(_ next: Mode) -> Int {
         generation += 1
         attempt += 1
@@ -250,7 +232,6 @@ import SkySteerSim
             old.stop("Switched mode")
             Task { await old.shutdown() }
         }
-        demo.stop()
         confirms.cancelAll()
         hud = HUDState()
         ghost = nil
@@ -312,7 +293,6 @@ import SkySteerSim
             live.stop("You pressed Stop")
         }
         confirms.cancelAll()
-        if mode == .offline { demo.stop() }
         ghost = nil
         closeTalk()
         hud.stoppedByUser()
@@ -320,14 +300,8 @@ import SkySteerSim
 
     /// Plans again from a fresh look. Old queues, questions and speech are never restored.
     func resume() {
-        switch mode {
-        case .live:
-            if let lastTask, hud.isResumable { submitTask(lastTask) }
-        case .offline:
-            startOfflineDemo(demo.scenario)
-        case .idle:
-            break
-        }
+        guard canResume, let lastTask else { return }
+        submitTask(lastTask)
     }
 
     func toggleTalk() async {

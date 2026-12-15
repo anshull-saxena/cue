@@ -285,7 +285,6 @@ struct HUDView: View {
 
     private var modeBadge: String {
         switch model.mode {
-        case .offline: return "DEMO"
         case .live: return model.execute ? "EXECUTE" : "REHEARSAL"
         case .idle: return "IDLE"
         }

@@ -5,14 +5,14 @@ import SkySteerCore
 
 /// Switching modes must stop the old session and void anything it still delivers.
 @MainActor final class ModeSwitchTests: XCTestCase {
-    func testOldLiveCallbacksAreIgnoredAfterSwitchingToDemo() async {
+    func testOldLiveCallbacksAreIgnoredAfterTheSessionEnds() async {
         let backend = FakeBackend(grants: [.screen: true])
         let model = await connectedModel(backend)
         await model.startRehearsal()
         let old = backend.callbacks[0]
         let oldGeneration = model.generation
 
-        model.startOfflineDemo(.popup)
+        model.endSession()
         await drainMain()
         XCTAssertEqual(backend.runs[0].stops, ["Switched mode"])
         XCTAssertEqual(backend.runs[0].shutdowns, 1)
@@ -24,7 +24,7 @@ import SkySteerCore
         await drainMain()
         XCTAssertEqual(model.hud.phase, .ready)
         XCTAssertNil(model.ghost)
-        XCTAssertEqual(model.mode, .offline)
+        XCTAssertEqual(model.mode, .idle)
 
         let approved = await old.confirm(ConfirmRequest(run: 9, turn: 1, reason: "Sends mail", summary: "Click Send"))
         XCTAssertFalse(approved)
@@ -32,39 +32,24 @@ import SkySteerCore
         XCTAssertNotEqual(oldGeneration, model.generation)
     }
 
-    func testOldDemoCallbacksAreIgnoredAfterSwitchingToLive() async {
-        let backend = FakeBackend(grants: [.screen: true])
-        let model = await connectedModel(backend)
-        model.startOfflineDemo(.popup)
-        let demo = backend.demos[0]
-
-        await model.startRehearsal()
-        XCTAssertEqual(demo.stopped, 1)
-        demo.onEvent(LabEvent(.instruction, run: 4, note: "Export the report"))
-        demo.onEvent(LabEvent(.failed, run: 4, reason: .timeout))
-        await drainMain()
-        XCTAssertEqual(model.hud.phase, .ready)
-        XCTAssertTrue(model.demo.lines.isEmpty)
-    }
-
-    func testSessionThatFinishesStartingAfterSwitchIsShutDown() async {
+    func testSessionThatFinishesStartingAfterItWasEndedIsShutDown() async {
         let backend = FakeBackend(grants: [.screen: true])
         let model = await connectedModel(backend)
         backend.holdLive = true
         let starting = Task { await model.startRehearsal() }
         while !backend.isHoldingLive { await Task.yield() }
 
-        model.startOfflineDemo(.popup)
+        model.endSession()
         backend.releaseLive()
         await starting.value
 
         XCTAssertEqual(backend.runs.count, 1)
         XCTAssertEqual(backend.runs[0].shutdowns, 1)
         XCTAssertFalse(model.hasLive)
-        XCTAssertEqual(model.mode, .offline)
+        XCTAssertEqual(model.mode, .idle)
     }
 
-    func testSwitchingRefusesOpenQuestion() async {
+    func testEndingTheSessionRefusesOpenQuestion() async {
         let backend = FakeBackend(grants: [.screen: true])
         let model = await connectedModel(backend)
         await model.startRehearsal()
@@ -72,43 +57,10 @@ import SkySteerCore
         let answer = Task { await callbacks.confirm(ConfirmRequest(run: 1, turn: 1, reason: "Deletes", summary: "Click Delete")) }
         while model.confirms.current == nil { await Task.yield() }
 
-        model.startOfflineDemo()
+        model.endSession()
         let approved = await answer.value
         XCTAssertFalse(approved)
         XCTAssertEqual(model.confirms.pendingCount, 0)
-    }
-
-    func testDemoRestartVoidsPreviousRun() async {
-        let backend = FakeBackend()
-        let model = AppModel(backend: backend)
-        model.startOfflineDemo(.popup)
-        let first = backend.demos[0]
-        model.startOfflineDemo(.unrelated)
-        XCTAssertEqual(first.stopped, 1)
-
-        first.onEvent(LabEvent(.finished, run: 1, note: "Exported"))
-        await drainMain()
-        XCTAssertTrue(model.demo.lines.isEmpty)
-        XCTAssertTrue(model.demo.running)
-
-        backend.demos[1].onEvent(LabEvent(.finished, run: 1, note: "Exported"))
-        await drainMain()
-        XCTAssertEqual(model.demo.lines.last?.text, "Finished: Exported")
-        XCTAssertFalse(model.demo.running)
-        XCTAssertEqual(model.hud.phase, .done)
-    }
-
-    func testStaleGuardOffExplainsTheCounterfactual() async {
-        let backend = FakeBackend()
-        let model = AppModel(backend: backend)
-        model.startOfflineDemo(.popup)
-        model.demo.staleGuard = false
-        backend.demos[0].onEvent(LabEvent(.rejected, run: 1, turn: 1, verb: "click", reason: .staleTarget))
-        await drainMain()
-        XCTAssertTrue(model.demo.lines.last?.text.hasPrefix("Without StaleGuard") == true)
-
-        model.demo.popUpNow()
-        XCTAssertEqual(backend.demos[0].popups, 1)
     }
 
     func testTakeoverCancelsQuestionAndContinuousListening() async {

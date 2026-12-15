@@ -26,19 +26,6 @@ import SkySteerCore
         if case .failed = model.vision {} else { XCTFail("Missing key should fail the check locally") }
     }
 
-    func testOfflineDemoNeedsNoPermissionKeyOrModel() {
-        let backend = FakeBackend()
-        let model = AppModel(backend: backend)
-        model.startOfflineDemo(.popup)
-
-        XCTAssertEqual(model.mode, .offline)
-        XCTAssertEqual(backend.demos.count, 1)
-        XCTAssertEqual(backend.demos[0].started, 1)
-        XCTAssertTrue(backend.permissionCalls.isEmpty)
-        XCTAssertTrue(backend.liveRequests.isEmpty)
-        XCTAssertFalse(model.execute)
-    }
-
     func testDeniedScreenRecordingStartsNothing() async {
         let backend = FakeBackend(grants: [.screen: false])
         let model = await connectedModel(backend)
@@ -141,7 +128,7 @@ import SkySteerCore
         await model.toggleTalk()
         model.draft.model = "another-model"
         model.primeForTask()
-        model.startOfflineDemo(.popup)
+        model.endSession()
         model.primeForTask()
         XCTAssertEqual(backend.primedModels.count, 3)
     }

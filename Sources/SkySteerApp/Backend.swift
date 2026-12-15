@@ -3,7 +3,6 @@ import LiveBrain
 import MacDesktop
 import Providers
 import SkySteerCore
-import SkySteerSim
 
 /// System permissions SkySteer can ask for, in the order the checklist shows them.
 enum Permission: String, CaseIterable, Identifiable {
@@ -84,19 +83,6 @@ final class GhostSink: InputSink {
     func shutdown() async
 }
 
-protocol DemoRun: AnyObject {
-    func start()
-    func stop()
-    func showPopup()
-    func latestFrame() -> Frame?
-    /// One line describing the judged result, produced once the run has ended.
-    func summary() async -> String
-}
-
-extension ScenarioRun: DemoRun {
-    func summary() async -> String { DemoController.describe(await result()) }
-}
-
 struct LiveRequest {
     let config: ProviderConfig
     let execute: Bool
@@ -117,7 +103,6 @@ struct LiveCallbacks {
     func checkVision(_ config: ProviderConfig) async throws
     func prime(_ config: ProviderConfig)
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
-    func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun
 }
 
 /// Every warm-up image the app sends goes through here. Each one costs money, so checking the model, starting a
@@ -161,10 +146,5 @@ enum WarmUp {
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
         try await LiveBrainRun.make(config: request.config, execute: request.execute, callbacks: callbacks)
-    }
-
-    func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun {
-        // Scripted model, simulated desktop: no permission, key or network. Kept for offline tests.
-        ScenarioRun(scenario: scenario, seed: seed, model: nil, onEvent: onEvent)
     }
 }

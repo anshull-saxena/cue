@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build and assemble a locally double-clickable SkySteer.app bundle (+ skysteer CLI).
+# Build and assemble a locally double-clickable SkySteer.app bundle.
 # Usage:
 #   Scripts/package.sh [--out <dir>] [--open] [--skip-cli]
+# --skip-cli is accepted for older callers and does nothing: there is no CLI to build.
 # Environment:
 #   CODESIGN_IDENTITY   Signing identity passed to codesign. Defaults to auto-detecting a
 #                       valid "SkySteer Local Development", "Apple Development", or
@@ -13,7 +14,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist"
 OPEN_AFTER=0
-BUILD_CLI=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -27,11 +27,10 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --skip-cli)
-      BUILD_CLI=0
       shift
       ;;
     -h|--help)
-      sed -n '3,11s/^# //p' "$0"
+      sed -n '4,12s/^# //p' "$0"
       exit 0
       ;;
     *)
@@ -46,14 +45,8 @@ cd "$ROOT_DIR"
 echo "[1/5] Building SkySteerApp (release)..."
 swift build -c release --product SkySteerApp
 
-if [[ "$BUILD_CLI" -eq 1 ]]; then
-  echo "[1b/5] Building skysteer CLI (release)..."
-  swift build -c release --product skysteer
-fi
-
 BIN_DIR="$(swift build -c release --show-bin-path)"
 APP_BIN="${BIN_DIR}/SkySteerApp"
-CLI_BIN="${BIN_DIR}/skysteer"
 
 if [[ ! -x "$APP_BIN" ]]; then
   echo "Error: release binary not found at $APP_BIN" >&2
@@ -119,12 +112,6 @@ fi
 if [[ -d "${ROOT_DIR}/Support/Assets" ]]; then
   echo "      Copying Support/Assets into Contents/Resources"
   cp -R "${ROOT_DIR}/Support/Assets/." "${RESOURCES_DIR}/"
-fi
-
-if [[ "$BUILD_CLI" -eq 1 && -x "$CLI_BIN" ]]; then
-  mkdir -p "${OUT_DIR}/bin"
-  cp "$CLI_BIN" "${OUT_DIR}/bin/skysteer"
-  chmod +x "${OUT_DIR}/bin/skysteer"
 fi
 
 echo "[3/5] Validating Info.plist..."
@@ -228,9 +215,6 @@ fi
 
 echo ""
 echo "Package ready: ${APP_BUNDLE}"
-if [[ "$BUILD_CLI" -eq 1 && -x "${OUT_DIR}/bin/skysteer" ]]; then
-  echo "CLI binary:    ${OUT_DIR}/bin/skysteer"
-fi
 echo "Launch with:   open \"${APP_BUNDLE}\""
 
 if [[ "$OPEN_AFTER" -eq 1 ]]; then

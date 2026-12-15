@@ -25,7 +25,7 @@ require_quit() {
 
 require_quit
 out="$PWD/dist/try"
-Scripts/package.sh --skip-cli --out "$out"
+Scripts/package.sh --out "$out"
 require_quit
 echo "Opening SkySteer. Use the cursor icon in the menu bar to find Settings."
 open --env OPENAI_API_KEY= "$out/SkySteer.app"

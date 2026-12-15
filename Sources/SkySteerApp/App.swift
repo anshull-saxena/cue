@@ -1,6 +1,5 @@
 import AppKit
 import LiveBrain
-import SkySteerSim
 import SwiftUI
 
 @main
