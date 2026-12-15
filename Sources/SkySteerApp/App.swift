@@ -1,4 +1,5 @@
 import AppKit
+import LiveBrain
 import SkySteerSim
 import SwiftUI
 
@@ -27,16 +28,19 @@ enum SkySteerMain {
     private let makeWindow: (NSViewController) -> NSWindow
 
     private enum Item: CaseIterable {
-        case type, talk, stop, resume, settings, quit
+        case type, talk, stop, resume, history, settings, quit
     }
+
+    let history: TraceModel
 
     static let welcomedKey = "SkySteerShowedWelcome"
 
-    init(model: AppModel, defaults: UserDefaults = .standard,
+    init(model: AppModel, defaults: UserDefaults = .standard, history: TraceModel? = nil,
          activate: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
          makeWindow: @escaping (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }) {
         self.model = model
         self.defaults = defaults
+        self.history = history ?? TraceModel()
         self.activate = activate
         self.makeWindow = makeWindow
     }
@@ -102,6 +106,7 @@ enum SkySteerMain {
         add(.stop, "Stop", ".", #selector(stop))
         add(.resume, "Resume", "", #selector(resume))
         menu.addItem(.separator())
+        add(.history, "Task History…", "", #selector(showHistory))
         add(.settings, "Settings…", ",", #selector(settings))
         menu.addItem(.separator())
         add(.quit, "Quit SkySteer", "q", #selector(quit))
@@ -110,6 +115,7 @@ enum SkySteerMain {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         items[.type]?.isEnabled = model.confirms.current == nil
+        items[.history]?.isEnabled = model.confirms.current == nil
         items[.talk]?.title = model.talking ? "Stop Talking" : model.talkPending ? "Cancel Talk" : "Talk"
         items[.stop]?.isEnabled = model.isRunning
         items[.resume]?.isEnabled = model.canResume
@@ -149,6 +155,29 @@ enum SkySteerMain {
              ConnectView(model: model))
     }
 
+    /// What the local logs say about recent tasks. An open question keeps the keyboard.
+    @objc func showHistory() {
+        guard model.confirms.current == nil else { return }
+        history.reload()
+        show("history", title: "Task History",
+             TraceHistoryView(history: history, confirms: model.confirms, export: { [weak self] in self?.export($0) }))
+    }
+
+    /// Saves one task where the user says, and only then. Nothing is sent anywhere.
+    private func export(_ task: TraceTask) {
+        guard model.confirms.current == nil, let window = windows["history"] else { return }
+        history.problem = nil
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "skysteer-trace.json"
+        panel.message = "Saves the times, action names and results of this one task. Nothing is uploaded."
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK, let url = panel.url else { return }
+            do { try TraceHistory.export(task).write(to: url, options: .atomic) } catch {
+                self?.history.problem = "The trace could not be saved there."
+            }
+        }
+    }
+
     private func show(_ id: String, title: String, _ view: some View) {
         activate()
         if let window = windows[id] {
@@ -174,8 +203,11 @@ enum SkySteerMain {
 
     /// Coming back to Settings, also from System Settings, shows what macOS allows now.
     func windowDidBecomeKey(_ notification: Notification) {
-        guard (notification.object as? NSWindow)?.identifier?.rawValue == "connect" else { return }
-        Task { await model.refreshPermissions() }
+        switch (notification.object as? NSWindow)?.identifier?.rawValue {
+        case "connect": Task { await model.refreshPermissions() }
+        case "history": history.reload()
+        default: break
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

@@ -11,7 +11,7 @@ import SkySteerCore
     private func makeDelegate(_ model: AppModel, welcomed: Bool) -> AppDelegate {
         let defaults = MemoryDefaults()
         defaults.flags[AppDelegate.welcomedKey] = welcomed
-        return AppDelegate(model: model, defaults: defaults, activate: { [unowned self] in activations += 1 },
+        return AppDelegate(model: model, defaults: defaults, history: TraceModel(folder: "/nonexistent"), activate: { [unowned self] in activations += 1 },
                            makeWindow: { [unowned self] controller in
             let window = FakeWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
                                     styleMask: [.titled], backing: .buffered, defer: true)
@@ -104,6 +104,23 @@ import SkySteerCore
         while model.permissions[.accessibility] != true { await Task.yield() }
         XCTAssertFalse(backend.permissionCalls.contains { $0.1 })
         XCTAssertEqual(opened[0].fronted, 1, "looking does not bring the window forward")
+    }
+
+    func testHistoryOpensOnceAndNeverOverAnOpenQuestion() async {
+        let model = AppModel(backend: FakeBackend(), confirms: ConfirmBroker(frontApp: { nil }))
+        let delegate = makeDelegate(model, welcomed: true)
+        let answer = Task { await model.confirms.ask(ConfirmRequest(run: 1, turn: 1, reason: "Sends", summary: "Click Send")) }
+        while model.confirms.current == nil { await Task.yield() }
+        delegate.showHistory()
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(activations, 0)
+
+        model.confirms.cancelAll()
+        _ = await answer.value
+        delegate.showHistory()
+        delegate.showHistory()
+        XCTAssertEqual(opened.map(\.title), ["Task History"])
+        XCTAssertEqual(opened[0].fronted, 2)
     }
 
     func testReopenLeavesAnOpenQuestionAlone() async {

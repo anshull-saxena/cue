@@ -42,9 +42,13 @@ permissions, change security settings, or enable Execute.
 
 ### When you want real input
 
-In the floating panel choose **Execute… → Turn On Execute**. Grant **Accessibility** and **Input Monitoring** to SkySteer. Move the mouse once before sending a task so the monitor can see you. Start in a disposable document. To try voice, choose **Talk** and grant **Microphone**. Talk sends microphone audio to OpenAI for transcription. Use **Stop Talking** when finished.
+In the floating panel choose **Execute… → Turn On Execute**. Grant **Accessibility** and **Input Monitoring** to SkySteer. It asks for one at a time, so choose **Execute…** again after each. Move the mouse once before sending a task so the monitor can see you. Start in a disposable document. To try voice, choose **Talk** and grant **Microphone**. Talk sends microphone audio to OpenAI for transcription. Use **Stop Talking** when finished.
 
 To interrupt, use **Stop**. In Execute, moving the mouse or pressing **Esc twice within 600 ms** can also pause the task. If an approval panel is open, choose **Deny** to refuse. **Resume** resubmits the last task and can repeat steps. Choose **Back to Rehearsal** to return to previews.
+
+### See what a task did
+
+Choose **Task History…** from the cursor icon. Each recent task shows its date, mode, length, the time to the first real input and how it ended. Open a row for its timeline. To report a slow or failed task, choose **Export This Task…** and attach the file yourself. It holds that one task only.
 
 ### If a permission looks stuck
 
@@ -70,7 +74,7 @@ SkySteer reads complete action lines as they arrive from the OpenAI Responses AP
 - **Setup** uses your key to authenticate with `api.openai.com`. The model check and connection warm-up use synthetic images. Requests can cost money before the first task. The app keeps a pasted key in memory. Choosing **Forget Key**, or changing the key or model, ends the session at once. Quitting clears the in-memory copy.
 - **Rehearsal and Execute** capture the main display continuously on your Mac during a session. Each planning turn sends OpenAI one screenshot, task text and recent context, including earlier commands and results. Visible notifications and windows behind the active app can appear in that image. Hide sensitive content before starting.
 - **Talk** sends microphone audio to OpenAI for realtime transcription. Listening can continue across instructions. Use **Stop Talking** or end the session. Typed tasks need no microphone.
-- **Diagnostics** stay in `~/Library/Logs/SkySteer/`. They include timings, action names, counts and refusal codes. Review logs before sharing them. OpenAI's data policies apply to requests.
+- **Diagnostics** stay in `~/Library/Logs/SkySteer/` and are never uploaded. They hold timings, action names, counts and fixed reason codes, not your words, typed text, screenshots or keys. OpenAI's data policies apply to requests.
 
 ## Safety and limits
 
