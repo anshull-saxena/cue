@@ -5,7 +5,7 @@ public struct LiveOptions: Sendable {
     public var effort = "low"
     public var tier = "fast"
     public var baseURL = "https://api.openai.com/v1"
-    /// Wait after the last command before taking the next frame.
+    /// Wait after the last input before taking the next frame.
     public var settle = 120.0
     public var maxTurns = 30
     public var fps = 10.0

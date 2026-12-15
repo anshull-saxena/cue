@@ -86,12 +86,24 @@ public protocol LiveFrameSource: AnyObject, Sendable {
 }
 
 extension LiveFrameSource {
-    /// The screen as it looks `settle` ms after `time`. Returns nil only when cancelled or no frame ever came.
-    func settled(after time: Double, settle: Double, timeout: Double = 600) async -> LiveFrame? {
-        while checkedAt < time + settle, nowMs() < time + settle + timeout {
+    /// The newest frame once the screen is known up to `time`. Returns nil only when cancelled or no frame ever came.
+    func settled(at time: Double, timeout: Double = 600) async -> LiveFrame? {
+        while checkedAt < time, nowMs() < time + timeout {
             do { try await Task.sleep(nanoseconds: 5_000_000) } catch { return nil }
         }
         return latest
+    }
+}
+
+/// How new the next look has to be after the commands of one turn.
+struct Pacing {
+    /// When the last real input ended, and the last wait.
+    var input: Double?, wait: Double?
+
+    /// Input needs `settle` ms to show its effect. A wait has no effect of its own, and it already watched the
+    /// screen, so any check within the last frame interval will do. Input before a short wait still gets its full time.
+    func lookAt(settle: Double, interval: Double) -> Double? {
+        [input.map { $0 + settle }, wait.map { $0 - interval }].compactMap { $0 }.max()
     }
 }
 

@@ -189,6 +189,8 @@ struct StepContext {
     var ask: (ConfirmRequest) async -> Bool = { _ in false }
     var emit: (LabEvent) -> Void = { _ in }
     var onGuard: (Double) -> Void = { _ in }
+    /// Real input the latest command sent, also when it was refused halfway. Nil in rehearsal.
+    private(set) var posted: (first: Double, count: Int)?
     private let quick = QuickGuard()
 
     init(sink: any InputSink, gate: LiveGate, desktop: LiveDesktop, frames: LiveFrameSource) {
@@ -196,6 +198,7 @@ struct StepContext {
     }
 
     func perform(_ step: Step, _ context: StepContext) async -> Outcome {
+        posted = nil
         do { return try await run(step, context) } catch let refusal as Refusal {
             return .refused(code: refusal.code, message: refusal.message, reason: refusal.reason, changed: refusal.changed)
         } catch let rejection as Rejection {
@@ -502,26 +505,28 @@ struct StepContext {
     }
 
     private func inject(_ command: LiveCommand, _ points: [CGPoint], target: LiveTarget, seen: LiveFrame, run: Int) async throws {
-        func post(_ action: InputAction) throws { try gate.post(action, run: run, sink: sink) }
         switch command {
         case .wait(let ms): try await wait(ms, seen: seen)
         case .openApp(let name):
             if LiveHardLines.isBlocked(bundleID: name) {
                 throw Refusal(code: "blocked_app", message: "this app is off limits", reason: .blockedApp)
             }
-            try await desktop.openApp(name, dryRun: dryRun) { try gate.start(run: run, sink: sink, $0) }
+            try await desktop.openApp(name, dryRun: dryRun) {
+                try gate.start(run: run, sink: sink, $0)
+                notePost()
+            }
             guard gate.isCurrent(run) else { throw Rejection.superseded }
         case .click(_, _, let kind):
             switch kind {
-            case .left: try post(.click(points[0], count: 1))
-            case .right: try post(.rightClick(points[0]))
+            case .left: try post(.click(points[0], count: 1), run: run)
+            case .right: try post(.rightClick(points[0]), run: run)
             case .double:
-                try post(.click(points[0], count: 1))
-                try post(.click(points[0], count: 2))
+                try post(.click(points[0], count: 1), run: run)
+                try post(.click(points[0], count: 2), run: run)
             }
         case .drag:
             var last = points[0]
-            try post(.dragDown(last))
+            try post(.dragDown(last), run: run)
             defer { gate.release(run: run) } // never leave the button held, even when stopped
             for step in 1...12 {
                 try await Task.sleep(nanoseconds: 12_000_000)
@@ -529,14 +534,24 @@ struct StepContext {
                 let part = CGFloat(step) / 12
                 last = CGPoint(x: points[0].x + (points[1].x - points[0].x) * part,
                                y: points[0].y + (points[1].y - points[0].y) * part)
-                try post(step == 12 ? .dragUp(last) : .dragMove(last))
+                try post(step == 12 ? .dragUp(last) : .dragMove(last), run: run)
             }
         case .scroll(_, _, let direction, let amount):
-            try post(.scroll(points[0], lines: direction == .down ? amount : -amount))
-        case .key(let chord): try post(.key(chord))
+            try post(.scroll(points[0], lines: direction == .down ? amount : -amount), run: run)
+        case .key(let chord): try post(.key(chord), run: run)
         case .type(let text): try await type(text, target: target, run: run)
         case .done: break
         }
+    }
+
+    private func post(_ action: InputAction, run: Int) throws {
+        try gate.post(action, run: run, sink: sink)
+        notePost()
+    }
+
+    private func notePost() {
+        guard !dryRun else { return }
+        posted = (posted?.first ?? nowMs(), (posted?.count ?? 0) + 1)
     }
 
     /// True when the last wait ended because the screen changed. Whatever the model planned after it assumed the
@@ -592,7 +607,7 @@ struct StepContext {
                     field = now
                 }
                 let action: InputAction = piece == "\n" ? .key(KeyChord("return")!) : piece == "\t" ? .key(KeyChord("tab")!) : .text(piece)
-                try gate.post(action, run: run, sink: sink)
+                try post(action, run: run)
                 // Return and Tab may move to another field on purpose.
                 if piece == "\n" || piece == "\t" { field = nil }
                 typed += piece.count

@@ -251,13 +251,13 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         executor.forgetClick()
         (acted, refusal) = (false, nil)
         history = Array(history.suffix(30))
-        var settleFrom: Double?, first = true
+        var lookAt: Double?, first = true
         for _ in 0..<options.maxTurns {
             try Task.checkCancellation()
             // While the user is speaking nothing runs; the words that follow decide what happens.
             while speaking, !stopRequested { try await Task.sleep(nanoseconds: 10_000_000) }
             if stopRequested { break }
-            let frame: LiveFrame? = if let settleFrom { await frames.settled(after: settleFrom, settle: options.settle) }
+            let frame: LiveFrame? = if let lookAt { await frames.settled(at: lookAt) }
                 else { frames.latest }
             guard let frame else { throw CommandError(message: "no screen frame") }
             if stopRequested { break }
@@ -269,7 +269,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             takeWords(first: first)
             first = false
             let result = try await turn(frame)
-            settleFrom = result.lastRun
+            lookAt = result.pacing.lookAt(settle: options.settle, interval: 1000 / max(1, options.fps))
             // Until the sentence ends there is nothing more to do, unless the screen changed under the plan.
             if !result.cut {
                 while unfinished != nil, pending.isEmpty, !stopRequested { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -306,9 +306,8 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         pending = []
     }
 
-    /// `finished`: the model wrote done, or a rehearsal showed its one step. `lastRun`: when the last command
-    /// ended. `cut`: the screen cancelled the stream.
-    private func turn(_ frame: LiveFrame) async throws -> (finished: Bool, note: String?, lastRun: Double?, cut: Bool) {
+    /// `finished`: the model wrote done, or a rehearsal showed its one step. `cut`: the screen cancelled the stream.
+    private func turn(_ frame: LiveFrame) async throws -> (finished: Bool, note: String?, pacing: Pacing, cut: Bool) {
         // While the speaker may still be talking the prompt allows an empty reply; it is not a failure.
         let talking = unfinished != nil
         let body = LiveAPI.body(options: options, history: history, words: nil, frame: frame, speakerStillTalking: talking)
@@ -335,7 +334,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         let watcher = Task { [weak self] in await self?.watchScreen(since: frame) }
         defer { readerTask.cancel(); watcher.cancel(); streaming = false }
 
-        var said: [String] = [], results: [String] = [], finished = false, note: String?, commands = 0, lastRun: Double?
+        var said: [String] = [], results: [String] = [], finished = false, note: String?, commands = 0, pacing = Pacing()
         var lineCount = 0, skipped = 0, invalid: String?
         for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, so the rest of it must not run.
@@ -417,7 +416,9 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                                               : outcome.forModel))
             commands += 1
             screenReplans = 0
-            if outcome.ran { lastRun = nowMs() }
+            if outcome.ran, step.name == "wait" { pacing.wait = nowMs() }
+            // Text that was only partly typed changed the screen too.
+            else if outcome.ran || executor.posted != nil { pacing.input = nowMs() }
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
             if !outcome.ran || wokeEarly || finished { break }
         }
@@ -438,7 +439,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         if !said.isEmpty { history.append(["role": "assistant", "content": said.joined(separator: "\n")]) }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
         let cut = cancelled && !finished && pending.isEmpty && !stopRequested && !speaking
-        return (finished, note, lastRun, cut)
+        return (finished, note, pacing, cut)
     }
 
     private func readerEnded(_ turn: Int) { if turn == turnCount { streaming = false } }
