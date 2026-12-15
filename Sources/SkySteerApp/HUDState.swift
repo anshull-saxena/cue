@@ -122,7 +122,7 @@ extension Rejection {
         case .streamStalled: return "The screen feed stalled."
         case .displayChanged: return "The display layout changed."
         case .outOfBounds: return "The target was off screen."
-        case .ownWindow: return "The target was SkySteer itself."
+        case .ownWindow: return "A SkySteer window covers the target. Move or close it, then try again."
         case .secureField: return "Password fields are off limits."
         case .blockedApp: return "This app is off limits."
         case .blockedKey: return "That shortcut is off limits."
@@ -139,7 +139,7 @@ extension Rejection {
         case .timeout: return "Timed out."
         case .cancelled: return "Cancelled."
         case .takeover: return "You moved the mouse or keyboard. Press Resume when ready."
-        case .listeningLost: return "The takeover monitor stopped, so SkySteer stopped too."
+        case .listeningLost: return "SkySteer cannot see your mouse and keyboard, so it stopped. Move the mouse once, or turn Execute off and on again."
         }
     }
 }

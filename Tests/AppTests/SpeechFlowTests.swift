@@ -154,6 +154,29 @@ import SkySteerCore
         XCTAssertTrue(model.lastInput.contains("New words from the user: Then save it"))
     }
 
+    func testTypedWordsReplaceSpeechThatNoRequestUsed() async {
+        model.script = [["done"]]
+        audio.feed(loud: true, chunks: 4)
+        audio.feed(loud: false, chunks: 6)
+        await until { self.brain.gate.ticket == 1 }
+        audio.feed(loud: true, chunks: 4)
+        await until { self.brain.gate.ticket == 2 }
+        final("a", "Open the report")
+        await until { self.brain.isTaskOpen }
+        bridge.setHearing(false)
+        let typed = brain.holdForTyping()
+        brain.hearEarlier(text: "Then delete it", utterance: 2, ticket: 2)
+        let next = brain.gate.advance(from: typed)
+        brain.hear(text: "Open Notes", utterance: nil, final: true, ticket: next)
+        await until { self.events.kinds.contains(.finished) }
+        XCTAssertEqual(model.lastInput, "Instruction: Open Notes")
+    }
+
+    func testLosingTheMonitorWhileIdleIsReported() async {
+        bridge.stop(Rejection.listeningLost.rawValue)
+        await until { self.events.all.last?.reason == .listeningLost }
+    }
+
     func testClosedHearingIgnoresLateSpeech() async {
         bridge.setHearing(false)
         XCTAssertNil(bridge.holdForSpeech(ticket: nil))
@@ -257,5 +280,6 @@ private final class StillScreen: LiveFrameSource, @unchecked Sendable {
     func bundleID(pid: Int32) -> String? { "com.example.editor" }
     func windows() -> [WindowStamp] { [WindowStamp(id: 1, pid: 42, bounds: display(), isOwn: false)] }
     var secureInput: Bool { false }
-    func openApp(_ name: String, dryRun: Bool) async throws {}
+    var ownsKeyboard: Bool { false }
+    func openApp(_ name: String, dryRun: Bool, commit: (() -> Void) throws -> Void) async throws {}
 }

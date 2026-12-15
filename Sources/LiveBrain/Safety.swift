@@ -94,6 +94,11 @@ public enum WindowList {
         }
     }
 
+    /// Drops SkySteer's own click-through windows and keeps the order of everything else.
+    static func clickable(_ windows: [WindowStamp], clickThrough: Set<Int>) -> [WindowStamp] {
+        windows.filter { !($0.isOwn && clickThrough.contains($0.id)) }
+    }
+
     /// The topmost normal (layer 0) window under the point, or SkySteer's own window if one is in front.
     public static func top(at point: CGPoint, in windows: [WindowStamp]) -> WindowStamp? {
         windows.first { $0.bounds.contains(point) && ($0.layer == 0 || $0.isOwn) }
@@ -104,11 +109,11 @@ public enum WindowList {
         windows.first { $0.bounds.contains(point) }
     }
 
-    /// What a click planned on `known` windows would hit: the normal window under the point, unless something at a
-    /// higher layer, such as an alert or menu, has opened over it since.
-    public static func target(at point: CGPoint, in windows: [WindowStamp], knownTo known: [WindowStamp]) -> WindowStamp? {
-        if let front = front(at: point, in: windows), front.layer != 0, !known.contains(where: { $0.id == front.id }) { return front }
-        return top(at: point, in: windows)
+    /// What is at a point: the frontmost window of any kind, and the normal window, which an overlay may cover.
+    struct Hit: Equatable { let front: WindowStamp?, top: WindowStamp? }
+
+    static func hit(at point: CGPoint, in windows: [WindowStamp]) -> Hit {
+        Hit(front: front(at: point, in: windows), top: top(at: point, in: windows))
     }
 }
 
@@ -196,10 +201,21 @@ public enum LiveRisk {
         }
     }
 
-    /// Editing keys that leave the keyboard in the same field.
+    /// Keys that leave the keyboard in the same field.
     static func keepsFocus(_ chord: KeyChord) -> Bool {
-        if chord.modifiers == [.cmd] { return ["a", "c", "v", "x", "z"].contains(chord.key) }
-        return ["delete", "left", "right", "up", "down", "home", "end"].contains(chord.key)
+        if chord.modifiers.contains(.cmd) { return ["a", "c", "v", "x", "z", "delete", "left", "right", "up", "down"].contains(chord.key) }
+        return !["tab", "return", "escape"].contains(chord.key)
+    }
+
+    /// Changes or activates whatever has the keyboard, so it must be known to be the right place.
+    static func edits(_ command: LiveCommand) -> Bool {
+        switch command {
+        case .type: return true
+        case .key(let chord):
+            if chord.modifiers.contains(.cmd) { return ["v", "x", "z", "delete", "return"].contains(chord.key) }
+            return !["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "escape"].contains(chord.key)
+        default: return false
+        }
     }
 
     /// Nil when no approval is needed, otherwise the reason shown in the approval panel.

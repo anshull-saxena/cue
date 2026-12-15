@@ -14,6 +14,15 @@ final class FakeFrames: LiveFrameSource, @unchecked Sendable {
     var checkedAt: Double { nowMs() }
 }
 
+/// A real-input sink whose takeover monitor can be lost.
+final class MonitoredSink: PreparedInputSink, @unchecked Sendable {
+    let isDryRun = false
+    var listening = true
+    func checkListening() throws { if !listening { throw Rejection.listeningLost } }
+    func prepare(_ action: InputAction) throws -> @Sendable () throws -> Void { try checkListening(); return {} }
+    func perform(_ action: InputAction) throws { try prepare(action)() }
+}
+
 final class RecordingSink: InputSink, @unchecked Sendable {
     let isDryRun: Bool
     private let lock = NSLock()
@@ -46,7 +55,12 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     func frontApp() -> (pid: Int32, bundleID: String?)? { front }
     func bundleID(pid: Int32) -> String? { bundles[pid] }
     func windows() -> [WindowStamp] { windowList }
-    func openApp(_ name: String, dryRun: Bool) async throws { opened.append(name) }
+    var ownsKeyboard = false
+    var beforeOpening: (() -> Void)?
+    func openApp(_ name: String, dryRun: Bool, commit: (() -> Void) throws -> Void) async throws {
+        beforeOpening?()
+        if !dryRun { try commit { opened.append(name) } }
+    }
 }
 
 /// A readable accessibility element owned by the fake editor (pid 42). Each call makes a distinct element

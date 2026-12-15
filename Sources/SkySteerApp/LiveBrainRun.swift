@@ -89,14 +89,14 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
-        enum Action { case ignore, dropped, same, earlier(Int, Int), words(Int, Int) }
+        enum Action { case ignore, dropped, same(Int), earlier(Int, Int), words(Int, Int) }
         let action: Action = lock.withLock {
             guard hearing, let ticket else { return .ignore }
             let sentence = sentences[ticket] ?? ticket
             // The same words as the partial the plan already started on: nothing is redone.
             if gate.isCurrent(ticket), let earlier = prepared, earlier.ticket == ticket, Transcript.isSame(earlier.text, text) {
                 prepared = nil
-                return .same
+                return .same(ticket)
             }
             if let next = gate.advance(from: ticket) {
                 prepared = nil
@@ -111,7 +111,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             let reason = lastStop
             main { $0.reportDropped(reason) }
             return false
-        case .same: main { $0.confirmSpeech() }
+        case .same(let ticket): main { $0.confirmSpeech(ticket: ticket) }
         case .earlier(let sentence, let ticket): main { $0.hearEarlier(text: text, utterance: sentence, ticket: ticket) }
         case .words(let sentence, let next): main { $0.hear(text: text, utterance: sentence, final: true, ticket: next) }
         }

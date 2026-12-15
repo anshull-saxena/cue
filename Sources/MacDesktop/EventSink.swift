@@ -37,10 +37,17 @@ public final class EventSink: PreparedInputSink, @unchecked Sendable {
         try prepare(action)()
     }
 
-    package func prepare(_ action: InputAction) throws -> @Sendable () throws -> Void {
+    package func checkListening() throws { _ = try listeningPort() }
+
+    private func listeningPort() throws -> CFMachPort {
         guard let port = lock.withLock({ observed ? monitor : nil }),
               CGEvent.tapIsEnabled(tap: port), CGPreflightListenEventAccess(),
               AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
+        return port
+    }
+
+    package func prepare(_ action: InputAction) throws -> @Sendable () throws -> Void {
+        let port = try listeningPort()
         guard !IsSecureEventInputEnabled() else { throw Rejection.secureField }
         let events = try build(action)
         let release: Bool

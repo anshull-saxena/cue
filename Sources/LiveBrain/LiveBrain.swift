@@ -39,6 +39,9 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     private var current: (utterance: Int, partialAt: Double?) = (0, nil)
     private var ended: Set<Int> = []
     private var lastGuardMs: Double?
+    /// Whether the open task has done anything, and why its last action was refused. A task whose every
+    /// action was refused is not done, whatever the model says.
+    private var acted = false, refusal: Rejection?
     /// The run the open task reports under. Changes with every instruction or correction.
     public private(set) var run = 0
 
@@ -118,7 +121,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     /// asked for, but nothing runs until the newer words arrive.
     public func hearEarlier(text raw: String, utterance id: Int, ticket: Int) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !gate.wasStopped(since: ticket) else { return }
+        guard !text.isEmpty, !gate.isDiscarded(ticket) else { return }
         log?.write("text_submitted", ["utterance": id])
         if unfinished == id { unfinished = nil }
         pending.removeAll { $0.utterance == id }
@@ -138,7 +141,8 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     }
 
     /// The final transcript said nothing new: whatever is running goes on, and nothing is redone.
-    public func confirmSpeech() {
+    public func confirmSpeech(ticket: Int? = nil) {
+        if let ticket, !gate.isCurrent(ticket) { return }
         unfinished = nil
         speaking = false
     }
@@ -146,11 +150,11 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     /// True while a spoken sentence has begun and its end has not been delivered.
     public var isAwaitingSpeech: Bool { speaking || unfinished != nil || gate.isSpeaking }
 
-    /// The user started typing over whatever was said or running. Old posts are void from here on;
-    /// the returned ticket belongs to the typed words.
+    /// The user started typing over whatever was said or running. Old posts and spoken words that no request
+    /// has used yet are void from here on; the returned ticket belongs to the typed words.
     public func holdForTyping() -> Int {
-        let ticket = gate.advance(held: true)
-        unfinished = nil
+        let ticket = gate.discardAndHold()
+        (unfinished, halfHeard, pending) = (nil, false, [])
         holdForSpeech(ticket: ticket)
         return ticket
     }
@@ -178,7 +182,11 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     public func stopTask(_ reason: Rejection = .cancelled, advance: Bool = true) {
         if advance { gate.advance(stop: true) }
         (unfinished, pending, speaking) = (nil, [], false)
-        guard taskOpen, !stopRequested else { return }
+        guard taskOpen, !stopRequested else {
+            // Without the monitor no later task can act either, so this is worth saying even when idle.
+            if reason == .listeningLost { reportDropped(reason) }
+            return
+        }
         log?.write("task_stopped", ["reason": reason.rawValue])
         stopRequested = true
         replan("stop")
@@ -241,6 +249,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         screenReplans = 0
         emptyReplies = 0
         executor.forgetClick()
+        (acted, refusal) = (false, nil)
         history = Array(history.suffix(30))
         var settleFrom: Double?, first = true
         for _ in 0..<options.maxTurns {
@@ -261,6 +270,10 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                 while unfinished != nil, pending.isEmpty, !stopRequested { try await Task.sleep(nanoseconds: 10_000_000) }
             }
             if stopRequested { break }
+            if result.finished, pending.isEmpty, !acted, let refusal {
+                log?.write("done_without_action", ["reason": refusal.rawValue])
+                return end(run, LabEvent(.failed, run: run, reason: refusal, note: refusal.text))
+            }
             if result.finished, pending.isEmpty {
                 return end(run, LabEvent(.finished, run: run, note: result.note ?? "Done"))
             }
@@ -280,6 +293,8 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             let lead = told.contains(words.utterance) ? "The speaker went on. The whole instruction is now: "
                 : first && index == 0 ? "Instruction: " : "New words from the user: "
             history.append(["role": "user", "content": lead + words.text])
+            // A different instruction is judged by its own actions.
+            if !told.contains(words.utterance) { (acted, refusal) = (false, nil) }
             told.insert(words.utterance)
             current = (words.utterance, words.final ? nil : words.at)
         }
@@ -339,6 +354,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                 }
                 results.append(error.message) // later lines assumed this one ran, so drop them
                 invalid = error.code
+                refusal = .invalid
                 emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command SkySteer could not read."))
                 break
             }
@@ -365,7 +381,10 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             case .executed:
                 emit(LabEvent(executor.dryRun ? .dryRun : .posted, run: run, turn: turn, frameID: frame.id, verb: step.verb,
                               ms: nowMs() - started, changed: outcome.changed))
-            case .refused(_, let message, let reason, let changed):
+                if case .wait = step.command {} else { acted = true }
+            case .refused(let code, let message, let reason, let changed):
+                // An interruption by the user is not a failure of the action.
+                if !["superseded", "speaking", "stopped", "cancelled"].contains(code) { refusal = reason }
                 if gate.isCurrent(run) {
                     emit(LabEvent(.rejected, run: run, turn: turn, frameID: frames.latest?.id, verb: step.verb, reason: reason,
                                   changed: changed, note: message))

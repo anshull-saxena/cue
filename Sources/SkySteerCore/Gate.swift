@@ -3,6 +3,8 @@ import Foundation
 /// A device may construct its event pair before entering the critical section.
 package protocol PreparedInputSink: InputSink {
     func prepare(_ action: InputAction) throws -> @Sendable () throws -> Void
+    /// Throws unless the takeover monitor is listening, for actions that post no events of their own.
+    func checkListening() throws
 }
 
 /// The last check and synchronous post share the same lock as revocation.

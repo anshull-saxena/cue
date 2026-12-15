@@ -112,11 +112,34 @@ import SkySteerCore
         }
     }
 
+    func testDoneAfterOnlyRefusalsFailsWithTheReason() async {
+        let sink = RecordingSink(), events = Collector(), desktop = FakeDesktop()
+        desktop.windowList.insert(WindowStamp(id: 8, pid: getpid(), bounds: CGRect(x: 0, y: 0, width: 200, height: 120), isOwn: true), at: 0)
+        let (brain, _) = self.brain(lines: [["click 100 60"], ["wait 1", "click 20 20"], ["done"]], frames: FakeFrames(makeFrame(id: 1)),
+                                    sink: sink, events: events, desktop: desktop)
+        brain.submit("Click the blue target")
+        let failed = await waitUntil { events.kinds().contains(.failed) }
+        XCTAssertTrue(failed)
+        XCTAssertFalse(events.kinds().contains(.finished))
+        XCTAssertEqual(events.events.last?.reason, .ownWindow)
+        XCTAssertTrue(sink.actions.isEmpty)
+    }
+
+    func testDoneStillCountsWhenNothingWasNeededOrSomethingRan() async {
+        for lines in [[["done Already open"]], [["click 500 60"], ["click 20 20", "done"]]] as [[[String]]] {
+            let events = Collector()
+            let (brain, _) = self.brain(lines: lines, frames: FakeFrames(makeFrame(id: 1)), sink: RecordingSink(), events: events)
+            brain.submit("Open the File menu")
+            let finished = await waitUntil { events.kinds().contains(.finished) }
+            XCTAssertTrue(finished)
+        }
+    }
+
     func testUnusableReplyIsLoggedByReasonOnly() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("live-log-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: folder) }
         let log = try LiveRunLog(folder: folder), events = Collector()
-        let (brain, _) = self.brain(lines: [["The secret plan"], ["click one two"], ["done"]], frames: FakeFrames(makeFrame(id: 1)),
+        let (brain, _) = self.brain(lines: [["The secret plan"], ["click one two"], ["click 20 20", "done"]], frames: FakeFrames(makeFrame(id: 1)),
                                     sink: RecordingSink(), events: events, log: log)
         brain.submit("Open the File menu")
         _ = await waitUntil { events.kinds().contains(.finished) }

@@ -102,7 +102,132 @@ import SkySteerCore
         XCTAssertTrue(asked.isEmpty)
     }
 
+    // Geometry from a real run: settings behind the browser, the capsule above it, a click at (710, 529).
+    func testOwnWindowBlocksOnlyWhereItIsInFront() async throws {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let browser = WindowStamp(id: 1, pid: 42, bounds: screen, isOwn: false)
+        let settings = WindowStamp(id: 2, pid: getpid(), bounds: CGRect(x: 492, y: 87, width: 520, height: 588), isOwn: true)
+        let capsule = WindowStamp(id: 3, pid: getpid(), bounds: CGRect(x: 562, y: 38, width: 380, height: 120), isOwn: true, layer: 25)
+        let ghost = WindowStamp(id: 4, pid: getpid(), bounds: screen, isOwn: true, layer: 25)
+        let alert = WindowStamp(id: 5, pid: 90, bounds: CGRect(x: 600, y: 450, width: 300, height: 200), isOwn: false, layer: 8)
+        desktop.displayRect = screen
+        let image = LiveFrame(id: 1, jpeg: Data(), geometry: LiveGeometry(display: screen, pixels: screen.size), capturedAt: 1)
+        executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: FakeFrames(image))
+        func click(_ x: Int, _ y: Int, seen: [WindowStamp], now: [WindowStamp]) async throws -> Rejection? {
+            desktop.windowList = WindowList.clickable(now, clickThrough: [ghost.id])
+            let context = StepContext(run: gate.ticket, turn: 1, frame: image, windows: WindowList.clickable(seen, clickThrough: [ghost.id]))
+            let outcome = await executor.perform(try Step(line: "click \(x) \(y)"), context)
+            if case .refused(_, _, let reason, _) = outcome { return reason }
+            return nil
+        }
+        let behind = [ghost, capsule, browser, settings], inFront = [ghost, capsule, settings, browser]
+        let covered = try await click(710, 529, seen: behind, now: behind)
+        XCTAssertNil(covered, "the settings window is behind the browser")
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 710, y: 529), count: 1)])
+        let front = try await click(710, 529, seen: inFront, now: inFront)
+        XCTAssertEqual(front, .ownWindow)
+        let raised = try await click(710, 529, seen: behind, now: inFront)
+        XCTAssertEqual(raised, .ownWindow, "it came to the front after the model looked")
+        let floating = try await click(700, 100, seen: behind, now: behind)
+        XCTAssertEqual(floating, .ownWindow)
+        let popup = try await click(710, 529, seen: behind, now: [alert] + behind)
+        XCTAssertEqual(popup, .windowChanged)
+        desktop.targets = [known("", pid: getpid())]
+        let accessibility = try await click(710, 529, seen: behind, now: behind)
+        XCTAssertEqual(accessibility, .ownWindow, "Accessibility still has a say")
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    func testKnownFloatingPanelThatMovesOrClosesIsAChange() async throws {
+        let normal = desktop.windowList, panel = popup(layer: 8)
+        let moved = WindowStamp(id: panel.id, pid: panel.pid, bounds: panel.bounds.offsetBy(dx: 10, dy: 0), isOwn: false, layer: 8)
+        let away = WindowStamp(id: panel.id, pid: panel.pid, bounds: CGRect(x: 0, y: 0, width: 20, height: 20), isOwn: false, layer: 8)
+        for (seen, now) in [([away] + normal, [panel] + normal), ([panel] + normal, normal), ([panel] + normal, [moved] + normal)] {
+            desktop.windowList = now
+            let refused = try await perform("click 100 60", windows: seen)
+            XCTAssertEqual(refused, .windowChanged)
+        }
+        XCTAssertTrue(sink.actions.isEmpty)
+    }
+
+    func testOverlayDoesNotHideAWindowSwapBelowIt() async throws {
+        let overlay = popup(layer: 8)
+        let seen = [overlay] + desktop.windowList
+        desktop.windowList = [overlay, WindowStamp(id: 9, pid: 43, bounds: CGRect(x: 0, y: 0, width: 200, height: 120), isOwn: false)]
+        let refused = try await perform("click 100 60", windows: seen)
+        XCTAssertEqual(refused, .windowChanged)
+    }
+
+    func testClickInAFloatingPanelIsJudgedByThatApp() async throws {
+        desktop.windowList.insert(popup(layer: 8), at: 0)
+        desktop.bundles[90] = "com.apple.systempreferences"
+        desktop.targets = [known("", role: "AXGroup", pid: 90)]
+        onAsk = { false }
+        let refused = try await perform("click 100 60")
+        XCTAssertEqual(refused, .declined, "the panel's app decides, not the window under it")
+    }
+
+    // MARK: Opening apps
+
+    func testOpenAppNeedsACurrentTicketAndALiveMonitor() async throws {
+        desktop.beforeOpening = { [unowned self] in self.gate.advance(stop: true) }
+        let stopped = try await perform("open_app Notes")
+        XCTAssertEqual(stopped, .superseded)
+        desktop.beforeOpening = nil
+
+        let monitored = MonitoredSink()
+        executor = Executor(sink: monitored, gate: gate, desktop: desktop, frames: FakeFrames(makeFrame(id: 1)))
+        monitored.listening = false
+        let lost = try await perform("open_app Notes")
+        XCTAssertEqual(lost, .listeningLost)
+        XCTAssertTrue(desktop.opened.isEmpty)
+        monitored.listening = true
+        let opened = try await perform("open_app Notes")
+        XCTAssertNil(opened)
+        XCTAssertEqual(desktop.opened, ["Notes"])
+    }
+
     // MARK: After approval
+
+    func testApprovedTypingIsRefusedWhenAnotherUnreadableAppTookOver() async throws {
+        desktop.focused = LiveTarget()
+        onAsk = { [unowned self] in self.desktop.front = (77, "com.example.other"); return true }
+        let refused = try await perform("type hello")
+        XCTAssertEqual(refused, .staleTarget)
+        XCTAssertTrue(sink.actions.isEmpty)
+    }
+
+    func testKeyboardWaitsForSkySteersOwnPanelToGiveItBack() async throws {
+        desktop.ownsKeyboard = true
+        let refused = try await perform("type hello")
+        XCTAssertEqual(refused, .ownWindow)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            self.desktop.ownsKeyboard = false
+        }
+        let typed = try await perform("type hello")
+        XCTAssertNil(typed)
+    }
+
+    func testEditingKeysAreProtectedLikeTyping() async throws {
+        onAsk = { false }
+        for line in ["key delete", "key cmd+v", "key cmd+x", "key space", "key a"] {
+            desktop.focused = LiveTarget()
+            let unknown = try await perform(line)
+            XCTAssertEqual(unknown, .declined, line)
+        }
+        for line in ["key cmd+a", "key down", "key cmd+c"] {
+            let harmless = try await perform(line)
+            XCTAssertNil(harmless, line)
+        }
+        desktop.focused = field()
+        desktop.targets = [field()]
+        try await perform("click 100 60")
+        for line in ["key cmd+a", "key delete", "key space"] {
+            let elsewhere = try await perform(line)
+            XCTAssertEqual(elsewhere, .focusChanged, line)
+        }
+    }
 
     func testApprovalPanelThatIsStillClosingDoesNotVoidTheApproval() async throws {
         let button = known("Delete")
@@ -123,7 +248,7 @@ import SkySteerCore
 
     func testDropPointIsCheckedAgainAfterApproval() async throws {
         let item = known("", role: "AXCell"), folder = known("", role: "AXCell")
-        desktop.targets = [item, folder, item, folder]
+        desktop.targets = Array(repeating: [item, folder], count: 60).flatMap { $0 }
         onAsk = { [unowned self] in
             self.desktop.windowList.insert(WindowStamp(id: 71, pid: 90, bounds: CGRect(x: 140, y: 80, width: 40, height: 30),
                                                        isOwn: false, layer: 8), at: 0)
