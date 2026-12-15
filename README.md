@@ -86,7 +86,7 @@ SkySteer blocks recognized password fields, certain apps such as terminals and p
 
 ## Learn more
 
-- [Setup and troubleshooting](docs/setup.md) covers permissions, signing, keyboard shortcuts, and task history.
+- [Setup and troubleshooting](docs/setup.md) covers everyday controls, permissions, signing, and task history.
 - [Architecture](docs/architecture.md) follows a task through the native Swift app, from screen capture to input.
 - [Contributing](CONTRIBUTING.md) covers offline tests and how to report a problem. See also [agent instructions](AGENTS.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
