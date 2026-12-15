@@ -351,8 +351,8 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             lineCount += 1
             let step: Step
             do { step = try Step(line: line) } catch let error as CommandError {
-                // Only fixed reason codes are logged, never the line itself.
-                log?.write("line_rejected", ["reason": error.code, "line": lineCount, "utterance": utterance])
+                // Only the fixed command name and reason code are logged, never the line itself.
+                log?.write("line_rejected", ["name": Step.knownName(in: line) ?? "other", "reason": error.code, "line": lineCount, "utterance": utterance])
                 if error.code == CommandError.notACommand {
                     // Explanatory text is never executed; the commands around it still are.
                     skipped += 1

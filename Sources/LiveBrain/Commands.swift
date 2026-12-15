@@ -3,8 +3,8 @@ import SkySteerCore
 
 /// The command set. Coordinates are pixels of the frame the model was shown.
 public enum LiveCommand: Equatable, Sendable {
-    public enum Click: String, Sendable { case left, right, double }
-    public enum Direction: String, Sendable { case up, down, left, right }
+    public enum Click: String, Sendable, CaseIterable { case left, right, double }
+    public enum Direction: String, Sendable, CaseIterable { case up, down }
     case click(x: Double, y: Double, Click)
     case drag(x: Double, y: Double, toX: Double, toY: Double)
     case scroll(x: Double, y: Double, Direction, amount: Int)
@@ -36,6 +36,13 @@ public struct CommandError: Error, Equatable {
     public static let notACommand = "not_a_command"
     public static let badArguments = "bad_arguments"
     public static let tooLong = "too_long"
+    public static let missingValue = "missing_value"
+    public static let badNumber = "bad_number"
+    public static let unsupportedValue = "unsupported_value"
+    public static let unsupportedKey = "unsupported_key"
+    public static let tooManyValues = "too_many_values"
+    static let codes: Set<String> = [notACommand, badArguments, tooLong, missingValue, badNumber, unsupportedValue,
+                                     unsupportedKey, tooManyValues]
 }
 
 /// Declares each command once: the text syntax and the parser both come from here.
@@ -91,7 +98,7 @@ enum KeyNames {
             return aliases[name] ?? name
         }
         guard Set(parts).count == parts.count, let chord = KeyChord(parts.joined(separator: "+")) else {
-            throw CommandError(message: "key: cannot press \(text.prefix(30))")
+            throw CommandError(message: "key: cannot press \(text.prefix(30))", code: CommandError.unsupportedKey)
         }
         return chord
     }
@@ -101,19 +108,24 @@ extension Step {
     init(name: String, arguments: [String: Any]) throws {
         func number(_ key: String) throws -> Double {
             guard let value = (arguments[key] as? NSNumber)?.doubleValue, value.isFinite else {
-                throw CommandError(message: "\(name): \(key) must be a number")
+                throw CommandError(message: "\(name): \(key) must be a number",
+                                   code: arguments[key] == nil ? CommandError.missingValue : CommandError.badNumber)
             }
             return value
         }
         func text(_ key: String) throws -> String {
             guard let value = arguments[key] as? String, !value.isEmpty else {
-                throw CommandError(message: "\(name): \(key) is missing")
+                throw CommandError(message: "\(name): \(key) is missing", code: CommandError.missingValue)
             }
             return value
         }
-        func word<T: RawRepresentable>(_ key: String, default fallback: T? = nil) throws -> T where T.RawValue == String {
+        func word<T: RawRepresentable & CaseIterable>(_ key: String, default fallback: T? = nil) throws -> T
+            where T.RawValue == String {
             if arguments[key] == nil, let fallback { return fallback }
-            guard let value = T(rawValue: try text(key)) else { throw CommandError(message: "\(name): bad \(key)") }
+            guard let value = T(rawValue: try text(key)) else {
+                throw CommandError(message: "\(name): \(key) must be " + T.allCases.map(\.rawValue).joined(separator: " or "),
+                                   code: CommandError.unsupportedValue)
+            }
             return value
         }
         self.name = name
@@ -151,12 +163,21 @@ extension Step {
         } else {
             let words = rest.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
             // done may carry a trailing remark; every other command must match its syntax exactly.
-            guard words.count <= spec.params.count || name == "done" else { throw CommandError(message: "\(name): too many values") }
+            guard words.count <= spec.params.count || name == "done" else { 
+                throw CommandError(message: "\(name): too many values", code: CommandError.tooManyValues)
+            }
             for (param, word) in zip(spec.params, words) {
                 if case .number = param.kind { arguments[param.name] = Double(word) ?? Double.nan } else { arguments[param.name] = word }
             }
         }
         try self.init(name: name, arguments: arguments)
+    }
+
+    /// The command a rejected line began with, as a fixed name for the log. Nil when it named none.
+    static func knownName(in raw: String) -> String? {
+        let words = normalize(String(raw.prefix(200))).split(separator: " ", maxSplits: 2).map(String.init)
+        let name = words.first == "confirm" ? words.dropFirst().first : words.first
+        return CommandSpec.all.first { $0.name == name }?.name
     }
 
     private static let listMarker = try! NSRegularExpression(pattern: #"^(?:[-*\u2022]|\d{1,2}[.)])\s+"#)

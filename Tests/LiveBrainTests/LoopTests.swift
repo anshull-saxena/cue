@@ -179,9 +179,36 @@ import SkySteerCore
         brain.submit("Open the File menu")
         _ = await waitUntil { events.kinds().contains(.finished) }
         let text = try String(contentsOfFile: log.path, encoding: .utf8)
-        for reason in ["not_a_command", "text_only", "bad_arguments"] { XCTAssertTrue(text.contains(reason), reason) }
+        for reason in ["not_a_command", "text_only", "bad_number", #""name":"click""#] { XCTAssertTrue(text.contains(reason), reason) }
         XCTAssertFalse(text.contains("secret plan"))
         XCTAssertFalse(text.contains("one two"))
+    }
+
+    func testSidewaysScrollIsRefusedNotTurnedIntoAnUpwardOne() async {
+        for direction in ["left", "right"] {
+            XCTAssertThrowsError(try Step(line: "scroll 100 60 \(direction) 5")) {
+                XCTAssertEqual($0 as? CommandError, CommandError(message: "scroll: direction must be up or down", code: "unsupported_value"))
+            }
+        }
+        let sink = RecordingSink(), events = Collector()
+        let (brain, calls) = self.brain(lines: [["scroll 100 60 left", "click 20 20"], ["scroll 100 60 down 3", "done"]],
+                                        frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
+        brain.submit("Scroll the table")
+        let finished = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(sink.actions, [.scroll(CGPoint(x: 100, y: 60), lines: 3)])
+    }
+
+    func testRejectedLinesHaveFixedCodes() {
+        let cases = ["click 10": "missing_value", "click a b": "bad_number", "click 1 2 left 4": "too_many_values",
+                     "key hyperspace": "unsupported_key", "click 1 2 triple": "unsupported_value", "type": "missing_value",
+                     "Sure, I will": "not_a_command"]
+        for (line, code) in cases {
+            XCTAssertThrowsError(try Step(line: line), line) { XCTAssertEqual(($0 as? CommandError)?.code, code, line) }
+        }
+        XCTAssertEqual(Step.knownName(in: "- confirm click a b"), "click")
+        XCTAssertNil(Step.knownName(in: "Sure, I will"))
     }
 
     // MARK: Takeover monitor
