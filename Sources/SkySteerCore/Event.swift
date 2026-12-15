@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Rejection: String, Error, Sendable, Codable {
+public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
     case staleTarget, windowChanged, focusChanged, streamStalled, displayChanged
     case outOfBounds, ownWindow, secureField, blockedApp, blockedKey, declined, invalid
     case superseded, inputFailed, partialInput, unknownTarget, unavailable, modelFailed

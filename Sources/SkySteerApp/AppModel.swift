@@ -1,4 +1,5 @@
 import AppKit
+import LiveBrain
 import Providers
 import SkySteerCore
 import SkySteerSim
@@ -286,7 +287,7 @@ import SkySteerSim
         backend.prime(config)
     }
 
-    func submitTask(_ raw: String) {
+    func submitTask(_ raw: String, sentAt: Double = nowMs()) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if StopWords.matches(text) { return stop() }
@@ -299,7 +300,7 @@ import SkySteerSim
         voidTalk()
         lastTask = text
         ghost = nil
-        live.submit(text)
+        live.submit(text, sentAt: sentAt)
     }
 
     func stop() {

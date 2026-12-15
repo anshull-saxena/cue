@@ -177,27 +177,28 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         self.makeVoice = makeVoice
     }
 
-    func submit(_ text: String) {
+    func submit(_ text: String, sentAt: Double = nowMs()) {
         guard !closed else { return }
-        let sentAt = nowMs()
         closeVoice()
         // Old actions stop here, and a stop or takeover from now on also drops these words.
         let ticket = brain.holdForTyping()
         let closing = closing
         // The first look has to see the app the user means, with the keyboard back in it.
-        let focus = Task { await brain.waitForFocus(sentAt: sentAt, ticket: ticket) }
+        let start = nowMs()
+        let focus = Task { await brain.waitForFocus(sentAt: start, ticket: ticket) }
         Task {
             await closing?.value
-            _ = await focus.value
-            guard !closed else { return }
+            let ready = await focus.value
+            let sent = Sent(at: sentAt, waitMs: nowMs() - sentAt, focusReady: ready)
+            guard !closed else { return brain.logDropped(sent, .cancelled) }
             guard let next = brain.gate.advance(from: ticket) else {
                 // Newer typed words speak for themselves; a stop has to be shown.
-                if brain.gate.wasStopped(since: ticket) { brain.reportDropped(bridge.lastStop) }
+                if brain.gate.wasStopped(since: ticket) { brain.reportDropped(bridge.lastStop, sent: sent) }
                 // The user pressed Talk right after Send and is already speaking: both count.
-                else { brain.hearEarlier(text: text, utterance: ticket, ticket: ticket) }
+                else { brain.hearEarlier(text: text, utterance: ticket, ticket: ticket, sent: sent) }
                 return
             }
-            brain.hear(text: text, utterance: nil, final: true, ticket: next)
+            brain.hear(text: text, utterance: nil, final: true, ticket: next, sent: sent)
         }
     }
 

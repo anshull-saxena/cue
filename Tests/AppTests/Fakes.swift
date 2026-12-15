@@ -18,7 +18,7 @@ import SkySteerSim
     var heldVoices: [CheckedContinuation<Void, Never>] = []
     var voiceError: Error?
 
-    func submit(_ text: String) { submits.append(text) }
+    func submit(_ text: String, sentAt: Double) { submits.append(text) }
     func stop(_ reason: String) { stops.append(reason) }
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
         voiceStarts += 1

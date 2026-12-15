@@ -72,7 +72,8 @@ final class GhostSink: InputSink {
 
 /// One live connection: capture, session and, in Execute, the takeover monitor.
 @MainActor protocol LiveRun: AnyObject {
-    func submit(_ text: String)
+    /// `sentAt` is when the user pressed Send, before the keyboard went back to their app.
+    func submit(_ text: String, sentAt: Double)
     func stop(_ reason: String)
     /// Replaces any earlier voice. Throws when it was closed or replaced before the microphone opened.
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws

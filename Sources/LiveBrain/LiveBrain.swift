@@ -4,6 +4,12 @@ import SkySteerCore
 
 public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sendable () -> Void, (String) -> Void) async throws -> Void
 
+/// A press of Send: when it happened, and how long focus and the first picture took after it.
+public struct Sent: Sendable {
+    public let at: Double, waitMs: Double, focusReady: Bool
+    public init(at: Double, waitMs: Double, focusReady: Bool) { (self.at, self.waitMs, self.focusReady) = (at, waitMs, focusReady) }
+}
+
 /// Streams /v1/responses and runs each line the moment its newline arrives, without waiting for a new frame.
 /// A request cannot take in anything new once it is sent, so new words, the user starting to speak, or a
 /// materially changed screen cancel the stream and start another with the latest frame and the results so far.
@@ -13,6 +19,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         let utterance: Int, text: String
         var final = true, heard = true
         let at: Double
+        var sent: Sent?
     }
 
     private enum Piece { case first(Double), line(String, Double) }
@@ -27,6 +34,9 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     private let desktop: LiveDesktop
     private let executor: Executor
     private let log: LiveRunLog?
+    /// The same log, marked with the open task, and with its latest request.
+    private var taskLog: LiveRunLog?, requestLog: LiveRunLog?
+    private var taskCount = 0, taskEnded = true, previewed = false
     private let onEvent: (LabEvent) -> Void
     private let reader: LiveReader
 
@@ -65,7 +75,13 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             if self.stopRequested { throw Refusal(code: "stopped", message: "the user stopped", reason: .cancelled) }
             if self.speaking { throw Refusal(code: "speaking", message: "the user started speaking", reason: .superseded) }
         }
-        executor.ask = { request in await confirm(request) }
+        executor.ask = { [weak self] request in
+            let log = self?.taskLog
+            log?.write("approval_asked")
+            let allowed = await confirm(request)
+            log?.write("approval_answered", ["allowed": allowed])
+            return allowed
+        }
         executor.emit = { [weak self] event in self?.emit(event) }
         executor.onGuard = { [weak self] ms in self?.lastGuardMs = ms }
     }
@@ -90,13 +106,13 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     /// Pass the utterance of an earlier partial to say the speaker went on. Utterances are named by the gate
     /// ticket they began with, so a larger one was spoken later. `ticket` is a gate ticket the caller already
     /// took; when the gate has moved past it, something newer happened and the words are dropped.
-    public func hear(text raw: String, utterance: Int?, final: Bool, heard: Bool = true, ticket: Int? = nil) {
+    public func hear(text raw: String, utterance: Int?, final: Bool, heard: Bool = true, ticket: Int? = nil, sent: Sent? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if let ticket, !gate.isCurrent(ticket) { return }
         let ticket = ticket ?? gate.advance()
         let id = utterance ?? ticket
-        let words = Words(utterance: id, text: text, final: final, heard: heard, at: nowMs())
+        let words = Words(utterance: id, text: text, final: final, heard: heard, at: nowMs(), sent: sent)
         log?.write(final ? "text_submitted" : "partial_submitted", at: words.at, ["utterance": id])
         if words.final, words.heard { halfHeard = false }
         settleUnfinished(with: id)
@@ -113,22 +129,23 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         emptyReplies = 0
         emit(LabEvent(final ? .instruction : .preparing, run: run, note: text))
         if !taskOpen {
-            taskOpen = true
+            openTask()
             wake.continuation.yield()
         }
     }
 
     /// The end of a sentence that a newer sentence has already interrupted. It becomes part of what the user
     /// asked for, but nothing runs until the newer words arrive.
-    public func hearEarlier(text raw: String, utterance id: Int, ticket: Int) {
+    public func hearEarlier(text raw: String, utterance id: Int, ticket: Int, sent: Sent? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !gate.isDiscarded(ticket) else { return }
+        guard !text.isEmpty else { return }
+        if gate.isDiscarded(ticket) { return logDropped(sent, .superseded) }
         log?.write("text_submitted", ["utterance": id])
         if unfinished == id { unfinished = nil }
         pending.removeAll { $0.utterance == id }
-        pending.append(Words(utterance: id, text: text, at: nowMs()))
+        pending.append(Words(utterance: id, text: text, at: nowMs(), sent: sent))
         if !taskOpen {
-            taskOpen = true
+            openTask()
             wake.continuation.yield()
         }
     }
@@ -176,9 +193,37 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     }
 
     /// Words that were refused because the user stopped or took over first. Says so instead of staying silent.
-    public func reportDropped(_ reason: Rejection) {
+    public func reportDropped(_ reason: Rejection, sent: Sent? = nil) {
+        logDropped(sent, reason)
         guard !taskOpen else { return }
         onEvent(LabEvent(.stopped, run: gate.ticket, reason: reason, note: reason.text))
+    }
+
+    /// A task the user sent that never began. It is still part of their history.
+    public func logDropped(_ sent: Sent?, _ reason: Rejection) {
+        guard let sent else { return }
+        log?.write("send_dropped", ["sent_ms": sent.at, "wall_ms": Self.wallMs(at: sent.at), "dry_run": executor.dryRun,
+                                    "reason": reason.rawValue])
+    }
+
+    private static func wallMs(at time: Double) -> Double { Date().timeIntervalSince1970 * 1000 - (nowMs() - time) }
+
+    private func openTask() {
+        taskOpen = true
+        taskCount += 1
+        (taskEnded, previewed) = (false, false)
+        taskLog = log?.scoped(["task": taskCount])
+        let start = pending.first.map { $0.sent?.at ?? $0.at } ?? nowMs()
+        taskLog?.write("task_started", ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": executor.dryRun])
+    }
+
+    private func closeTask(_ outcome: String, reason: Rejection? = nil, failure: String? = nil) {
+        guard !taskEnded else { return }
+        taskEnded = true
+        var fields: [String: Any] = ["outcome": outcome]
+        fields["reason"] = reason?.rawValue
+        fields["failure"] = failure
+        taskLog?.write("task_ended", fields)
     }
 
     /// The user started speaking, or went on after a short pause. The current command and stream are dropped
@@ -188,7 +233,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         guard gate.isCurrent(ticket) else { return }
         speaking = true
         guard taskOpen, !stopRequested else { return }
-        log?.write("speech_hold")
+        taskLog?.write("speech_hold")
         replan("speech")
         running?.cancel()
     }
@@ -197,13 +242,15 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     /// `advance` is false when the caller already moved the gate, so words said since then survive.
     public func stopTask(_ reason: Rejection = .cancelled, advance: Bool = true) {
         if advance { gate.advance(stop: true) }
+        // Words that came in after an earlier stop and have no task yet.
+        if stopRequested { pending.forEach { logDropped($0.sent, reason) } }
         (unfinished, pending, speaking) = (nil, [], false)
         guard taskOpen, !stopRequested else {
             // Without the monitor no later task can act either, so this is worth saying even when idle.
             if reason == .listeningLost { reportDropped(reason) }
             return
         }
-        log?.write("task_stopped", ["reason": reason.rawValue])
+        taskLog?.write("task_stopped", ["reason": reason.rawValue])
         stopRequested = true
         replan("stop")
         running?.cancel()
@@ -239,9 +286,13 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                 try await task()
             } catch is CancellationError {
             } catch { fail(error) }
+            closeTask("replaced")
             (unfinished, halfHeard, stopRequested) = (pending.last { !$0.final }?.utterance, pending.contains { !$0.heard }, false)
             // Words that came in while the last task was ending start the next one.
-            if pending.isEmpty { taskOpen = false } else { wake.continuation.yield() }
+            if pending.isEmpty { taskOpen = false } else {
+                openTask()
+                wake.continuation.yield()
+            }
             if Task.isCancelled { return }
         }
     }
@@ -250,18 +301,19 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     private func fail(_ error: Error) {
         guard pending.isEmpty, !stopRequested else { return }
         let rejection = error as? Rejection
-        end(run, LabEvent(.failed, run: run, reason: rejection ?? .modelFailed, note: rejection?.text ?? Self.failure(error)?.hint))
+        end(run, LabEvent(.failed, run: run, reason: rejection ?? .modelFailed, note: rejection?.text ?? Self.failure(error)?.hint),
+            failure: rejection == nil ? Self.failure(error)?.code ?? "other" : nil)
     }
 
     /// The kind of a failed request. Server text never gets past here.
-    private static func failure(_ error: Error) -> ProviderError? {
+    private nonisolated static func failure(_ error: Error) -> ProviderError? {
         error as? ProviderError ?? (error as? URLError).map { ProviderError.from($0) }
     }
 
     private func replan(_ reason: String) {
         guard streaming else { return }
         streaming = false
-        log?.write("stream_cancelled", ["reason": reason])
+        requestLog?.write("stream_cancelled", ["reason": reason])
         readerTask?.cancel()
     }
 
@@ -296,7 +348,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             }
             if stopRequested { break }
             if result.finished, pending.isEmpty, !acted, let refusal {
-                log?.write("done_without_action", ["reason": refusal.rawValue])
+                taskLog?.write("done_without_action", ["reason": refusal.rawValue])
                 return end(run, LabEvent(.failed, run: run, reason: refusal, note: refusal.text))
             }
             if result.finished, pending.isEmpty {
@@ -322,6 +374,10 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             if !told.contains(words.utterance) { (acted, refusal) = (false, nil) }
             told.insert(words.utterance)
             current = (words.utterance, words.final ? nil : words.at)
+            var fields: [String: Any] = ["utterance": words.utterance, "sent_ms": words.sent?.at ?? words.at, "typed": words.sent != nil]
+            fields["wait_ms"] = words.sent?.waitMs
+            fields["focus_ready"] = words.sent?.focusReady
+            taskLog?.write("words_used", fields)
         }
         pending = []
     }
@@ -335,8 +391,9 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
         let utterance = current.utterance, partialAt = current.partialAt
         let windows = desktop.windows()
         let (pieces, continuation) = AsyncThrowingStream<Piece, Error>.makeStream()
-        let log = log, read = reader
         turnCount += 1
+        let log = taskLog?.scoped(["request": turnCount]), read = reader
+        requestLog = log
         streaming = true
         let turn = turnCount, run = self.run, started = nowMs()
         emit(LabEvent(.request, run: run, turn: turn, frameID: frame.id))
@@ -346,7 +403,10 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             do {
                 try await read(request, log, { continuation.yield(.first(nowMs())) }) { continuation.yield(.line($0, nowMs())) }
                 failure = nil
-            } catch { failure = error }
+            } catch {
+                failure = error
+                if !Task.isCancelled { log?.write("request_failed", ["failure": Self.failure(error)?.code ?? "other"]) }
+            }
             await self?.readerEnded(turn)
             continuation.finish(throwing: Task.isCancelled ? nil : failure)
         }
@@ -401,7 +461,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             let outcome = await task.value
             running = nil
             log?.command(step, outcome, on: frame, current: latest, position: commands, readyAt: arrived, dryRun: executor.dryRun,
-                         utterance: utterance, partialAt: partialAt, guardMs: lastGuardMs)
+                         utterance: utterance, partialAt: partialAt, guardMs: lastGuardMs, posted: executor.posted, wokeEarly: executor.wokeEarly)
             switch outcome {
             case .executed:
                 let isWait = step.name == "wait"
@@ -412,7 +472,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
                     let preview = "Would \(step.summary)."
                     emit(LabEvent(.dryRun, run: run, turn: turn, frameID: frame.id, verb: step.verb,
                                   ms: nowMs() - started, changed: outcome.changed, note: preview))
-                    (finished, note) = (true, preview)
+                    (finished, note, previewed) = (true, preview, true)
                 } else {
                     emit(LabEvent(executor.dryRun ? .waitEnded : .posted, run: run, turn: turn, frameID: frame.id, verb: step.verb,
                                   ms: nowMs() - started, changed: outcome.changed))
@@ -482,8 +542,10 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     }
 
     /// Each run gets at most one terminal event.
-    private func end(_ run: Int, _ event: LabEvent) {
+    private func end(_ run: Int, _ event: LabEvent, failure: String? = nil) {
         guard ended.insert(run).inserted else { return }
+        closeTask(event.kind == .finished ? (previewed ? "previewed" : "finished") : event.kind == .failed ? "failed" : "stopped",
+                  reason: event.reason, failure: failure)
         onEvent(event)
     }
 }

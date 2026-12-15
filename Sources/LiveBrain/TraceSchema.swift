@@ -1,0 +1,79 @@
+import Foundation
+import SkySteerCore
+
+/// Everything a local log line may hold. Writing, reading and exporting all go through here, so a text that is not
+/// one of these fixed names never gets into a file, the Task History window or an export, whatever an older log has.
+enum TraceSchema {
+    static let events: Set<String> = [
+        "task_started", "words_used", "task_ended", "task_stopped", "send_dropped", "done_without_action",
+        "text_submitted", "partial_submitted", "speech_hold", "prime_done",
+        "request_sent", "first_output", "response_done", "request_failed", "stream_cancelled",
+        "command_ready", "command_executed", "command_refused", "line_rejected", "no_command",
+        "approval_asked", "approval_answered",
+    ]
+
+    /// Moments on the monotonic clock. An export gives them relative to the start of the task.
+    static let moments: Set<String> = ["t_ms", "sent_ms", "frame_ms", "ready_ms", "started_ms", "partial_ms", "posted_ms"]
+    static let amounts: Set<String> = [
+        "wait_ms", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
+        "input_tokens", "cached_tokens", "output_tokens", "line", "lines", "streak",
+    ]
+    /// Needed to sort lines into tasks. Never exported.
+    static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]
+    static let flags: Set<String> = ["stale", "confirmed", "dry_run", "focus_ready", "allowed", "woke_early", "typed"]
+
+    static let outcomes: Set<String> = ["finished", "previewed", "failed", "stopped", "replaced"]
+    static let failures: Set<String> = [
+        "missing_key", "invalid_config", "unauthorized", "forbidden", "model_not_found", "bad_request", "rate_limited",
+        "quota_exceeded", "server_error", "http_status", "redirect_refused", "timeout", "cancelled", "network", "stream_ended",
+        "invalid_response", "refused", "image_encoding",
+    ]
+    static let reasons = Set(Rejection.allCases.map(\.rawValue)).union(CommandError.codes).union([
+        // Why a command was refused.
+        "blocked_app", "blocked_key", "cancelled", "declined", "display_changed", "focus_changed", "front_app", "half_heard",
+        "no_app", "not_in_front", "open_failed", "outside", "own_window", "password", "speaking", "stale", "stopped",
+        "target_changed", "unknown_target", "window_changed",
+        // Why a request was cancelled.
+        "words", "speech", "stop", "screen",
+        // Why a reply had nothing to run.
+        "empty_reply", "text_only", "no_command",
+    ])
+    static let words: [String: Set<String>] = [
+        "event": events, "brain": ["live"], "name": Set(CommandSpec.all.map(\.name)), "reason": reasons, "outcome": outcomes,
+        "failure": failures,
+    ]
+
+    /// Nil for a line that is no known event. Unknown fields are dropped; an unknown value of a known one becomes "other".
+    static func clean(_ record: [String: Any]) -> [String: TraceValue]? {
+        guard let event = record["event"] as? String, events.contains(event) else { return nil }
+        var result: [String: TraceValue] = [:]
+        for (key, value) in record {
+            if let allowed = words[key] {
+                if let text = value as? String { result[key] = .word(allowed.contains(text) ? text : "other") }
+            } else if let number = value as? NSNumber {
+                let isFlag = CFGetTypeID(number) == CFBooleanGetTypeID()
+                if flags.contains(key) {
+                    if isFlag { result[key] = .flag(number.boolValue) }
+                } else if !isFlag, moments.contains(key) || amounts.contains(key) || links.contains(key) {
+                    // Far outside any real time or count: a damaged line.
+                    if number.doubleValue.isFinite, abs(number.doubleValue) < 1e15 { result[key] = .number(number.doubleValue) }
+                }
+            }
+        }
+        return result
+    }
+}
+
+public enum TraceValue: Equatable, Sendable {
+    case number(Double), flag(Bool), word(String)
+
+    var json: Any {
+        switch self {
+        case .number(let value):
+            let rounded = (value * 1000).rounded() / 1000
+            return rounded == rounded.rounded() ? Int(rounded) as Any : rounded
+        case .flag(let value): return value
+        case .word(let value): return value
+        }
+    }
+}

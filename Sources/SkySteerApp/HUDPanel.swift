@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import LiveBrain
 import SwiftUI
 
 /// Places the capsule: pinned to the top of the visible area, centered, never off screen and never 0 x 0.
@@ -115,11 +116,12 @@ class HUDPanel: NSPanel {
     }
 
     private func submit() {
+        let sentAt = nowMs()
         let text = state.text
         state.text = ""
         state.typing = false
         yieldFocus()
-        model.submitTask(text)
+        model.submitTask(text, sentAt: sentAt)
     }
 
     func cancelTyping() {
