@@ -55,7 +55,9 @@ Choose **Task History…** from the cursor icon. Each recent task shows its date
 
 ### If a permission looks stuck
 
-Open **System Settings → Privacy & Security**. Check the entry for the SkySteer copy you built. After a rebuild, you may need to remove a stale entry and add that copy again. If macOS requests a restart, quit and reopen SkySteer, then check the permission again.
+Open **System Settings → Privacy & Security**. Check the entry for the SkySteer copy you built. If macOS requests a restart, quit and reopen SkySteer, then check the permission again.
+
+`Scripts/try.sh` and `Scripts/package.sh` automatically sign with a valid **SkySteer Local Development**, **Apple Development**, or **Developer ID Application** certificate in your keychain when available so macOS keeps permissions across rebuilds (override with `CODESIGN_IDENTITY=...`, or pass `CODESIGN_IDENTITY=-` for ad-hoc signing). If you have no Apple Development certificate, create a self-signed Code Signing certificate named `SkySteer Local Development` in **Keychain Access → Certificate Assistant → Create a Certificate…** (Identity Type: Self Signed Root, Certificate Type: Code Signing). When switching from ad-hoc signing to a certificate for the first time, remove the old SkySteer entry in Privacy & Security and grant permissions once more; rebuilds after that keep them.
 
 | Permission | Symptom | What to do |
 | --- | --- | --- |
