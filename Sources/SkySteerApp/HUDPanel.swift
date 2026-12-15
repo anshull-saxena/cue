@@ -1,0 +1,320 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Places the capsule: pinned to the top of the visible area, centered, never off screen and never 0 x 0.
+enum HUDLayout {
+    static let width: CGFloat = 380
+    static let margin: CGFloat = 8
+    static let minSize = CGSize(width: 240, height: 40)
+
+    static func frame(for content: CGSize, in visible: CGRect) -> CGRect {
+        let maxWidth = max(minSize.width, visible.width - 2 * margin)
+        let maxHeight = max(minSize.height, visible.height - 2 * margin)
+        let width = min(max(content.width.isFinite ? content.width : 0, minSize.width), maxWidth)
+        let height = min(max(content.height.isFinite ? content.height : 0, minSize.height), maxHeight)
+        let x = min(max(visible.midX - width / 2, visible.minX + margin), visible.maxX - margin - width)
+        return CGRect(x: x.rounded(), y: (visible.maxY - margin - height).rounded(), width: width, height: height)
+    }
+
+    static func maxContentHeight(in visible: CGRect) -> CGFloat {
+        max(minSize.height, visible.height - 2 * margin)
+    }
+}
+
+/// Non-activating panel. It only accepts key status while the user is typing a task.
+final class HUDPanel: NSPanel {
+    var allowsKey = false
+    var place: ((CGSize) -> CGRect)?
+
+    override var canBecomeKey: Bool { allowsKey }
+    override var canBecomeMain: Bool { false }
+
+    // Every resize, including ones the hosting controller makes as content grows, keeps the top edge fixed.
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(place?(frameRect.size) ?? frameRect, display: flag)
+    }
+
+    override func setFrame(_ frameRect: NSRect, display displayFlag: Bool, animate animateFlag: Bool) {
+        super.setFrame(place?(frameRect.size) ?? frameRect, display: displayFlag, animate: animateFlag)
+    }
+}
+
+@MainActor final class HUDController: ObservableObject {
+    @Published var typing = false
+    @Published var text = ""
+    @Published var maxHeight: CGFloat = 600
+}
+
+@MainActor final class HUDPanelController: NSObject, NSWindowDelegate {
+    private let model: AppModel
+    let state = HUDController()
+    private let panel: HUDPanel
+    private var watches: Set<AnyCancellable> = []
+
+    init(model: AppModel) {
+        self.model = model
+        panel = HUDPanel(contentRect: CGRect(origin: .zero, size: CGSize(width: HUDLayout.width, height: 56)),
+                         styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        super.init()
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .statusBar
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.setAccessibilityLabel("SkySteer status")
+        panel.delegate = self
+        panel.place = { size in
+            let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+                ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            return HUDLayout.frame(for: size, in: visible)
+        }
+        let host = NSHostingController(rootView: HUDView(model: model, hud: state, submit: { [weak self] in self?.submit() }))
+        host.sizingOptions = [.preferredContentSize]
+        panel.contentViewController = host
+        updateMaxHeight()
+        panel.setContentSize(host.sizeThatFits(in: CGSize(width: HUDLayout.width, height: state.maxHeight)))
+
+        model.$mode.combineLatest(state.$typing).receive(on: RunLoop.main)
+            .sink { [weak self] mode, typing in self?.setVisible(mode != .idle || typing) }
+            .store(in: &watches)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.updateMaxHeight() }
+            .store(in: &watches)
+    }
+
+    func beginTyping() {
+        state.typing = true
+        panel.allowsKey = true
+        setVisible(true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func submit() {
+        let text = state.text
+        state.text = ""
+        state.typing = false
+        yieldFocus()
+        model.submitTask(text)
+    }
+
+    func cancelTyping() {
+        state.typing = false
+        yieldFocus()
+    }
+
+    /// Hands the keyboard back to the app the user was in, without activating SkySteer.
+    private func yieldFocus() {
+        panel.allowsKey = false
+        guard panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
+    private func setVisible(_ visible: Bool) {
+        if visible {
+            panel.setFrame(panel.frame, display: true)
+            panel.orderFrontRegardless()
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    private func updateMaxHeight() {
+        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        state.maxHeight = HUDLayout.maxContentHeight(in: visible)
+        panel.setFrame(panel.frame, display: true)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { model.panelKeyChanged(true) }
+    func windowDidResignKey(_ notification: Notification) {
+        model.panelKeyChanged(false)
+        if state.typing, state.text.isEmpty { state.typing = false }
+    }
+}
+
+struct HUDView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var hud: HUDController
+    let submit: () -> Void
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        // A plain stack has a definite ideal height, so the panel never sizes itself to 0 x 0.
+        VStack(alignment: .leading, spacing: 8) {
+            header
+            if hud.typing { taskField }
+            if model.mode == .live { executeRow }
+            if let notice = model.notice {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(width: HUDLayout.width, alignment: .leading)
+        .frame(maxHeight: hud.maxHeight, alignment: .top)
+        .clipped()
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: Self.symbol(model.hud.phase))
+                .font(.title3)
+                .foregroundStyle(Self.tint(model.hud.phase))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.hud.title).font(.headline)
+                if let detail = model.hud.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+            Spacer(minLength: 4)
+            Text(modeBadge).font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(model.execute ? Color.red.opacity(0.2) : Color.secondary.opacity(0.15), in: Capsule())
+            if model.mode == .live {
+                Button { Task { await model.toggleTalk() } } label: {
+                    Image(systemName: model.talking ? "mic.fill" : "mic")
+                }
+                .controlSize(.small)
+                .help(model.talking ? "Stop listening" : "Talk")
+                .accessibilityLabel(model.talking ? "Stop listening" : "Talk")
+            }
+            if model.canResume {
+                Button("Resume", action: model.resume).controlSize(.small)
+            }
+            Button(role: .destructive, action: model.stop) {
+                Label("Stop", systemImage: "stop.fill")
+            }
+            .controlSize(.small)
+            .disabled(!model.isRunning)
+            .accessibilityHint("Stops the current task now.")
+        }
+    }
+
+    private var taskField: some View {
+        HStack {
+            TextField("Type a task, for example Export this report as a PDF", text: $hud.text)
+                .textFieldStyle(.roundedBorder)
+                .focused($fieldFocused)
+                .onSubmit(submit)
+                .onAppear { fieldFocused = true }
+            Button("Send", action: submit).disabled(hud.text.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+    }
+
+    @ViewBuilder private var executeRow: some View {
+        if model.executeArmed {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Execute sends real clicks and keys to your Mac. Moving the mouse pauses it until you press Resume.")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Cancel") { model.executeArmed = false }
+                    Button("Turn On Execute") { Task { await model.confirmExecute() } }
+                }
+                .controlSize(.small)
+            }
+        } else if model.execute {
+            Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.controlSize(.small)
+        } else {
+            HStack {
+                Text("Rehearsal: shows a ghost cursor and sends nothing.").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Execute…") { model.executeArmed = true }.controlSize(.small)
+            }
+        }
+    }
+
+    private var modeBadge: String {
+        switch model.mode {
+        case .offline: return "DEMO"
+        case .live: return model.execute ? "EXECUTE" : "REHEARSAL"
+        case .idle: return "IDLE"
+        }
+    }
+
+    static func symbol(_ phase: HUDState.Phase) -> String {
+        switch phase {
+        case .ready: return "cursorarrow.rays"
+        case .listening: return "waveform"
+        case .planning: return "ellipsis.circle"
+        case .checking: return "scope"
+        case .needsApproval: return "hand.raised.fill"
+        case .paused: return "pause.circle.fill"
+        case .blocked: return "arrow.triangle.2.circlepath"
+        case .stopped: return "stop.circle"
+        case .failed: return "xmark.octagon.fill"
+        case .done: return "checkmark.circle.fill"
+        }
+    }
+
+    static func tint(_ phase: HUDState.Phase) -> Color {
+        switch phase {
+        case .needsApproval, .blocked, .paused: return .orange
+        case .failed: return .red
+        case .done: return .green
+        default: return .accentColor
+        }
+    }
+}
+
+/// Click-through layer over the main display that shows where a rehearsal would act.
+@MainActor final class GhostOverlayController {
+    private let panel: NSPanel
+    private var watch: AnyCancellable?
+
+    init(model: AppModel) {
+        let screen = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        panel = NSPanel(contentRect: screen, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .statusBar
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        watch = model.$ghost.combineLatest(model.$execute).receive(on: RunLoop.main).sink { [weak self] mark, execute in
+            self?.show(execute ? nil : mark)
+        }
+    }
+
+    private func show(_ mark: GhostMark?) {
+        guard let mark, let point = mark.point else { return panel.orderOut(nil) }
+        // The overlay covers the main display, whose top left is the Quartz origin, so global points map 1:1.
+        let screen = NSScreen.screens.first?.frame ?? panel.frame
+        panel.setFrame(screen, display: false)
+        panel.contentView = NSHostingView(rootView: GhostView(point: point, verb: mark.verb))
+        panel.orderFrontRegardless()
+    }
+}
+
+struct GhostView: View {
+    let point: CGPoint
+    let verb: String
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            RoundedRectangle(cornerRadius: 4)
+                .stroke(style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 72, height: 32)
+                .position(point)
+            Image(systemName: "cursorarrow")
+                .font(.system(size: 22))
+                .foregroundStyle(Color.accentColor.opacity(0.85))
+                .position(x: point.x + 7, y: point.y + 10)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
