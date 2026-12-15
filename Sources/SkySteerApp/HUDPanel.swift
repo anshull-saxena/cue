@@ -87,6 +87,11 @@ class HUDPanel: NSPanel {
         model.$mode.combineLatest(state.$typing).receive(on: RunLoop.main)
             .sink { [weak self] mode, typing in self?.setVisible(mode != .idle || typing) }
             .store(in: &watches)
+        // Words typed for one session are never left for the next, which may use another key. Runs at once, not
+        // on the next turn of the main loop, so nothing can be sent in between.
+        model.$mode.dropFirst().filter { $0 != .live }
+            .sink { [weak self] _ in self?.discardTyping() }
+            .store(in: &watches)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.updateMaxHeight() }
             .store(in: &watches)
@@ -94,6 +99,8 @@ class HUDPanel: NSPanel {
 
     /// Type a Task, from the capsule or the menu. Opens the field only; nothing is sent until the user presses Send.
     func typeTask() {
+        // An open question keeps the keyboard, also when this comes from the menu.
+        guard model.confirms.current == nil else { return }
         guard model.hasLive else { return connect() }
         // An open field has already warmed up the connection.
         if !state.typing { model.primeForTask() }
@@ -118,6 +125,12 @@ class HUDPanel: NSPanel {
     func cancelTyping() {
         state.typing = false
         yieldFocus()
+    }
+
+    private func discardTyping() {
+        state.text = ""
+        guard state.typing else { return }
+        cancelTyping()
     }
 
     /// Hands the keyboard back to the app the user was in, without activating SkySteer.

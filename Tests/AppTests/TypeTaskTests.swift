@@ -1,14 +1,18 @@
 import AppKit
 import XCTest
+import SkySteerCore
 @testable import SkySteerApp
 
 /// The capsule button and the menu item both call `typeTask`. No panel here reaches the screen.
 @MainActor final class TypeTaskTests: XCTestCase {
     private var connects = 0
 
+    private var panel: FakePanel!
+
     private func makeController(_ model: AppModel) -> HUDPanelController {
-        HUDPanelController(model: model, connect: { [unowned self] in connects += 1 }, makePanel: {
-            FakePanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
+        HUDPanelController(model: model, connect: { [unowned self] in connects += 1 }, makePanel: { [unowned self] in
+            panel = FakePanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
+            return panel
         })
     }
 
@@ -38,10 +42,70 @@ import XCTest
         XCTAssertEqual(backend.runs[0].submits, [])
         XCTAssertEqual(connects, 0)
     }
+
+    func testAnOpenQuestionKeepsTheKeyboard() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let model = await connectedModel(backend)
+        await model.startRehearsal()
+        let controller = makeController(model)
+        let callbacks = backend.callbacks[0]
+        let answer = Task { await callbacks.confirm(ConfirmRequest(run: 1, turn: 1, reason: "Sends", summary: "Click Send")) }
+        while model.confirms.current == nil { await Task.yield() }
+        let primed = backend.primedModels.count
+
+        controller.typeTask()
+        XCTAssertFalse(controller.state.typing)
+        XCTAssertFalse(panel.hasKeyboard)
+        XCTAssertEqual(backend.primedModels.count, primed)
+        XCTAssertEqual(model.confirms.pendingCount, 1)
+
+        model.confirms.cancelAll()
+        _ = await answer.value
+        controller.typeTask()
+        XCTAssertTrue(controller.state.typing)
+    }
+
+    func testEndingTheSessionDiscardsTheDraftAndReleasesTheKeyboard() async {
+        for end in [{ $0.endSession() }, { $0.forgetKey() }, { $0.draft.key = "other-key" }] as [@MainActor (AppModel) -> Void] {
+            let backend = FakeBackend(grants: [.screen: true])
+            let model = await connectedModel(backend)
+            await model.startRehearsal()
+            let controller = makeController(model)
+            controller.typeTask()
+            controller.state.text = "Reply to Sam"
+            XCTAssertTrue(panel.hasKeyboard)
+
+            end(model)
+            XCTAssertEqual(controller.state.text, "")
+            XCTAssertFalse(controller.state.typing)
+            XCTAssertFalse(panel.hasKeyboard)
+            XCTAssertFalse(panel.allowsKey)
+            await drainMain()
+            XCTAssertFalse(panel.shown, "no idle panel is left behind")
+        }
+    }
+
+    func testSwitchingWindowsKeepsTheDraft() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let model = await connectedModel(backend)
+        await model.startRehearsal()
+        let controller = makeController(model)
+        controller.typeTask()
+        controller.state.text = "Open No"
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        await drainMain()
+        XCTAssertTrue(controller.state.typing)
+        XCTAssertEqual(controller.state.text, "Open No")
+        XCTAssertTrue(panel.shown)
+    }
 }
 
 private final class FakePanel: HUDPanel {
-    override func makeKeyAndOrderFront(_ sender: Any?) {}
-    override func orderFrontRegardless() {}
-    override func orderOut(_ sender: Any?) {}
+    private(set) var hasKeyboard = false
+    private(set) var shown = false
+
+    override var isKeyWindow: Bool { hasKeyboard }
+    override func makeKeyAndOrderFront(_ sender: Any?) { (hasKeyboard, shown) = (true, true) }
+    override func orderFrontRegardless() { shown = true }
+    override func orderOut(_ sender: Any?) { (hasKeyboard, shown) = (false, false) }
 }
