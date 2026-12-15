@@ -23,8 +23,10 @@ This builds, signs locally, verifies and opens `dist/try/SkySteer.app`. If SkySt
 1. The **Connect OpenAI** window opens by itself. Allow **Screen Recording** first, because macOS may reopen SkySteer and clear a pasted key. No other permission is needed yet.
 2. Paste your key into **API key** yourself. Choose **Check Model** and look for **Can see and point**. The check uses synthetic images, never your screen, and may incur API charges. If it fails, the reason appears there and you can correct the key and check again.
 3. Hide private windows and notifications, then choose **Start Rehearsal**. Rehearsal sends screenshots of your main display to OpenAI during tasks. It sends no mouse or keyboard input to macOS. The window closes once the rehearsal runs.
-4. Bring a blank TextEdit document to the front on your main display. Check for **REHEARSAL**, choose **Type a Task** from the cursor icon, enter `Click File in the menu bar.` and press **Send**. Look for the preview near File. The panel shows **Preview** and the task ends there. Each rehearsal task previews one step, because the screen never changes to show a second one.
+4. Bring a blank TextEdit document to the front on your main display. Check for **REHEARSAL**, choose **Type a Task** in the panel or from the cursor icon, enter `Click File in the menu bar.` and press **Send**. Look for the preview near File. The panel shows **Preview** and the task ends there. Each rehearsal task previews one step, because the screen never changes to show a second one.
 5. Choose **Settings… → End Session** to stop capture. **Stop** interrupts a task but leaves the session open.
+
+For the next task, choose **Type a Task** again, or open SkySteer from Finder or Spotlight. When you are connected, no task is running and Talk is off, that goes straight to the task field. **Settings…** stays in the cursor menu. **Esc** closes the field and keeps your draft.
 
 ### Install with your AI agent
 

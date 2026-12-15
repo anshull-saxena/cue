@@ -24,6 +24,8 @@ import SkySteerSim
     /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
     @Published private(set) var talkPending = false
     @Published private(set) var starting = false
+    /// The session can no longer see the screen, so only starting again helps.
+    private var captureLost = false
 
     let confirms: ConfirmBroker
     let demo: DemoController
@@ -53,6 +55,7 @@ import SkySteerSim
 
     var environment: [String: String] { backend.environment }
     var hasLive: Bool { live != nil }
+    var canTakeTask: Bool { hasLive && !captureLost }
     var isRunning: Bool { hud.isActive || demo.running || talking || talkPending }
     var canResume: Bool {
         switch mode {
@@ -252,6 +255,7 @@ import SkySteerSim
         hud = HUDState()
         ghost = nil
         starting = false
+        captureLost = false
         executeArmed = false
         notice = nil
         mode = next
@@ -267,8 +271,8 @@ import SkySteerSim
     // MARK: Tasks
 
     static let rehearsalNotice =
-        "Rehearsal: screenshots and your task still go to OpenAI to plan, but no clicks or keys are sent to your Mac. "
-        + "Each task previews its next step, then ends."
+        "Screenshots and your task go to OpenAI. Nothing is clicked or typed. Click the window you want to use, "
+        + "then choose Type a Task."
     static let executeReadyNotice =
         "Execute is on. Move the mouse or press a key once before sending a task. Moving the mouse later pauses SkySteer."
 
@@ -296,6 +300,8 @@ import SkySteerSim
         voidTalk()
         lastTask = text
         ghost = nil
+        // Advice for before the first task. Anything that still needs the user stays.
+        if notice == Self.rehearsalNotice || notice == Self.executeReadyNotice { notice = nil }
         live.submit(text, sentAt: sentAt)
     }
 
@@ -434,7 +440,8 @@ import SkySteerSim
         guard generation == self.generation, mode == .live else { return }
         live?.stop("Screen capture stopped")
         confirms.cancelAll()
-        hud.fail("Screen capture stopped. Start again from Connect OpenAI.")
+        captureLost = true
+        hud.fail("Screen capture stopped. Choose Start Rehearsal in Settings.")
     }
 
     func panelKeyChanged(_ isKey: Bool) {

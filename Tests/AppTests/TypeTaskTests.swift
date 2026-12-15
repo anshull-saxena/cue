@@ -85,6 +85,39 @@ import SkySteerCore
         }
     }
 
+    func testTwoTasksInARowEachGiveTheKeyboardBack() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let model = await connectedModel(backend)
+        await model.startRehearsal()
+        let controller = makeController(model)
+        XCTAssertEqual(model.notice, AppModel.rehearsalNotice)
+        for task in ["Click File", "Click Edit"] {
+            controller.typeTask()
+            controller.state.text = task
+            controller.submit()
+            XCTAssertFalse(controller.state.typing)
+            XCTAssertFalse(panel.hasKeyboard)
+            XCTAssertFalse(panel.allowsKey)
+            XCTAssertTrue(panel.shown, "the capsule stays for Stop")
+            XCTAssertNil(model.notice, "advice for the first task is gone")
+        }
+        XCTAssertEqual(backend.runs[0].submits, ["Click File", "Click Edit"])
+    }
+
+    func testClosingTheFieldKeepsTheDraftAndSendsNothing() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let model = await connectedModel(backend)
+        await model.startRehearsal()
+        let controller = makeController(model)
+        controller.typeTask()
+        controller.state.text = "Reply to"
+        controller.cancelTyping()
+        XCTAssertFalse(panel.hasKeyboard)
+        XCTAssertEqual(backend.runs[0].submits, [])
+        controller.typeTask()
+        XCTAssertEqual(controller.state.text, "Reply to")
+    }
+
     func testSwitchingWindowsKeepsTheDraft() async {
         let backend = FakeBackend(grants: [.screen: true])
         let model = await connectedModel(backend)
@@ -100,7 +133,7 @@ import SkySteerCore
     }
 }
 
-private final class FakePanel: HUDPanel {
+final class FakePanel: HUDPanel {
     private(set) var hasKeyboard = false
     private(set) var shown = false
 

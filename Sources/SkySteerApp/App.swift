@@ -18,7 +18,7 @@ enum SkySteerMain {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let model: AppModel
     private var statusItem: NSStatusItem?
-    private var hud: HUDPanelController?
+    var hud: HUDPanelController?
     private var confirm: ConfirmPanelController?
     private var ghost: GhostOverlayController?
     private var windows: [String: NSWindow] = [:]
@@ -64,7 +64,12 @@ enum SkySteerMain {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // An open question is already on screen and keeps the keyboard.
         guard model.confirms.current == nil else { return false }
-        showConnect()
+        guard model.canTakeTask else {
+            showConnect()
+            return false
+        }
+        // The next task is what a connected user came for. While one runs or Talk is on, nothing may take the keyboard.
+        if !model.isRunning { hud?.typeTask() }
         return false
     }
 

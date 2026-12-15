@@ -98,25 +98,97 @@ import SkySteerCore
         XCTAssertEqual(activations, 2)
     }
 
-    func testReopenAfterClosingKeepsTheSessionAndDraft() async {
-        let backend = FakeBackend(grants: [.screen: true])
+    /// A connected session with its capsule, both off screen.
+    private func liveDelegate(_ backend: FakeBackend) async -> (AppModel, AppDelegate, FakePanel) {
         let model = await connectedModel(backend)
         await model.startRehearsal()
         let delegate = makeDelegate(model)
-        delegate.showConnect()
-        opened[0].close()
+        var panel: FakePanel!
+        delegate.hud = HUDPanelController(model: model, connect: { [unowned delegate] in delegate.showConnect() }, makePanel: {
+            panel = FakePanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
+            return panel
+        })
+        return (model, delegate, panel)
+    }
+
+    func testReopenWhenConnectedAndIdleGoesToTheTaskField() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let (model, delegate, panel) = await liveDelegate(backend)
         let generation = model.generation
 
         // The capsule alone makes AppKit report visible windows.
         reopen(delegate, visible: true)
-        XCTAssertEqual(opened.map(\.title), ["Connect OpenAI", "Connect OpenAI"])
-        XCTAssertEqual(opened[1].fronted, 1)
-        XCTAssertEqual(model.draft.key, "test-key")
-        XCTAssertEqual(model.vision, .passed)
-        XCTAssertEqual(model.mode, .live)
+        XCTAssertTrue(opened.isEmpty, "nothing covers the target")
+        XCTAssertTrue(delegate.hud?.state.typing == true)
+        XCTAssertTrue(panel.hasKeyboard)
+        delegate.hud?.state.text = "Open No"
+        reopen(delegate)
+        XCTAssertEqual(delegate.hud?.state.text, "Open No")
         XCTAssertEqual(model.generation, generation)
         XCTAssertEqual(backend.liveRequests.count, 1)
-        XCTAssertEqual(backend.runs[0].submits, [])
+        XCTAssertEqual(backend.runs[0].submits, [], "reopening never sends")
+        delegate.hud?.submit()
+        XCTAssertEqual(backend.runs[0].submits, ["Open No"], "one Return is enough")
+        XCTAssertFalse(panel.hasKeyboard)
+
+        // Settings is still one menu item away.
+        delegate.showConnect()
+        XCTAssertEqual(opened.map(\.title), ["Connect OpenAI"])
+        XCTAssertEqual(model.generation, generation)
+    }
+
+    func testReopenNeverTakesTheKeyboardFromATaskOrTalk() async {
+        let backend = FakeBackend(grants: [.screen: true, .microphone: true])
+        let (model, delegate, panel) = await liveDelegate(backend)
+        for event in [LabEvent(.instruction, run: 1), LabEvent(.command, run: 1), LabEvent(.posted, run: 1),
+                      LabEvent(.rejected, run: 1, reason: .staleTarget)] {
+            model.receive(event, generation: model.generation)
+            reopen(delegate)
+            XCTAssertFalse(panel.hasKeyboard, "\(event.kind)")
+        }
+        model.receive(LabEvent(.finished, run: 1), generation: model.generation)
+
+        await model.toggleTalk()
+        XCTAssertTrue(model.talking)
+        reopen(delegate)
+        XCTAssertFalse(panel.hasKeyboard)
+        XCTAssertTrue(model.talking)
+        await model.toggleTalk()
+
+        // Still waiting for macOS to answer about the microphone.
+        backend.holdPermission = .microphone
+        let talk = Task { await model.toggleTalk() }
+        while !backend.isHoldingPermission { await Task.yield() }
+        reopen(delegate)
+        XCTAssertFalse(panel.hasKeyboard)
+        XCTAssertTrue(model.talkPending)
+        backend.releasePermission()
+        await talk.value
+        await model.toggleTalk()
+
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(activations, 0)
+        reopen(delegate)
+        XCTAssertTrue(panel.hasKeyboard)
+    }
+
+    func testReopenShowsSetupOnceTheSessionCannotTakeATask() async {
+        let backend = FakeBackend(grants: [.screen: true])
+        let (model, delegate, panel) = await liveDelegate(backend)
+        model.captureStopped(generation: model.generation)
+        reopen(delegate)
+        XCTAssertEqual(opened.map(\.title), ["Connect OpenAI"])
+        opened[0].close()
+
+        await model.startRehearsal()
+        reopen(delegate)
+        XCTAssertEqual(opened.count, 1, "a new session takes tasks again")
+        XCTAssertTrue(panel.hasKeyboard)
+
+        model.endSession()
+        reopen(delegate)
+        XCTAssertEqual(opened.count, 2)
+        XCTAssertFalse(panel.hasKeyboard)
     }
 
     func testReturningToSettingsLooksAtPermissionsAgainWithoutPrompting() async {
@@ -149,8 +221,7 @@ import SkySteerCore
     }
 
     func testReopenLeavesAnOpenQuestionAlone() async {
-        let model = AppModel(backend: FakeBackend(), confirms: ConfirmBroker(frontApp: { nil }))
-        let delegate = makeDelegate(model)
+        let (model, delegate, panel) = await liveDelegate(FakeBackend(grants: [.screen: true]))
         let request = ConfirmRequest(run: 1, turn: 1, reason: "Sending cannot be undone.", summary: "Click Send")
         let answer = Task { await model.confirms.ask(request) }
         while model.confirms.current == nil { await Task.yield() }
@@ -158,6 +229,7 @@ import SkySteerCore
 
         reopen(delegate)
         XCTAssertTrue(opened.isEmpty)
+        XCTAssertFalse(panel.hasKeyboard)
         XCTAssertEqual(activations, 0)
         XCTAssertEqual(model.confirms.current?.id, id)
         XCTAssertEqual(model.confirms.pendingCount, 1)
