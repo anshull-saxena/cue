@@ -8,9 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `LiveBrain` execution loop using the OpenAI Responses API over a session-reused WebSocket with HTTPS fallback, streaming action-line parsing, pre-click window and 72x32 pixel-diff checks (`QuickGuard`), focus checks, and local task history export (`~/Library/Logs/SkySteer/`).
-- Native macOS desktop integration (`MacDesktop`) using `ScreenCaptureKit`, `CGEvent` input synthesis, Accessibility target checks, on-demand permission checks, and a listen-only Input Monitoring takeover listener.
-- OpenAI model verification (synthetic vision check), connection warm-up, and OpenAI Realtime voice transcription (`Providers`).
+- `LiveBrain` captures the main display with ScreenCaptureKit, sends task requests and connection warm-ups to OpenAI, checks targets on screen before acting, and keeps a local task history.
+- `MacDesktop` handles macOS permissions, takeover monitoring, and real mouse and keyboard input through `CGEvent`.
+- `Providers` handles OpenAI model verification, warm-up throttling, and OpenAI Realtime voice transcription.
 - Native macOS menu-bar app (`SkySteerApp`) with Connect OpenAI setup, Rehearsal ghost-cursor previews, explicit two-step Execute activation, approval panel, floating status capsule, and Task History viewer.
 - Local packaging and trial scripts (`Scripts/package.sh`, `Scripts/try.sh`) with automatic local/Apple certificate detection, ad-hoc fallback, and `--skip-cli` compatibility.
 - Open-source documentation and GitHub templates (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, and `.github/` issue and pull request templates).
