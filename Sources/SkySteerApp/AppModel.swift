@@ -10,7 +10,7 @@ import SkySteerSim
 
     @Published private(set) var mode: Mode = .idle
     @Published private(set) var hud = HUDState()
-    @Published var draft = ProviderDraft() { didSet { if draft != oldValue { vision = .unchecked } } }
+    @Published var draft = ProviderDraft() { didSet { if draft != oldValue { draftChanged() } } }
     @Published private(set) var permissions: [Permission: Bool] = [:]
     @Published private(set) var vision: Vision = .unchecked
     @Published private(set) var execute = false
@@ -25,6 +25,10 @@ import SkySteerSim
     let confirms: ConfirmBroker
     let demo: DemoController
     private(set) var generation = 0
+    /// The latest request to start or switch a session. One still waiting for a permission is dropped when this moves on.
+    private var attempt = 0
+    /// The latest model check. Editing the key or model voids an older one, even if the old text comes back.
+    private var visionCheck = 0
     private var live: LiveRun?
     private let backend: Backend
 
@@ -77,10 +81,21 @@ import SkySteerSim
         backend.openSettings(for: permission)
     }
 
+    /// A session keeps the key and model it started with, so changing either ends it at once.
+    private func draftChanged() {
+        visionCheck += 1
+        attempt += 1
+        vision = .unchecked
+        guard mode == .live else { return }
+        endSession()
+        notice = "The key or model changed, so the session ended. Press Check Model, then Start Rehearsal."
+    }
+
     func verifyModel() async {
-        let snapshot = draft
+        visionCheck += 1
+        let check = visionCheck
         let current = generation
-        switch snapshot.config(environment: backend.environment) {
+        switch draft.config(environment: backend.environment) {
         case .failure(let problem):
             vision = .failed(problem.message)
         case .success(let config):
@@ -92,10 +107,14 @@ import SkySteerSim
             } catch {
                 outcome = .failed("Vision check failed: \(Self.describe(error)). Real control stays off.")
             }
-            // A changed choice voids an answer for the old one.
-            guard draft == snapshot else { return }
+            guard check == visionCheck else { return }
             vision = outcome
-            if outcome == .passed && current == generation { backend.prime(config) }
+            if outcome == .passed {
+                if current == generation { backend.prime(config) }
+            } else if execute {
+                endSession()
+                notice = "The model check failed, so Execute ended."
+            }
         }
     }
 
@@ -108,39 +127,61 @@ import SkySteerSim
     }
 
     func startRehearsal() async {
-        await startLive(execute: false)
+        let leaving = execute
+        // A rehearsal that is already starting needs no second one.
+        guard leaving || !starting else { return }
+        if leaving {
+            // Real input ends before anything that can wait or fail.
+            _ = beginGeneration(.live)
+            execute = false
+            starting = true
+        }
+        attempt += 1
+        let request = attempt
+        await startLive(execute: false, attempt: request)
+        // Still the latest request, so no session was begun.
+        if leaving, request == attempt {
+            starting = false
+            mode = .idle
+        }
     }
 
     func confirmExecute() async {
+        guard executeArmed, hasLive else { return }
         executeArmed = false
+        attempt += 1
+        let request = attempt
         let accessibility = await check(.accessibility, request: true)
+        guard request == attempt else { return }
         let monitoring = await check(.inputMonitoring, request: true)
+        guard request == attempt else { return }
         guard accessibility, monitoring else {
             notice = "Execute needs Accessibility and Input Monitoring. Staying in rehearsal."
             return
         }
-        await startLive(execute: true)
+        await startLive(execute: true, attempt: request)
     }
 
     func turnOffExecute() async {
         executeArmed = false
         guard execute else { return }
-        await startLive(execute: false)
+        await startRehearsal()
     }
 
-    private func startLive(execute wantsExecute: Bool) async {
+    private func startLive(execute wantsExecute: Bool, attempt request: Int) async {
         guard case .success(let config) = draft.config(environment: backend.environment) else {
             notice = "Connect OpenAI first."
             return
         }
-        guard vision == .passed else {
-            notice = "Run the vision check first. Real control stays off until it passes."
-            return
-        }
-        guard await check(.screen, request: true) else {
+        guard visionPassed() else { return }
+        let screen = await check(.screen, request: true)
+        guard request == attempt else { return }
+        guard screen else {
             notice = "Screen Recording is off. SkySteer needs it to see the screen."
             return
         }
+        // Another check may have started while macOS was asking.
+        guard visionPassed() else { return }
         let current = beginGeneration(.live)
         execute = wantsExecute
         starting = true
@@ -176,9 +217,16 @@ import SkySteerSim
         }
     }
 
+    private func visionPassed() -> Bool {
+        if vision == .passed { return true }
+        notice = "Run the vision check first. Real control stays off until it passes."
+        return false
+    }
+
     /// Stops the old session or demo and voids its callbacks, questions and voice.
     private func beginGeneration(_ next: Mode) -> Int {
         generation += 1
+        attempt += 1
         if let old = live {
             live = nil
             old.stop("Switched mode")
@@ -230,7 +278,11 @@ import SkySteerSim
     }
 
     func stop() {
-        live?.stop("You pressed Stop")
+        if let live {
+            // Also drops a switch to Execute that is still waiting for a permission.
+            attempt += 1
+            live.stop("You pressed Stop")
+        }
         confirms.cancelAll()
         if mode == .offline { demo.stop() }
         ghost = nil
@@ -261,11 +313,14 @@ import SkySteerSim
             return
         }
         let current = generation
-        guard await check(.microphone, request: true) else {
+        let request = attempt
+        let microphone = await check(.microphone, request: true)
+        // Stop, a mode change or a new key while macOS was asking keeps the microphone closed.
+        guard current == generation, request == attempt else { return }
+        guard microphone else {
             notice = "Microphone access is off. You can still type a task."
             return
         }
-        guard current == generation else { return }
         primeForTask()
         talking = true
         do {

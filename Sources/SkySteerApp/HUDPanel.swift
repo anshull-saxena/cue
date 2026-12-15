@@ -235,7 +235,7 @@ struct HUDView: View {
             HStack {
                 Text("No clicks or keys are sent.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Execute…") { model.executeArmed = true }.controlSize(.small)
+                Button("Execute…") { model.executeArmed = true }.controlSize(.small).disabled(model.starting)
             }
         }
     }

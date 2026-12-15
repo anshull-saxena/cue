@@ -43,6 +43,8 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
     var visionError: Error?
     var liveError: Error?
     var holdLive = false
+    var holdPermission: Permission?
+    var holdVision = false
 
     private(set) var permissionCalls: [(Permission, Bool)] = []
     private(set) var settingsOpened: [Permission] = []
@@ -53,6 +55,8 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
     private(set) var runs: [FakeLiveRun] = []
     private(set) var demos: [FakeDemoRun] = []
     private var pending: CheckedContinuation<Void, Never>?
+    private var pendingPermission: CheckedContinuation<Void, Never>?
+    private var pendingVision: [CheckedContinuation<Error?, Never>] = []
 
     init(environment: [String: String] = [:], grants: [Permission: Bool] = [:]) {
         self.environment = environment
@@ -66,8 +70,23 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
         pending = nil
     }
 
+    var isHoldingPermission: Bool { pendingPermission != nil }
+    var heldVisionChecks: Int { pendingVision.count }
+
+    func releasePermission() {
+        holdPermission = nil
+        pendingPermission?.resume()
+        pendingPermission = nil
+    }
+
+    /// Answers the oldest held check.
+    func releaseVision(_ error: Error? = nil) {
+        pendingVision.removeFirst().resume(returning: error)
+    }
+
     func check(_ permission: Permission, request: Bool) async -> Bool {
         permissionCalls.append((permission, request))
+        if holdPermission == permission { await withCheckedContinuation { pendingPermission = $0 } }
         return grants[permission] ?? false
     }
 
@@ -75,6 +94,7 @@ final class FakeDemoRun: DemoRun, @unchecked Sendable {
 
     func checkVision(_ config: ProviderConfig) async throws {
         visionCalls += 1
+        if holdVision, let error = await withCheckedContinuation({ pendingVision.append($0) }) { throw error }
         if let visionError { throw visionError }
     }
 
