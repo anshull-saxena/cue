@@ -1,0 +1,111 @@
+import CoreGraphics
+import Foundation
+import Providers
+import SkySteerCore
+import SkySteerSim
+@testable import SkySteerApp
+
+@MainActor final class FakeLiveRun: LiveRun {
+    var submits: [String] = []
+    var stops: [String] = []
+    var voiceStarts = 0
+    var voiceStops = 0
+    var shutdowns = 0
+    var keyChanges: [Bool] = []
+
+    func submit(_ text: String) async { submits.append(text) }
+    func stop(_ reason: String) { stops.append(reason) }
+    func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
+        voiceStarts += 1
+    }
+    func stopVoice() async { voiceStops += 1 }
+    func panelIsKey(_ value: Bool) { keyChanges.append(value) }
+    func shutdown() async { shutdowns += 1 }
+}
+
+final class FakeDemoRun: DemoRun, @unchecked Sendable {
+    let onEvent: @Sendable (LabEvent) -> Void
+    var started = 0
+    var stopped = 0
+    var popups = 0
+
+    init(onEvent: @escaping @Sendable (LabEvent) -> Void) { self.onEvent = onEvent }
+    func start() { started += 1 }
+    func stop() { stopped += 1 }
+    func showPopup() { popups += 1 }
+    func latestFrame() -> Frame? { nil }
+    func summary() async -> String { "Passed · 1.2 s" }
+}
+
+@MainActor final class FakeBackend: Backend {
+    var environment: [String: String]
+    var grants: [Permission: Bool]
+    var visionError: Error?
+    var liveError: Error?
+    var holdLive = false
+
+    private(set) var permissionCalls: [(Permission, Bool)] = []
+    private(set) var settingsOpened: [Permission] = []
+    private(set) var visionCalls = 0
+    private(set) var liveRequests: [LiveRequest] = []
+    private(set) var callbacks: [LiveCallbacks] = []
+    private(set) var runs: [FakeLiveRun] = []
+    private(set) var demos: [FakeDemoRun] = []
+    private var pending: CheckedContinuation<Void, Never>?
+
+    init(environment: [String: String] = [:], grants: [Permission: Bool] = [:]) {
+        self.environment = environment
+        self.grants = grants
+    }
+
+    var isHoldingLive: Bool { pending != nil }
+
+    func releaseLive() {
+        pending?.resume()
+        pending = nil
+    }
+
+    func check(_ permission: Permission, request: Bool) async -> Bool {
+        permissionCalls.append((permission, request))
+        return grants[permission] ?? false
+    }
+
+    func openSettings(for permission: Permission) { settingsOpened.append(permission) }
+
+    func checkVision(_ config: ProviderConfig) async throws {
+        visionCalls += 1
+        if let visionError { throw visionError }
+    }
+
+    func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
+        liveRequests.append(request)
+        self.callbacks.append(callbacks)
+        if holdLive { await withCheckedContinuation { pending = $0 } }
+        if let liveError { throw liveError }
+        let run = FakeLiveRun()
+        runs.append(run)
+        return run
+    }
+
+    func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun {
+        let run = FakeDemoRun(onEvent: onEvent)
+        demos.append(run)
+        return run
+    }
+}
+
+/// Lets queued main-queue work, such as session callbacks, run before checking results.
+@MainActor func drainMain() async {
+    for _ in 0..<3 {
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        await Task.yield()
+    }
+}
+
+/// A model already through Connect a Model and the vision check, with screen access granted.
+@MainActor func connectedModel(_ backend: FakeBackend) async -> AppModel {
+    let model = AppModel(backend: backend)
+    model.draft.key = "test-key"
+    await model.verifyModel()
+    return model
+}
