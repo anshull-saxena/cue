@@ -101,7 +101,7 @@ The page runs locally and saves results in your browser. SkySteer still sends sc
 
 ### Speed Grid measurements
 
-Each row below is a single run (`n = 1`) on an 8 × 8 grid (seed `3141`), and every run finished 10/10 targets with 0 misses. The three SkySteer runs used typed Execute on Chrome `1504 × 729` (Arena `160c9cd`); `eea4470` used `low` from source defaults, while `688794c` and `cee6f2e` are local experiment builds (`effort=none` is not the default, and none are release builds). The earlier Skydive reference ran on `1504 × 728` with an older Arena build and an unknown speed tier and reasoning effort, so the conditions do not match.
+These are single runs of earlier builds, not of the current version. Each hit 10/10 targets with 0 misses. The two experiments were never released, and `none` is not the default. The Skydive run used an older Arena page and unknown settings, so the rows are not a like-for-like comparison.
 
 | Build | Settings | p50 | p90 |
 | --- | --- | ---: | ---: |

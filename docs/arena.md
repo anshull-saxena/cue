@@ -14,12 +14,12 @@ None of these runs use a release package, and they do not stand in for testing o
 Each row is a single run (`n = 1`) on seed `3141`, 8 × 8 grid, 10 blue targets, first-hit timer (`firstHit: true`). Every run finished **10/10 hits with 0 misses**.
 
 - **SkySteer runs (`eea4470`, `688794c`, `cee6f2e`)**: Arena commit `160c9cd`, Chrome `1504 × 729`, typed Execute, `gpt-6.1-terra`, `fast` tier. Each run used a fresh app process and isolated browser, one Send, and no retries, Resume, approvals, or confirmation panels.
-  - `eea4470` used `low` reasoning effort from source defaults (it predates effort logging, so the log recorded `-`).
+  - `eea4470` used `low` reasoning effort as its source default. It predates effort logging, so its log does not confirm the value.
   - `688794c` is a local experiment build that logged `effort=low` (requested and reported).
   - `cee6f2e` is a local experiment build requesting `effort=none` for real task turns — not the default and not a release build.
-- **Earlier Skydive reference**: Single run from [arena.json](arena.json) (`ChatGPT · Skydive`) on Chrome `1504 × 728`, seed `3141`, with an older Arena build and an unknown speed tier and reasoning effort. Because viewport, Arena build, and tier differ, the four rows are not equal-condition comparisons.
+- **Earlier Skydive reference**: Single run from [arena.json](arena.json) (`ChatGPT · Skydive`) on Chrome `1504 × 728`, seed `3141`, with an older Arena build and an unknown speed tier and reasoning effort. The viewport and Arena build differ and its settings are unknown, so the four rows are not equal-condition comparisons.
 
-All durations below are measured integer milliseconds (`p50` and `p90` use CUA Arena's linear interpolation over the nine post-first-hit reactions, rounded to the nearest millisecond; log timings are exact integer milliseconds).
+All durations are rounded to the nearest millisecond. `p50` and `p90` use CUA Arena's linear interpolation over the nine reactions after the first hit. The Send, Submit and TTFT timings come from the app's log. TTFT is the median time from sending a request to its first output: 11 requests in each Speed Grid run, 15 in Popup Trap and only 1 in Moving form.
 
 | Build | Settings | Misses | p50 | p90 | Grid `arena_ms` | Send → 1st input | Submit → 1st input | Send → last input | TTFT |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

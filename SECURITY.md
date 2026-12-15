@@ -35,6 +35,6 @@ SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial ac
 
 ### Credentials and Data Boundaries
 
-- A pasted OpenAI API key stays in memory for the current launch only. If no key is pasted, SkySteer falls back to `OPENAI_API_KEY` from its launch environment (`Scripts/try.sh` explicitly unsets it). Choosing **Forget Key**, changing the key or model, or quitting ends the session and clears the in-memory copy.
+- A pasted OpenAI API key stays in memory for the current launch only. If no key is pasted, SkySteer falls back to `OPENAI_API_KEY` from its launch environment (`Scripts/try.sh` explicitly unsets it). Changing the key or model ends the session. Changing the model keeps the key. **Forget Key** empties the pasted key field and ends the session, but a key from the launch environment stays available until you quit. SkySteer does not save keys to disk and does not claim to erase them securely from memory.
 - SkySteer has no remote telemetry. Local diagnostics stay in `~/Library/Logs/SkySteer/` and record timings, action names, counts, and fixed reason codes only — never API keys, screenshots, audio, transcripts, or task content.
 - Requests sent to `api.openai.com` (synthetic model checks, connection warm-up, task turns, and Talk) are governed by OpenAI's data policies.

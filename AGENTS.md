@@ -20,10 +20,10 @@ Packaging replaces the bundle in that directory, checks its plist, and verifies 
 SkySteer keeps a single native macOS app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product; `Scripts/package.sh` keeps `--skip-cli` compatibility.
 
 - `Sources/SkySteerApp` owns setup, the menu bar, mode changes, ghost previews, approvals, and task history UI.
-- `Sources/LiveBrain` owns the OpenAI Responses request, its WebSocket and HTTPS fallback, action-line parser, screen and target checks, and input gate. Inspect the assembled request and streamed output when changing model behavior.
-- `Sources/Providers` handles OpenAI model verification, connection warm-up, and OpenAI Realtime speech transcription.
+- `Sources/LiveBrain` owns the OpenAI Responses request, its WebSocket and HTTPS fallback, connection warm-up, action-line parser, screen and target checks, and input gate. Inspect the assembled request and streamed output when changing model behavior.
+- `Sources/Providers` handles OpenAI model verification, the limit on how often a warm-up may be sent, and OpenAI Realtime speech transcription.
 - `Sources/MacDesktop` handles macOS permissions, listen-only takeover monitoring, and real input.
-- `Sources/SkySteerCore` contains shared contracts, policy, and session logic.
+- `Sources/SkySteerCore` contains shared contracts and safety policy.
 - `Tests` mirrors the packages. Use a focused test first, then run the offline gates below. Package with `--skip-cli` for an app smoke check. Packaging does not test the UI.
 
 ```sh
