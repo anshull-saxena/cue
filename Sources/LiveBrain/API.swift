@@ -1,4 +1,5 @@
 import Foundation
+import Providers
 
 public struct LiveOptions: Sendable {
     public var model = "gpt-6.1-terra"
@@ -33,9 +34,13 @@ enum LiveAPI {
         let screen: [String: Any] = ["role": "user", "content": [
             ["type": "input_text", "text": note + "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:"],
             ["type": "input_image", "image_url": frame.dataURL, "detail": "high"]]]
-        return ["model": options.model, "stream": true, "store": false, "instructions": LivePrompt.instructions,
-                "input": history + [words, screen].compactMap { $0 }, "reasoning": ["effort": options.effort],
-                "service_tier": options.tier]
+        var body: [String: Any] = ["model": options.model, "stream": true, "store": false, "instructions": LivePrompt.instructions,
+                                   "input": history + [words, screen].compactMap { $0 }, "reasoning": ["effort": options.effort]]
+        // Check Model has already found out whether this host takes the tier for this model.
+        if !TierMemory.isUnsupported(TierMemory.key(host: URL(string: options.baseURL)?.host, model: options.model)) {
+            body["service_tier"] = options.tier
+        }
+        return body
     }
 
     static func request(options: LiveOptions, key: String, body: [String: Any]) throws -> URLRequest {
@@ -50,7 +55,7 @@ enum LiveAPI {
     }
 
     /// A kept connection can have died unnoticed. Nothing was answered then, so asking once more is safe.
-    static func stream(_ request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
+    static func stream(_ request: URLRequest, session: URLSession = session) async throws -> (URLSession.AsyncBytes, URLResponse) {
         do { return try await session.bytes(for: request) } catch let error as URLError where error.code == .networkConnectionLost {
             return try await session.bytes(for: request)
         }
@@ -72,15 +77,21 @@ enum LiveAPI {
     }
 
     /// Streams one response and hands over each complete line as soon as its newline arrives.
-    static func read(_ request: URLRequest, log: LiveRunLog?, onFirst: @escaping @Sendable () -> Void,
+    static func read(_ request: URLRequest, log: LiveRunLog?, session: URLSession = session, onFirst: @escaping @Sendable () -> Void,
                      onLine: (String) -> Void) async throws {
         log?.write("request_sent")
-        let (bytes, response) = try await stream(request)
+        let (bytes, response) = try await stream(request, session: session)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
-            var body = ""
-            for try await line in bytes.lines where body.count < 2000 { body += line }
-            throw CommandError(message: "HTTP \(status) \(redact(body).prefix(300))")
+            var body = Data()
+            do {
+                for try await byte in bytes {
+                    body.append(byte)
+                    if body.count >= 65_536 { break }
+                }
+            } catch {} // the status alone says enough
+            try Task.checkCancellation()
+            throw ProviderError.from(status: status, headers: headers(response), body: body)
         }
         var assembler = LiveLineAssembler(), first = true
         for try await line in bytes.lines where line.hasPrefix("data:") {
@@ -100,11 +111,16 @@ enum LiveAPI {
                 return
             case "response.failed", "response.incomplete", "error":
                 let error = (response?["error"] ?? event["error"]) as? [String: Any]
-                throw CommandError(message: redact(error?["message"] as? String ?? event["message"] as? String
-                                                   ?? "response did not complete"))
+                throw OpenAIResponsesClient.failure(
+                    code: error?["code"] as? String ?? error?["type"] as? String ?? event["code"] as? String)
             default: break
             }
         }
-        throw CommandError(message: "the stream ended early")
+        throw ProviderError.streamEnded
+    }
+
+    private static func headers(_ response: URLResponse) -> [String: String] {
+        let retry = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after")
+        return retry.map { ["retry-after": $0] } ?? [:]
     }
 }

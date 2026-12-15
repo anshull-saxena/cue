@@ -1,4 +1,5 @@
 import Foundation
+import Providers
 import SkySteerCore
 
 public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sendable () -> Void, (String) -> Void) async throws -> Void
@@ -237,9 +238,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             do {
                 try await task()
             } catch is CancellationError {
-            } catch let error as CommandError { fail(error.message)
-            } catch let error as URLError { fail(redact(error.localizedDescription))
-            } catch { fail("the request failed") }
+            } catch { fail(error) }
             (unfinished, halfHeard, stopRequested) = (pending.last { !$0.final }?.utterance, pending.contains { !$0.heard }, false)
             // Words that came in while the last task was ending start the next one.
             if pending.isEmpty { taskOpen = false } else { wake.continuation.yield() }
@@ -248,9 +247,15 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
     }
 
     /// A failure of the old plan must not end the run that newer words just started.
-    private func fail(_ note: String) {
+    private func fail(_ error: Error) {
         guard pending.isEmpty, !stopRequested else { return }
-        end(run, LabEvent(.failed, run: run, reason: .modelFailed, note: note))
+        let rejection = error as? Rejection
+        end(run, LabEvent(.failed, run: run, reason: rejection ?? .modelFailed, note: rejection?.text ?? Self.failure(error)?.hint))
+    }
+
+    /// The kind of a failed request. Server text never gets past here.
+    private static func failure(_ error: Error) -> ProviderError? {
+        error as? ProviderError ?? (error as? URLError).map { ProviderError.from($0) }
     }
 
     private func replan(_ reason: String) {
@@ -274,7 +279,7 @@ public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sen
             if stopRequested { break }
             let frame: LiveFrame? = if let lookAt { await frames.settled(at: lookAt) }
                 else { frames.latest }
-            guard let frame else { throw CommandError(message: "no screen frame") }
+            guard let frame else { throw Rejection.streamStalled }
             if stopRequested { break }
             // Real input that could not be posted is not worth a request or a screenshot. Posting checks again.
             do { try (executor.sink as? any PreparedInputSink)?.checkListening() } catch {

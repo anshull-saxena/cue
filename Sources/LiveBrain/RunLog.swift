@@ -51,11 +51,6 @@ public final class LiveRunLog: @unchecked Sendable {
     }
 }
 
-/// Server text can quote part of the key, so it is cleaned before it goes anywhere.
-func redact(_ text: String) -> String {
-    text.replacingOccurrences(of: #"(sk-|Bearer )\S+"#, with: "[redacted]", options: .regularExpression)
-}
-
 func tokenFields(_ response: [String: Any]?) -> [String: Any] {
     let usage = response?["usage"] as? [String: Any]
     let details = (usage?["input_tokens_details"] ?? usage?["input_token_details"]) as? [String: Any]

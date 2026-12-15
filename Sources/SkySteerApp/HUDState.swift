@@ -92,7 +92,9 @@ struct HUDState: Equatable {
         case .finished:
             if let previewed { set(.preview, previewed) } else { set(.done, event.note) }
         case .failed:
-            set(.failed, event.reason?.userText ?? event.note)
+            // The note of a failed request names its kind, such as a refused key. It is fixed text, never the server's.
+            let kind = event.reason == .modelFailed ? event.note : nil
+            set(.failed, kind ?? event.reason?.userText ?? event.note)
         }
     }
 

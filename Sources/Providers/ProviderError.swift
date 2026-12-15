@@ -96,7 +96,7 @@ public enum ProviderError: Error, Equatable, Sendable {
 
     /// Maps a non-success HTTP status. The body is only searched for well-known reason codes
     /// and is never copied into the error.
-    static func from(status: Int, headers: [String: String], body: Data) -> ProviderError {
+    package static func from(status: Int, headers: [String: String], body: Data) -> ProviderError {
         let text = String(decoding: body.prefix(65_536), as: UTF8.self)
         switch status {
         case 401: return .unauthorized
@@ -113,6 +113,22 @@ public enum ProviderError: Error, Equatable, Sendable {
         case 500..<600: return .server(status: status)
         default: return .httpStatus(status)
         }
+    }
+}
+
+extension ProviderError {
+    /// What happened and what to do, for the capsule. Fixed text, like `errorDescription`.
+    public var hint: String {
+        let next: String
+        switch self {
+        case .unauthorized: next = "Check the key in Settings."
+        case .forbidden, .modelNotFound: next = "Check the model in Settings."
+        case .quotaExceeded: next = "Check billing with the provider."
+        case .rateLimited(nil), .server, .timeout: next = "Wait a moment, then try again."
+        case .network, .streamEnded: next = "Check your connection, then try again."
+        default: next = ""
+        }
+        return [errorDescription ?? "The model request failed.", next].filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 

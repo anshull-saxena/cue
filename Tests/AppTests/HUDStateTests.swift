@@ -65,6 +65,14 @@ final class HUDStateTests: XCTestCase {
         XCTAssertEqual(hud.run, 5)
     }
 
+    func testFailedRequestNamesItsKind() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.failed, run: 1, reason: .modelFailed, note: ProviderError.unauthorized.hint))
+        XCTAssertEqual(hud.detail, "The provider rejected the API key (401). Check the key in Settings.")
+        hud.apply(LabEvent(.failed, run: 2, reason: .modelFailed))
+        XCTAssertEqual(hud.detail, Rejection.modelFailed.userText)
+    }
+
     func testSupersededStopIsSilent() {
         var hud = HUDState()
         hud.apply(LabEvent(.instruction, run: 2))

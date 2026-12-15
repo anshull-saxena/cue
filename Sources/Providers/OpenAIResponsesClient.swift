@@ -31,7 +31,7 @@ public struct OpenAIResponsesClient: ModelClient {
         self.transport = transport ?? URLSessionTransport.shared(timeout: config.timeout)
     }
 
-    private var tierKey: String { "\(endpoint.host ?? "")|\(config.model)" }
+    private var tierKey: String { TierMemory.key(host: endpoint.host, model: config.model) }
 
     public func stream(_ request: TurnRequest) -> ModelStream {
         makeModelStream { [self] box in
@@ -171,8 +171,11 @@ public struct OpenAIResponsesClient: ModelClient {
         }
     }
 
-    private static func failure(_ f: ServerEvent.Failure?) -> ProviderError {
-        let code = (f?.code ?? f?.type ?? "").lowercased()
+    private static func failure(_ f: ServerEvent.Failure?) -> ProviderError { failure(code: f?.code ?? f?.type) }
+
+    /// Only the server's reason code is looked at, never its message.
+    package static func failure(code: String?) -> ProviderError {
+        let code = (code ?? "").lowercased()
         if code.contains("insufficient_quota") { return .quotaExceeded }
         if code.contains("rate_limit") { return .rateLimited(retryAfter: nil) }
         if code.contains("invalid_api_key") { return .unauthorized }

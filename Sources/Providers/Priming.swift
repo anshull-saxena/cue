@@ -3,23 +3,25 @@ import SkySteerCore
 
 /// Remembers, per host and model, that the server refused `service_tier`, so later requests skip it
 /// instead of paying for a rejected round trip every turn.
-enum TierMemory {
+package enum TierMemory {
     private static let lock = NSLock()
     private static var unsupported: Set<String> = []
 
-    static func markUnsupported(_ key: String) {
+    package static func key(host: String?, model: String) -> String { "\(host ?? "")|\(model)" }
+
+    package static func markUnsupported(_ key: String) {
         lock.lock()
         unsupported.insert(key)
         lock.unlock()
     }
 
-    static func isUnsupported(_ key: String) -> Bool {
+    package static func isUnsupported(_ key: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return unsupported.contains(key)
     }
 
-    static func reset() {
+    package static func reset() {
         lock.lock()
         unsupported = []
         lock.unlock()

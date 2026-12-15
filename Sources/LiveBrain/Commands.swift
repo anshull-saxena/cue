@@ -163,7 +163,7 @@ extension Step {
         } else {
             let words = rest.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
             // done may carry a trailing remark; every other command must match its syntax exactly.
-            guard words.count <= spec.params.count || name == "done" else { 
+            guard words.count <= spec.params.count || name == "done" else {
                 throw CommandError(message: "\(name): too many values", code: CommandError.tooManyValues)
             }
             for (param, word) in zip(spec.params, words) {
