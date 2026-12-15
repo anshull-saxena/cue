@@ -6,9 +6,9 @@ Built by the VoiceCursor team as an independent open-source project, not affilia
 
 [Quickstart](#quickstart) · [Voice and controls](#execute-voice-and-takeover) · [Cost and privacy](#cost-and-privacy) · [Setup help](docs/setup.md) · [Architecture](docs/architecture.md)
 
-![Illustration of SkySteer dropping a click when a warning replaces Export PDF with Replace.](docs/assets/target-check.gif)
+![Illustration of SkySteer previewing Click File in the menu bar over TextEdit with a ghost cursor while the File menu stays closed.](docs/assets/rehearsal-preview.gif)
 
-*Target check illustrated.* You ask SkySteer to export a PDF. A warning appears, putting **Replace** where **Export PDF** used to be. SkySteer checks the window and nearby pixels before clicking. If the target changed, it skips the click and looks again.
+*Rehearsal illustrated with offscreen app components.* Type `Click File in the menu bar.` and SkySteer previews the step with a ghost cursor over **File** without opening the menu.
 
 ## Quickstart
 
@@ -83,6 +83,15 @@ permissions, change security settings, or enable Execute.
 Execute can edit files and send messages. Pausing cannot undo an action already sent to macOS. Stay nearby and review each approval request.
 
 SkySteer blocks recognized password fields, certain apps such as terminals and password managers, and restricted shortcuts. When it detects a risky action such as clicking **Delete**, **Send**, **Buy**, **Pay**, dragging, or clicking System Settings, it may ask for **Allow Once** or **Deny** approval. Missing or non-English labels, misleading instructions on screen, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
+
+<details>
+<summary>How pre-click target checks work (illustrated)</summary>
+
+![Illustration of SkySteer dropping a click when a warning replaces Export PDF with Replace.](docs/assets/target-check.gif)
+
+*Target check illustrated.* If a warning puts **Replace** where **Export PDF** used to be, SkySteer checks the window and nearby pixels before clicking, skips the click, and looks again.
+
+</details>
 
 ## Learn more
 
