@@ -5,7 +5,10 @@ set -euo pipefail
 # Usage:
 #   Scripts/package.sh [--out <dir>] [--open] [--skip-cli]
 # Environment:
-#   CODESIGN_IDENTITY   Signing identity passed to codesign (default: "-" ad-hoc)
+#   CODESIGN_IDENTITY   Signing identity passed to codesign. Defaults to auto-detecting a
+#                       valid "SkySteer Local Development", "Apple Development", or
+#                       "Developer ID Application" certificate (so macOS preserves TCC
+#                       permissions across rebuilds), falling back to "-" (ad-hoc).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist"
@@ -28,7 +31,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '3,8s/^# //p' "$0"
+      sed -n '3,11s/^# //p' "$0"
       exit 0
       ;;
     *)
@@ -135,13 +138,93 @@ if [[ ! -x "${MACOS_DIR}/${BUNDLE_EXEC}" ]]; then
   exit 1
 fi
 
-SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
-echo "[4/5] Signing bundle (identity='${SIGN_IDENTITY}', identifier='${BUNDLE_ID}')..."
-codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+list_signing_candidates() {
+  # Parse `security find-identity -v -p codesigning` from stdin and print
+  # `<tier>\t<sha1>\t<name>` sorted by priority tier then SHA-1 hash.
+  awk '
+    /CSSMERR_/ { next }
+    /^[[:space:]]*[0-9]+\)[[:space:]]+[0-9A-Fa-f]+[[:space:]]+"[^"]+"[[:space:]]*$/ {
+      hash = $2
+      if (length(hash) != 40) { next }
+      first = index($0, "\"")
+      rest = substr($0, first + 1)
+      last = index(rest, "\"")
+      name = substr(rest, 1, last - 1)
+      tier = 0
+      if (name == "SkySteer Local Development") {
+        tier = 1
+      } else if (index(name, "Apple Development:") == 1) {
+        tier = 2
+      } else if (index(name, "Developer ID Application:") == 1) {
+        tier = 3
+      }
+      if (tier > 0) {
+        printf "%d\t%s\t%s\n", tier, hash, name
+      }
+    }
+  ' | LC_ALL=C sort -t $'\t' -k1,1n -k2,2
+}
+
+cert_is_unrevoked() {
+  local target_hash="$1"
+  local tmp_cert
+  tmp_cert="$(mktemp)"
+  security find-certificate -a -Z -p 2>/dev/null | awk -v target="$target_hash" '
+    /^SHA-1 hash:/ { match_h = (toupper($3) == toupper(target)) }
+    match_h && /-----BEGIN CERTIFICATE-----/, /-----END CERTIFICATE-----/ { print }
+  ' > "$tmp_cert"
+  local ok=1
+  if [[ -s "$tmp_cert" ]] && security verify-cert -q -p codeSign -R ocsp -R offline -c "$tmp_cert" >/dev/null 2>&1; then
+    ok=0
+  fi
+  rm -f "$tmp_cert"
+  return "$ok"
+}
+
+SIGN_IDENTITY=""
+SIGN_LABEL=""
+AUTO_DETECTED_SIGNING=0
+
+if [[ -n "${CODESIGN_IDENTITY:-}" && "${CODESIGN_IDENTITY}" != "auto" ]]; then
+  SIGN_IDENTITY="${CODESIGN_IDENTITY}"
+  SIGN_LABEL="${CODESIGN_IDENTITY}"
+else
+  AUTO_DETECTED_SIGNING=1
+  if command -v security >/dev/null 2>&1; then
+    while IFS=$'\t' read -r _tier cand_hash cand_name; do
+      [[ -n "$cand_hash" ]] || continue
+      if cert_is_unrevoked "$cand_hash"; then
+        SIGN_IDENTITY="$cand_hash"
+        SIGN_LABEL="$cand_name"
+        break
+      fi
+    done < <(security find-identity -v -p codesigning 2>/dev/null | list_signing_candidates || true)
+  fi
+  if [[ -z "$SIGN_IDENTITY" ]]; then
+    SIGN_IDENTITY="-"
+    SIGN_LABEL="ad-hoc (-)"
+  fi
+fi
+
+echo "[4/5] Signing bundle (identity='${SIGN_LABEL}', identifier='${BUNDLE_ID}')..."
+if ! codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"; then
+  if [[ "$AUTO_DETECTED_SIGNING" -eq 1 && "$SIGN_IDENTITY" != "-" ]]; then
+    echo "Warning: signing with auto-detected identity '${SIGN_LABEL}' failed; falling back to ad-hoc signing ('-')." >&2
+    SIGN_IDENTITY="-"
+    SIGN_LABEL="ad-hoc (-)"
+    codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+  else
+    exit 1
+  fi
+fi
 
 echo "[5/5] Verifying bundle structure and code signature..."
 codesign --verify --deep --strict "$APP_BUNDLE"
 file "${MACOS_DIR}/${BUNDLE_EXEC}"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  echo "Note: ad-hoc signing changes the app's code hash on every rebuild, so macOS will ask for permissions again."
+  echo "      Use an Apple Development certificate, create a 'SkySteer Local Development' Code Signing certificate in Keychain Access, or set CODESIGN_IDENTITY."
+fi
 
 echo ""
 echo "Package ready: ${APP_BUNDLE}"

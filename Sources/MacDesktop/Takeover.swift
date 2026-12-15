@@ -4,7 +4,6 @@ import SkySteerCore
 
 struct TakeoverDetector {
     private var escape: TimeInterval?
-    private var distance = 0.0
     private var run: Int?
 
     mutating func shouldPause(type: CGEventType, event: CGEvent, marker: Int64, now: TimeInterval,
@@ -12,27 +11,25 @@ struct TakeoverDetector {
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return false }
         if run != ticket {
             run = ticket
-            distance = 0
             escape = nil
         }
         switch type {
         case .keyDown:
             guard event.getIntegerValueField(.keyboardEventKeycode) == 53,
                   event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return false }
+            // Single Esc pauses immediately during a task; while an approval panel is open,
+            // single Esc still lets Deny handle it and a second Esc within 0.6 s triggers takeover.
+            if !confirming {
+                escape = nil
+                return true
+            }
             if let escape, now - escape <= 0.6 {
                 self.escape = nil
                 return true
             }
             escape = now
         case .mouseMoved:
-            if confirming {
-                distance = 0
-                return false
-            }
-            let dx = Double(event.getIntegerValueField(.mouseEventDeltaX))
-            let dy = Double(event.getIntegerValueField(.mouseEventDeltaY))
-            distance += hypot(dx, dy)
-            return distance > 8
+            return false
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             return !(confirming && ownClick)
         case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel:

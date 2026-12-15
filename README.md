@@ -47,7 +47,7 @@ permissions, change security settings, or enable Execute.
 
 In the floating panel choose **Execute… → Turn On Execute**. Grant **Accessibility** and **Input Monitoring** to SkySteer. It asks for one at a time, so choose **Execute…** again after each. Move the mouse once before sending a task so the monitor can see you. Start in a disposable document. To try voice, choose **Talk** and grant **Microphone**. Talk sends microphone audio to OpenAI for transcription. Use **Stop Talking** when finished.
 
-To interrupt, use **Stop**. In Execute, moving the mouse or pressing **Esc twice within 600 ms** can also pause the task. If an approval panel is open, choose **Deny** to refuse. **Resume** resubmits the last task and can repeat steps. Choose **Back to Rehearsal** to return to previews.
+To interrupt, use **Stop**. In Execute, pressing **Esc** or clicking can also pause the task. If an approval panel is open, choose **Deny** (or press **Esc**) to refuse. **Resume** resubmits the last task and can repeat steps. Choose **Back to Rehearsal** to return to previews.
 
 ### See what a task did
 
@@ -55,7 +55,9 @@ Choose **Task History…** from the cursor icon. Each recent task shows its date
 
 ### If a permission looks stuck
 
-Open **System Settings → Privacy & Security**. Check the entry for the SkySteer copy you built. After a rebuild, you may need to remove a stale entry and add that copy again. If macOS requests a restart, quit and reopen SkySteer, then check the permission again.
+Open **System Settings → Privacy & Security**. Check the entry for the SkySteer copy you built. If macOS requests a restart, quit and reopen SkySteer, then check the permission again.
+
+`Scripts/try.sh` and `Scripts/package.sh` automatically sign with a valid **SkySteer Local Development**, **Apple Development**, or **Developer ID Application** certificate in your keychain when available so macOS keeps permissions across rebuilds (override with `CODESIGN_IDENTITY=...`, or pass `CODESIGN_IDENTITY=-` for ad-hoc signing). If you have no Apple Development certificate, create a self-signed Code Signing certificate named `SkySteer Local Development` in **Keychain Access → Certificate Assistant → Create a Certificate…** (Identity Type: Self Signed Root, Certificate Type: Code Signing). When switching from ad-hoc signing to a certificate for the first time, remove the old SkySteer entry in Privacy & Security and grant permissions once more; rebuilds after that keep them.
 
 | Permission | Symptom | What to do |
 | --- | --- | --- |

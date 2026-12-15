@@ -264,7 +264,7 @@ struct HUDView: View {
 
     private var executeQuestion: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Execute sends real clicks and keys to your Mac. Moving the mouse pauses it until you press Resume.")
+            Text("Execute sends real clicks and keys to your Mac. Press Esc or click to pause it until you press Resume.")
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Cancel") { model.executeArmed = false }
