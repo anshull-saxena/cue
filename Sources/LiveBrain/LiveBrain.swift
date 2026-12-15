@@ -22,6 +22,14 @@ public struct Sent: Sendable {
         var sent: Sent?
     }
 
+    /// Filled in by the reader before it ends the stream.
+    private final class ReplyBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var reply: LiveSocket.Chain?, fallback = false
+        var chain: LiveSocket.Chain? { get { lock.withLock { reply } } set { lock.withLock { reply = newValue } } }
+        var fellBack: Bool { get { lock.withLock { fallback } } set { lock.withLock { fallback = newValue } } }
+    }
+
     private enum Piece { case first(Double), line(String, Double) }
 
     /// Replies in a row that held no command before the task stops as unusable.
@@ -39,6 +47,12 @@ public struct Sent: Sendable {
     private var taskCount = 0, taskEnded = true, previewed = false
     private let onEvent: (LabEvent) -> Void
     private let reader: LiveReader
+    /// The session's lasting connection. Nil means HTTPS for every request.
+    private let socket: LiveSocket?
+    /// What the next request may go on from instead of carrying the whole context.
+    private var chain: LiveSocket.Chain?
+    /// The socket could not serve this task, so the rest of it stays on HTTPS.
+    private var socketFailed = false
 
     private var history: [[String: Any]] = []
     private var pending: [Words] = [], told: Set<Int> = []
@@ -60,9 +74,11 @@ public struct Sent: Sendable {
 
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
                 log: LiveRunLog?, confirm: @escaping @Sendable (ConfirmRequest) async -> Bool,
-                onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil) {
+                onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
+                connect: (@Sendable () throws -> any ResponsesChannel)? = nil) {
         (self.options, self.key, self.frames, self.desktop, self.log, self.onEvent)
             = (options, key, frames, desktop, log, onEvent)
+        socket = connect.map { LiveSocket(log: log, connect: $0) }
         self.reader = reader ?? { request, log, first, line in
             try await LiveAPI.read(request, log: log, onFirst: first, onLine: line)
         }
@@ -94,6 +110,7 @@ public struct Sent: Sendable {
 
     public func start() {
         guard loop == nil else { return }
+        socket?.open()
         loop = Task { [weak self] in await self?.runLoop() }
     }
 
@@ -175,6 +192,7 @@ public struct Sent: Sendable {
     /// has used yet are void from here on; the returned ticket belongs to the typed words.
     public func holdForTyping() -> Int {
         let ticket = gate.discardAndHold()
+        socket?.open()
         (unfinished, halfHeard, pending) = (nil, false, [])
         holdForSpeech(ticket: ticket)
         return ticket
@@ -235,7 +253,10 @@ public struct Sent: Sendable {
     public func holdForSpeech(ticket: Int) {
         guard gate.isCurrent(ticket) else { return }
         speaking = true
-        guard taskOpen, !stopRequested else { return }
+        guard taskOpen, !stopRequested else {
+            socket?.open()
+            return
+        }
         taskLog?.write("speech_hold")
         replan("speech")
         running?.cancel()
@@ -268,6 +289,7 @@ public struct Sent: Sendable {
         wake.continuation.finish()
         loop?.cancel()
         readerTask?.cancel()
+        socket?.close()
     }
 
     /// Takes the slow first-request cost with a synthetic image. Runs no command and sends no screen.
@@ -328,6 +350,8 @@ public struct Sent: Sendable {
         emptyReplies = 0
         executor.forgetClick()
         (acted, refusal) = (false, nil)
+        // A task starts from the text of earlier ones, never from their pictures.
+        (chain, socketFailed) = (nil, false)
         history = Array(history.suffix(30))
         var lookAt: Double?, first = true
         for _ in 0..<options.maxTurns {
@@ -398,14 +422,15 @@ public struct Sent: Sendable {
     private func turn(_ frame: LiveFrame) async throws -> (finished: Bool, note: String?, pacing: Pacing, cut: Bool) {
         // While the speaker may still be talking the prompt allows an empty reply; it is not a failure.
         let talking = unfinished != nil
-        let body = LiveAPI.body(options: options, history: history, words: nil, frame: frame, speakerStillTalking: talking)
-        let request = try LiveAPI.request(options: options, key: key, body: body)
+        let request = LiveRequest(options: options, history: history, frame: frame, speakerStillTalking: talking, chain: chain)
+        chain = nil
         let utterance = current.utterance, partialAt = current.partialAt
         let windows = desktop.windows()
         let (pieces, continuation) = AsyncThrowingStream<Piece, Error>.makeStream()
         turnCount += 1
         let log = taskLog?.scoped(["request": turnCount]), read = reader
         requestLog = log
+        let socket = socketFailed ? nil : socket, key = key, box = ReplyBox()
         streaming = true
         let turn = turnCount, run = self.run, started = nowMs()
         emit(LabEvent(.request, run: run, turn: turn, frameID: frame.id))
@@ -413,7 +438,19 @@ public struct Sent: Sendable {
         let readerTask = Task.detached { [weak self] in
             let failure: Error?
             do {
-                try await read(request, log, { continuation.yield(.first(nowMs())) }) { continuation.yield(.line($0, nowMs())) }
+                let first: @Sendable () -> Void = { continuation.yield(.first(nowMs())) }
+                let line: (String) -> Void = { continuation.yield(.line($0, nowMs())) }
+                do {
+                    guard let socket else { throw LiveSocket.Unavailable(reason: "") }
+                    box.chain = try await socket.respond(request, log: log, onFirst: first, onLine: line)
+                } catch let problem as LiveSocket.Unavailable {
+                    if socket != nil {
+                        box.fellBack = true
+                        log?.write("transport_fallback", ["reason": problem.reason])
+                    }
+                    try Task.checkCancellation()
+                    try await read(request.http(key: key), log, first, line)
+                }
                 failure = nil
             } catch {
                 failure = error
@@ -427,7 +464,7 @@ public struct Sent: Sendable {
         defer { readerTask.cancel(); watcher.cancel(); streaming = false }
 
         var said: [String] = [], results: [String] = [], finished = false, note: String?, commands = 0, pacing = Pacing()
-        var lineCount = 0, skipped = 0, invalid: String?
+        var lineCount = 0, skipped = 0, refused = false, invalid: String?
         var lost: Error?
         do { for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, or the screen changed under it, so the rest
@@ -492,6 +529,7 @@ public struct Sent: Sendable {
                                   ms: nowMs() - started, changed: outcome.changed))
                 }
             case .refused(let code, let message, let reason, let changed):
+                refused = true
                 // An interruption by the user is not a failure of the action.
                 if !["superseded", "speaking", "stopped", "cancelled"].contains(code) { refusal = reason }
                 if gate.isCurrent(run) {
@@ -533,6 +571,13 @@ public struct Sent: Sendable {
             emptyReplies = 0
         }
         if !said.isEmpty { history.append(["role": "assistant", "content": said.joined(separator: "\n")]) }
+        if box.fellBack { socketFailed = true }
+        // The next request may carry only what is new if the model's own memory of this turn is exactly what happened:
+        // a whole reply, every line of it run, and no half sentence behind it.
+        if commands > 0, commands == lineCount, !refused, !talking, lost == nil, !cancelled, var next = box.chain, next.lines == lineCount {
+            next.from = history.count
+            chain = next
+        }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
         try Task.checkCancellation()
         if let lost, !finished { throw lost }

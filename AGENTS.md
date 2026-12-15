@@ -18,7 +18,7 @@ Packaging replaces the bundle in that directory, checks its plist and verifies i
 ## When changing code
 
 - `Sources/SkySteerApp` owns setup, the menu bar, mode changes, ghost previews and approvals.
-- `Sources/LiveBrain` in the trial app owns the Responses request, action-line parser, screen checks and input gate. Inspect the assembled request and streamed output when changing model behavior.
+- `Sources/LiveBrain` in the trial app owns the Responses request, its WebSocket and HTTPS fallback, action-line parser, screen checks and input gate. Inspect the assembled request and streamed output when changing model behavior.
 - `Sources/Providers` handles model verification and realtime speech. `Sources/MacDesktop` handles macOS permissions, takeover and real input. `Sources/SkySteerCore` contains shared contracts, policy and session logic.
 - `Tests` mirrors the packages. Use a focused test first, then the offline gates below. Package with `--skip-cli` for an app smoke check. Packaging does not test the UI.
 

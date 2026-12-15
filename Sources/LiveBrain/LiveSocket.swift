@@ -1,0 +1,328 @@
+import Foundation
+import Providers
+
+/// Everything one request is made of. Encoding it, picture included, happens off the main thread.
+struct LiveRequest: @unchecked Sendable {
+    let options: LiveOptions
+    let history: [[String: Any]]
+    let frame: LiveFrame
+    let speakerStillTalking: Bool
+    /// The reply this request goes on from, when nothing happened that the model does not know of.
+    let chain: LiveSocket.Chain?
+
+    /// The whole context over HTTPS.
+    func http(key: String) throws -> URLRequest {
+        try LiveAPI.request(options: options, key: key, body: LiveAPI.body(options: options, history: history, words: nil, frame: frame,
+                                                                           speakerStillTalking: speakerStillTalking))
+    }
+
+    /// One `response.create`. With a chain it carries only what is new since that reply.
+    func message(chain: LiveSocket.Chain?, lane: String) throws -> Data {
+        var body = LiveAPI.body(options: options, history: chain.map { Array(history[$0.from...]) } ?? history, words: nil, frame: frame,
+                                speakerStillTalking: speakerStillTalking)
+        body["stream"] = nil
+        body["type"] = "response.create"
+        body["stream_id"] = lane
+        body["previous_response_id"] = chain?.responseID
+        return try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+    }
+}
+
+/// One WebSocket for a whole session, so a turn does not set up a request from nothing and can send only what is new.
+/// The protocol has no way to cancel a reply. Each request therefore has a lane of its own on the connection, and a
+/// cancelled one is abandoned with its lane: whatever still arrives there goes nowhere.
+/// Nothing is sent here on its own account. Opening the connection is a handshake without content.
+final class LiveSocket: @unchecked Sendable {
+    /// A reply that ended normally, and where the history goes on after it.
+    struct Chain: Equatable, Sendable {
+        let responseID: String, lane: String, link: Int
+        /// Pictures the server holds for this chain.
+        let pictures: Int
+        var from = 0
+        /// Lines in the reply, to compare with what was run.
+        let lines: Int
+    }
+
+    /// The socket cannot serve this request and nothing of a reply has come in, so HTTPS may.
+    struct Unavailable: Error { let reason: String }
+
+    struct Timeouts: Sendable {
+        var handshake = 3000.0, firstEvent = 10_000.0, gap = 60_000.0
+        /// A connection unused for long can be dead without a sign, and the server ends each after an hour.
+        var idle = 240_000.0, age = 3_300_000.0
+    }
+
+    /// Every chained turn adds a picture on the server. After this many the context starts over with the newest one.
+    static let maxPictures = 6
+    private static let maxLanes = 32
+
+    private struct Retry: Error { let reason: String, dropsLink: Bool }
+    private struct Lost: Error {}
+    private struct Silence: Error {}
+    private struct Event: @unchecked Sendable { let fields: [String: Any] }
+    private typealias Inbox = AsyncThrowingStream<Event, Error>.Continuation
+
+    /// One connection. Everything in it is guarded by the lock of its owner.
+    private final class Link: @unchecked Sendable {
+        enum State { case opening, open, closed }
+        let number: Int, channel: any ResponsesChannel, madeAt = nowMs()
+        var state = State.opening, usedAt = nowMs(), requests = 0
+        var lanes = 0, free: [String] = [], inboxes: [String: Inbox] = [:]
+        init(number: Int, channel: any ResponsesChannel) { (self.number, self.channel) = (number, channel) }
+    }
+
+    private let connect: @Sendable () throws -> any ResponsesChannel
+    private let timeouts: Timeouts
+    private let log: LiveRunLog?
+    private let lock = NSLock()
+    private var link: Link?, count = 0, closed = false
+    /// The last handshake failed, so the next one gets little time before HTTPS takes over.
+    private var handshakeFailed = false
+    /// Why this server does not answer on the socket at all. Nothing more is tried on it in this session.
+    private var unusable: String?
+
+    init(timeouts: Timeouts = Timeouts(), log: LiveRunLog? = nil, connect: @escaping @Sendable () throws -> any ResponsesChannel) {
+        (self.timeouts, self.log, self.connect) = (timeouts, log, connect)
+    }
+
+    deinit { link?.channel.close() }
+
+    // MARK: Connection
+
+    /// Makes sure a connection is there or on its way.
+    func open() {
+        let (old, new): (Link?, Link?) = lock.withLock {
+            guard !closed, unusable == nil else { return (nil, nil) }
+            var old: Link?
+            if let link {
+                let now = nowMs(), isStale = now - link.usedAt > timeouts.idle || now - link.madeAt > timeouts.age
+                guard isStale, link.inboxes.isEmpty else { return (nil, nil) }
+                old = link
+            }
+            count += 1
+            link = (try? connect()).map { Link(number: count, channel: $0) }
+            return (old, link)
+        }
+        if let old { lose(old) }
+        guard let new else { return }
+        Task.detached { [weak self, log] in
+            do {
+                try await new.channel.opened()
+                self?.markOpen(new)
+                log?.write("socket_opened", ["connect_ms": nowMs() - new.madeAt])
+                while true {
+                    let text = try await new.channel.receive()
+                    guard let self else { return new.channel.close() }
+                    self.route(text, new)
+                }
+            } catch { self?.lose(new) }
+        }
+    }
+
+    /// Ends the connection for good. Replies still under way end with it.
+    func close() {
+        let old = lock.withLock { () -> Link? in
+            closed = true
+            return link
+        }
+        if let old { lose(old) }
+    }
+
+    private func markOpen(_ link: Link) {
+        lock.withLock {
+            guard link.state == .opening else { return }
+            (link.state, handshakeFailed) = (.open, false)
+        }
+    }
+
+    private func giveUp(_ reason: String) -> Unavailable {
+        lock.withLock { unusable = reason }
+        return Unavailable(reason: reason)
+    }
+
+    private func lose(_ link: Link) {
+        let inboxes = lock.withLock { () -> [Inbox] in
+            if link.state == .opening { handshakeFailed = true }
+            link.state = .closed
+            if self.link === link { self.link = nil }
+            defer { link.inboxes = [:] }
+            return Array(link.inboxes.values)
+        }
+        link.channel.close()
+        inboxes.forEach { $0.finish(throwing: Lost()) }
+    }
+
+    private func route(_ text: String, _ link: Link) {
+        guard let fields = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let type = fields["type"] as? String else { return }
+        let isLast = ["response.completed", "response.failed", "response.incomplete", "error"].contains(type)
+        let targets = lock.withLock { () -> [Inbox] in
+            link.usedAt = nowMs()
+            guard let lane = fields["stream_id"] as? String else {
+                // An error about the connection itself, or a server that names no lanes while only one is in use.
+                return type == "error" || link.lanes - link.free.count == 1 ? Array(link.inboxes.values) : []
+            }
+            // Nothing follows on this lane, so also an abandoned one can be used again.
+            if isLast, !link.free.contains(lane) { link.free.append(lane) }
+            return link.inboxes[lane].map { [$0] } ?? []
+        }
+        targets.forEach { $0.yield(Event(fields: fields)) }
+    }
+
+    // MARK: Requests
+
+    /// Sends one request and hands over each complete line as it arrives. Returns what the next request may go on from.
+    /// Sends again only while nothing of a reply has come in, and at most once for each reason.
+    func respond(_ request: LiveRequest, log: LiveRunLog?, onFirst: () -> Void, onLine: (String) -> Void) async throws -> Chain? {
+        var tried: Set<String> = [], chain = request.chain
+        while true {
+            let began = nowMs()
+            let link = try await ready()
+            if chain?.link != link.number { chain = nil }
+            guard let lane = takeLane(on: link, chain?.lane) else {
+                lose(link)
+                continue
+            }
+            do {
+                return try await exchange(request, chain, lane, link, connectMs: nowMs() - began, log: log, onFirst: onFirst, onLine: onLine)
+            } catch let retry as Retry {
+                if retry.dropsLink { lose(link) }
+                guard tried.insert(retry.reason).inserted else { throw Unavailable(reason: retry.reason) }
+                chain = nil
+                log?.write("request_retried", ["reason": retry.reason])
+            }
+        }
+    }
+
+    private func ready() async throws -> Link {
+        open()
+        let (current, isClosed, reason, hurry) = lock.withLock { (link, closed, unusable, handshakeFailed) }
+        guard let link = current else {
+            if isClosed { throw CancellationError() }
+            throw Unavailable(reason: reason ?? "handshake")
+        }
+        let deadline = nowMs() + (hurry ? min(300, timeouts.handshake) : timeouts.handshake)
+        while true {
+            switch lock.withLock({ link.state }) {
+            case .open: return link
+            case .closed:
+                if lock.withLock({ closed }) { throw CancellationError() }
+                throw Unavailable(reason: "handshake")
+            case .opening:
+                guard nowMs() < deadline else {
+                    lose(link)
+                    throw Unavailable(reason: "handshake")
+                }
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+    }
+
+    private func takeLane(on link: Link, _ wanted: String?) -> String? {
+        lock.withLock {
+            if let lane = wanted ?? link.free.last {
+                link.free.removeAll { $0 == lane }
+                return lane
+            }
+            guard link.lanes < Self.maxLanes else { return nil }
+            link.lanes += 1
+            return "lane-\(link.lanes)"
+        }
+    }
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last = nowMs(), any = false
+        func touch() { lock.withLock { (last, any) = (nowMs(), true) } }
+        var state: (last: Double, any: Bool) { lock.withLock { (last, any) } }
+    }
+
+    private func exchange(_ request: LiveRequest, _ chain: Chain?, _ lane: String, _ link: Link, connectMs: Double, log: LiveRunLog?,
+                          onFirst: () -> Void, onLine: (String) -> Void) async throws -> Chain? {
+        let encoding = nowMs()
+        let message = try request.message(chain: chain, lane: lane)
+        let encoded = nowMs()
+        let (events, inbox) = AsyncThrowingStream<Event, Error>.makeStream()
+        let reused: Bool? = lock.withLock {
+            guard link.state == .open, !Task.isCancelled else {
+                link.free.append(lane)
+                return nil
+            }
+            link.inboxes[lane] = inbox
+            (link.requests, link.usedAt) = (link.requests + 1, encoded)
+            return link.requests > 1
+        }
+        guard let reused else {
+            try Task.checkCancellation()
+            throw Retry(reason: "connection_lost", dropsLink: true)
+        }
+        // From here on nothing that comes in late on this lane reaches anyone.
+        defer { lock.withLock { link.inboxes[lane] = nil } }
+        log?.write("request_sent", ["transport": "ws", "reused": reused, "chained": chain != nil, "connect_ms": connectMs,
+                                    "encode_ms": encoded - encoding, "body_bytes": message.count])
+        // Sending cannot be cancelled, so it must not hold up a correction.
+        Task.detached { [weak self] in
+            do {
+                try await link.channel.send(String(decoding: message, as: UTF8.self))
+                log?.write("request_uploaded")
+            } catch { self?.lose(link) }
+        }
+        let clock = Clock(), timeouts = timeouts
+        let watchdog = Task.detached {
+            while !Task.isCancelled {
+                let (last, any) = clock.state, left = last + (any ? timeouts.gap : timeouts.firstEvent) - nowMs()
+                guard left > 0 else { return inbox.finish(throwing: Silence()) }
+                try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000))
+            }
+        }
+        defer { watchdog.cancel() }
+
+        var reply = LiveReply()
+        do {
+            for try await event in events {
+                clock.touch()
+                try Task.checkCancellation()
+                if !reply.hasOutput, let problem = Self.problem(event.fields, request.options) {
+                    throw (problem as? Unavailable).map { giveUp($0.reason) } ?? problem
+                }
+                guard try reply.take(event.fields, log: log, onFirst: onFirst, onLine: onLine) else { continue }
+                let pictures = (chain?.pictures ?? 0) + 1
+                guard let id = reply.id, pictures < Self.maxPictures else { return nil }
+                return Chain(responseID: id, lane: lane, link: link.number, pictures: pictures, lines: reply.lines)
+            }
+        } catch is Lost {
+            try Task.checkCancellation()
+            if lock.withLock({ closed }) { throw CancellationError() }
+            throw reply.hasOutput ? ProviderError.streamEnded : Retry(reason: "connection_lost", dropsLink: true)
+        } catch is Silence {
+            lose(link)
+            throw reply.hasOutput ? ProviderError.timeout : giveUp("no_answer")
+        }
+        try Task.checkCancellation()
+        throw ProviderError.streamEnded
+    }
+
+    /// What to do about an error that came instead of a reply. Only codes are looked at; no server text is kept.
+    private static func problem(_ event: [String: Any], _ options: LiveOptions) -> Error? {
+        let type = event["type"] as? String
+        guard type == "error" || type == "response.failed" else { return nil }
+        let error = ((event["response"] as? [String: Any])?["error"] ?? event["error"]) as? [String: Any]
+        let code = error?["code"] as? String ?? error?["type"] as? String ?? event["code"] as? String
+        switch code {
+        case "previous_response_not_found": return Retry(reason: "chain_missing", dropsLink: false)
+        case "websocket_connection_limit_reached", "websocket_stream_limit_reached", "invalid_stream_id":
+            return Retry(reason: "connection_limit", dropsLink: true)
+        default: break
+        }
+        guard let status = (event["status"] as? NSNumber)?.intValue, status >= 400 else { return OpenAIResponsesClient.failure(code: code) }
+        let body = error.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
+        let tier = TierMemory.key(host: URL(string: options.baseURL)?.host, model: options.model)
+        if status == 400, !TierMemory.isUnsupported(tier), String(decoding: body, as: UTF8.self).contains("service_tier") {
+            TierMemory.markUnsupported(tier)
+            return Retry(reason: "tier_refused", dropsLink: false)
+        }
+        // A request the socket will not take may still be fine over HTTPS, and if not, that names the reason.
+        if [400, 404, 405, 426].contains(status) { return Unavailable(reason: "not_supported") }
+        return ProviderError.from(status: status, headers: [:], body: body)
+    }
+}

@@ -67,12 +67,12 @@ If **Check Model** fails, check billing, model access and the key in the app. Th
 
 Suppose you say “Export this report as a PDF.” The model sees **Export PDF**, but a warning puts **Replace** under the same coordinates before the reply arrives. SkySteer compares the window at those coordinates and the pixels around the proposed click with what the model saw. If the window changes or enough pixels differ, it drops the click and the rest of that response. The next turn can look again.
 
-SkySteer reads complete action lines as they arrive from the OpenAI Responses API. It can start checking one action while the model is still writing the next. The app is native Swift, built with Apple frameworks and no third-party Swift packages.
+SkySteer reads complete action lines as they arrive from the OpenAI Responses API. Turns of one task share a WebSocket and send only what is new. If it is unavailable, SkySteer uses HTTPS. It can start checking one action while the model is still writing the next. The app is native Swift, built with Apple frameworks and no third-party Swift packages.
 
 ## What leaves your Mac
 
 - **Setup** uses your key to authenticate with `api.openai.com`. The model check and connection warm-up use synthetic images. Requests can cost money before the first task. The app keeps a pasted key in memory. Choosing **Forget Key**, or changing the key or model, ends the session at once. Quitting clears the in-memory copy.
-- **Rehearsal and Execute** capture the main display continuously on your Mac during a session. Each planning turn sends OpenAI one screenshot, task text and recent context, including earlier commands and results. Visible notifications and windows behind the active app can appear in that image. Hide sensitive content before starting.
+- **Rehearsal and Execute** capture the main display continuously on your Mac during a session. A session keeps one connection to OpenAI open, and nothing is sent on it between tasks. Each planning turn sends OpenAI one screenshot, task text and recent context, including earlier commands and results. Visible notifications and windows behind the active app can appear in that image. Hide sensitive content before starting.
 - **Talk** sends microphone audio to OpenAI for realtime transcription. Listening can continue across instructions. Use **Stop Talking** or end the session. Typed tasks need no microphone.
 - **Diagnostics** stay in `~/Library/Logs/SkySteer/` and are never uploaded. They hold timings, action names, counts and fixed reason codes, not your words, typed text, screenshots or keys. OpenAI's data policies apply to requests.
 

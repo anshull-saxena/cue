@@ -194,7 +194,7 @@ enum TraceText {
         func add(_ event: TraceEvent, _ text: String, at ms: Double? = nil) { lines.append(Line(ms: ms ?? event.ms, text: text)) }
         for event in task.events {
             let verb = event.word("name").map(name) ?? "command", reason = event.word("reason").map(name) ?? "unknown reason"
-            if event.name == "request_sent" {
+            if event.name == "request_sent", event.number("request").map({ numbers[$0] == nil }) ?? true {
                 count += 1
                 numbers[event.number("request") ?? Double(count)] = count
             }
@@ -214,6 +214,8 @@ enum TraceText {
             case "request_sent":
                 sentAt[key] = event.ms
                 add(event, "\(request) sent")
+            case "request_retried": add(event, "\(request) had to be sent again: \(reason)")
+            case "transport_fallback": add(event, "\(request) goes over HTTPS instead: \(reason)")
             case "first_output": add(event, "\(request): first output" + (sentAt[key].map { " after " + seconds(event.ms - $0) } ?? ""))
             case "response_done": add(event, "\(request) complete")
             case "request_failed": add(event, "\(request) failed: \(event.word("failure").map(name) ?? "unknown reason")")

@@ -1,0 +1,474 @@
+import CoreGraphics
+import Providers
+import XCTest
+import SkySteerCore
+@testable import LiveBrain
+
+/// The lasting connection, against a made-up server in this process. Nothing here opens a socket or needs a key.
+@MainActor final class SocketTests: XCTestCase {
+    private var server: FakeServer!, folder = ""
+    private let events = Collector(), sink = RecordingSink(), desktop = FakeDesktop(), https = Counter()
+    private let frames = FakeFrames(makeFrame(id: 1, signature: calm))
+    private static let calm = [UInt8](repeating: 100, count: 2560)
+    private static let changed = [UInt8](repeating: 200, count: 40) + calm.dropFirst(40)
+
+    override func setUp() async throws {
+        TierMemory.reset()
+        server = FakeServer()
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("socket-\(UUID().uuidString)").path
+    }
+
+    override func tearDown() async throws {
+        TierMemory.reset()
+        try? FileManager.default.removeItem(atPath: folder)
+    }
+
+    private func start(_ reply: @escaping FakeServer.Reply) throws -> LiveBrain {
+        server.reply = reply
+        let (server, events, https) = (server!, events, https)
+        let brain = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: sink, log: try LiveRunLog(folder: folder),
+                              confirm: { _ in false }, onEvent: { events.add($0) }, reader: { _, _, first, line in
+            _ = https.next()
+            first()
+            line("done")
+        }, connect: { try server.connect() })
+        brain.start()
+        return brain
+    }
+
+    private func run(_ brain: LiveBrain, _ text: String, line: UInt = #line) async {
+        let before = events.events.count
+        brain.submit(text)
+        let ok = await waitUntil(5) {
+            self.events.events.dropFirst(before).contains { [.finished, .failed, .stopped].contains($0.kind) } && !brain.isTaskOpen
+        }
+        XCTAssertTrue(ok, line: line)
+    }
+
+    private func logged(_ event: String) throws -> [TraceEvent] {
+        TraceHistory.load(folder: folder).reversed().flatMap(\.events).filter { $0.name == event }
+    }
+
+    // MARK: Going on from the last reply
+
+    func testTheSecondTurnSendsOnlyWhatIsNew() async throws {
+        let brain = try start { request, _ in request.answer(request.number == 1 ? ["click 100 60", "key cmd+s"] : ["done"]) }
+        _ = await waitUntil { self.server.opened == 1 }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(server.requests.count, 0, "an open connection sends nothing by itself")
+        await run(brain, "Save the report")
+
+        let (first, second) = (server.requests[0], server.requests[1])
+        XCTAssertEqual(first.body["type"] as? String, "response.create")
+        XCTAssertEqual(first.body["store"] as? Bool, false)
+        XCTAssertEqual(first.body["model"] as? String, "gpt-6.1-terra")
+        XCTAssertEqual(first.body["service_tier"] as? String, "fast")
+        XCTAssertEqual((first.body["reasoning"] as? [String: String])?["effort"], "low")
+        for key in ["stream", "background", "previous_response_id"] { XCTAssertNil(first.body[key], key) }
+        XCTAssertTrue(first.text.contains("Instruction: Save the report"))
+
+        XCTAssertEqual(second.body["previous_response_id"] as? String, "resp-1")
+        XCTAssertEqual(second.lane, first.lane)
+        XCTAssertEqual(second.text, "Results:\nclick: ok\nkey: ok")
+        XCTAssertEqual(second.pictures, 1)
+        XCTAssertNotNil(second.body["instructions"], "they do not carry over")
+        XCTAssertEqual(server.opened, 1)
+
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(server.requests.count, 2, "no picture leaves once the task is over")
+        let sent = try logged("request_sent")
+        XCTAssertEqual(sent.map { $0.word("transport") }, ["ws", "ws"])
+        XCTAssertEqual(sent.map { $0.flag("reused") }, [false, true])
+        XCTAssertEqual(sent.map { $0.flag("chained") }, [false, true])
+        XCTAssertEqual(try logged("response_done").map { $0.word("tier") }, ["fast", "fast"])
+        XCTAssertEqual(try logged("response_done").first?.number("cached_tokens"), 64)
+        let text = try String(contentsOfFile: folder + "/" + FileManager.default.contentsOfDirectory(atPath: folder)[0], encoding: .utf8)
+        for secret in ["resp-", "lane-", "Save the report"] { XCTAssertFalse(text.contains(secret), secret) }
+        XCTAssertTrue(text.contains("socket_opened"))
+    }
+
+    func testANewTaskCarriesTextButNoChainAndNoOldPicture() async throws {
+        let brain = try start { request, _ in request.answer(request.number == 1 ? ["click 100 60"] : ["done"]) }
+        await run(brain, "Open the report")
+        await run(brain, "Close it")
+        let third = server.requests[2]
+        XCTAssertNil(third.body["previous_response_id"])
+        XCTAssertTrue(third.text.contains("Instruction: Open the report") && third.text.contains("Instruction: Close it"))
+        XCTAssertEqual(third.pictures, 1)
+        XCTAssertEqual(server.opened, 1)
+    }
+
+    func testARefusedStepSendsTheWholeContextOnTheSameConnection() async throws {
+        let brain = try start { request, _ in request.answer(request.number == 1 ? ["click 500 60", "click 20 20"] : ["done"]) }
+        await run(brain, "Open the report")
+        let second = server.requests[1]
+        XCTAssertNil(second.body["previous_response_id"], "the model believes in a second click that never ran")
+        XCTAssertTrue(second.text.contains("Instruction: Open the report") && second.text.contains("click: not done"))
+        XCTAssertEqual(server.opened, 1)
+    }
+
+    func testPicturesDoNotPileUpOnTheServer() async throws {
+        let brain = try start { request, _ in request.answer(request.number < 15 ? ["click 100 60"] : ["done"]) }
+        await run(brain, "Click it many times")
+        var held = 0, most = 0
+        for request in server.requests {
+            held = request.body["previous_response_id"] == nil ? 1 : held + 1
+            most = max(most, held)
+            XCTAssertEqual(request.pictures, 1)
+        }
+        XCTAssertEqual(most, LiveSocket.maxPictures)
+        XCTAssertEqual(server.requests.count, 15)
+    }
+
+    // MARK: Corrections, takeover, a changed screen
+
+    func testACorrectionAbandonsTheOldReplyAndItsLateLines() async throws {
+        let brain = try start { request, _ in
+            guard request.number == 1 else { return request.answer(["click 40 20", "done"]) }
+            request.begin()
+            request.say("click 100 60\n")
+        }
+        brain.submit("Open the report")
+        _ = await waitUntil { self.sink.actions.count == 1 }
+        brain.submit("No, the other one")
+        _ = await waitUntil { self.server.requests.count == 2 }
+        server.requests[0].say("click 100 60\nclick 100 60\n")
+        server.requests[0].end()
+        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1), .click(CGPoint(x: 40, y: 20), count: 1)])
+        let second = server.requests[1]
+        XCTAssertNil(second.body["previous_response_id"])
+        XCTAssertNotEqual(second.lane, server.requests[0].lane, "the old reply would hold up its own lane")
+        XCTAssertTrue(second.text.contains("click: ok") && second.text.contains("No, the other one"))
+        XCTAssertEqual(server.opened, 1)
+    }
+
+    func testTakeoverEndsItAndNothingLateRuns() async throws {
+        let brain = try start { request, _ in
+            request.begin()
+            request.say("click 100 60\n")
+        }
+        brain.submit("Open the report")
+        _ = await waitUntil { self.sink.actions.count == 1 }
+        let ticket = brain.gate.advance(stop: true)
+        server.requests[0].say("click 100 60\n")
+        brain.stopTask(.takeover, advance: false, ticket: ticket)
+        server.requests[0].say("click 100 60\n")
+        server.requests[0].end()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(server.requests.count, 1)
+        XCTAssertFalse(brain.isTaskOpen)
+    }
+
+    func testAChangedScreenStartsOverWithTheWholeContext() async throws {
+        let brain = try start { request, _ in
+            if request.number == 1 { request.begin() } else { request.answer(["done"]) }
+        }
+        brain.submit("Open the report")
+        _ = await waitUntil { self.server.requests.count == 1 }
+        frames.latest = makeFrame(id: 2, signature: Self.changed)
+        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        XCTAssertEqual(server.requests.count, 2)
+        XCTAssertNil(server.requests[1].body["previous_response_id"])
+        XCTAssertEqual(try logged("stream_cancelled").map { $0.word("reason") }, ["screen"])
+    }
+
+    func testASlowUploadDoesNotHoldUpACorrectionOrTheMainThread() async throws {
+        server.uploadMs = 600
+        let brain = try start { request, _ in request.answer(["done"]) }
+        brain.submit("Open the report")
+        _ = await waitUntil { self.events.kinds().contains(.request) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let corrected = nowMs()
+        brain.submit("No, the other one")
+        _ = await waitUntil { self.events.kinds().filter { $0 == .request }.count == 2 }
+        XCTAssertLessThan(nowMs() - corrected, 200)
+        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        XCTAssertFalse(server.sentOnMainThread)
+    }
+
+    // MARK: Trouble
+
+    func testAForgottenReplyIsReplacedByTheWholeContextOnce() async throws {
+        let brain = try start { request, _ in
+            switch request.number {
+            case 1: request.answer(["click 100 60"])
+            case 2: request.fail(400, "previous_response_not_found")
+            default: request.answer(["done"])
+            }
+        }
+        await run(brain, "Open the report")
+        XCTAssertEqual(server.requests.count, 3)
+        XCTAssertNil(server.requests[2].body["previous_response_id"])
+        XCTAssertTrue(server.requests[2].text.contains("Instruction: Open the report") && server.requests[2].text.contains("click: ok"))
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(server.opened, 1)
+        XCTAssertEqual(try logged("request_retried").map { $0.word("reason") }, ["chain_missing"])
+    }
+
+    func testAConnectionLostBeforeAnyOutputIsReplacedOnce() async throws {
+        let brain = try start { request, server in
+            if request.number == 2 { server.drop() } else { request.answer(request.number == 1 ? ["click 100 60"] : ["done"]) }
+        }
+        await run(brain, "Open the report")
+        XCTAssertEqual(server.opened, 2)
+        XCTAssertNil(server.requests[2].body["previous_response_id"], "the new connection knows nothing")
+        XCTAssertTrue(server.requests[2].text.contains("click: ok"))
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(https.count, 0)
+    }
+
+    func testAConnectionLostAfterAnActionIsNeverSentAgain() async throws {
+        let brain = try start { request, server in
+            guard request.number == 1 else { return request.answer(["done"]) }
+            request.begin()
+            request.say("click 100 60\n")
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) { server.drop() }
+        }
+        await run(brain, "Open the report")
+        XCTAssertEqual(events.events.last?.kind, .failed)
+        XCTAssertEqual(events.events.last?.note, ProviderError.streamEnded.hint)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(server.requests.count, 1)
+        XCTAssertEqual(https.count, 0)
+        await run(brain, "Go on")
+        XCTAssertTrue(server.requests[1].text.contains("click: ok"))
+        XCTAssertNil(server.requests[1].body["previous_response_id"])
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    func testAFailedHandshakeUsesHTTPSAndSaysSo() async throws {
+        server.refuses = true
+        let brain = try start { request, _ in request.answer(["done"]) }
+        await run(brain, "Open the report")
+        XCTAssertEqual(https.count, 1)
+        XCTAssertEqual(events.events.last?.kind, .finished)
+        XCTAssertEqual(try logged("transport_fallback").map { $0.word("reason") }, ["handshake"])
+        // The next task gives the socket another chance.
+        server.refuses = false
+        await run(brain, "Close it")
+        XCTAssertEqual(server.requests.count, 1)
+        XCTAssertEqual(https.count, 1)
+    }
+
+    func testErrorsKeepTheirMeaning() async throws {
+        let cases: [(Int, String, String)] = [(401, "invalid_api_key", "unauthorized"), (429, "rate_limit_exceeded", "rate_limited"),
+                                              (429, "insufficient_quota", "quota_exceeded"), (503, "server_error", "server_error")]
+        for (status, code, failure) in cases {
+            server = FakeServer()
+            let brain = try start { request, _ in request.fail(status, code) }
+            await run(brain, "Open the report")
+            XCTAssertEqual(server.requests.count, 1, code)
+            XCTAssertEqual(events.events.last?.kind, .failed)
+            XCTAssertFalse(events.events.last?.note?.contains("SECRET") == true)
+            XCTAssertEqual(TraceHistory.load(folder: folder).first?.failure, failure)
+            brain.shutdown()
+            try FileManager.default.removeItem(atPath: folder)
+        }
+        XCTAssertEqual(https.count, 0)
+    }
+
+    func testARefusedTierIsLeftOutFromThenOn() async throws {
+        let brain = try start { request, _ in
+            if request.body["service_tier"] != nil { request.fail(400, "unsupported_value", param: "service_tier") } else { request.answer(["done"]) }
+        }
+        await run(brain, "Open the report")
+        await run(brain, "Close it")
+        XCTAssertEqual(server.requests.map { $0.body["service_tier"] != nil }, [true, false, false])
+        XCTAssertEqual(https.count, 0)
+    }
+
+    func testEndingTheSessionClosesTheConnectionAtOnce() async throws {
+        let brain = try start { request, _ in
+            request.begin()
+            request.say("click 100 60\n")
+        }
+        brain.submit("Open the report")
+        _ = await waitUntil { self.sink.actions.count == 1 }
+        brain.shutdown()
+        XCTAssertEqual(server.openNow, 0)
+        server.requests[0].say("click 100 60\n")
+        brain.submit("Again")
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(server.opened, 1, "a closed session never connects again")
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(https.count, 0)
+    }
+
+    // MARK: The connection alone
+
+    private func request(_ options: LiveOptions = LiveOptions()) -> LiveRequest {
+        LiveRequest(options: options, history: [["role": "user", "content": "Instruction: x"]], frame: makeFrame(id: 1), speakerStillTalking: false, chain: nil)
+    }
+
+    private func socket(_ change: (inout LiveSocket.Timeouts) -> Void = { _ in }) -> LiveSocket {
+        var timeouts = LiveSocket.Timeouts()
+        change(&timeouts)
+        let server = server!
+        return LiveSocket(timeouts: timeouts) { try server.connect() }
+    }
+
+    func testSilenceEndsInHTTPSBeforeOutputAndInAFailureAfterIt() async {
+        server.reply = { _, _ in }
+        do {
+            _ = try await socket { $0.firstEvent = 60 }.respond(request(), log: nil, onFirst: {}, onLine: { _ in })
+            XCTFail("Expected no answer")
+        } catch { XCTAssertEqual((error as? LiveSocket.Unavailable)?.reason, "no_answer") }
+        server.reply = { request, _ in request.begin(); request.say("click 1 1\n") }
+        do {
+            _ = try await socket { ($0.firstEvent, $0.gap) = (60, 60) }.respond(request(), log: nil, onFirst: {}, onLine: { _ in })
+            XCTFail("Expected a timeout")
+        } catch { XCTAssertEqual(error as? ProviderError, .timeout) }
+    }
+
+    func testAHandshakeThatHangsIsGivenUpAndHurriedTheNextTime() async {
+        server.hangs = true
+        let socket = socket { $0.handshake = 400 }
+        for limit in [400.0, 300.0] {
+            let start = nowMs()
+            do { _ = try await socket.respond(request(), log: nil, onFirst: {}, onLine: { _ in }); XCTFail("Expected no connection") } catch {
+                XCTAssertEqual((error as? LiveSocket.Unavailable)?.reason, "handshake")
+            }
+            XCTAssertGreaterThanOrEqual(nowMs() - start, limit)
+            XCTAssertLessThan(nowMs() - start, limit + 90)
+        }
+    }
+
+    func testLanesOfAbandonedRepliesComeBackWhenTheyEnd() async {
+        server.reply = { request, _ in request.begin() }
+        let socket = socket()
+        for round in 1...50 {
+            let task = Task { try await socket.respond(self.request(), log: nil, onFirst: {}, onLine: { _ in XCTFail("late line") }) }
+            _ = await waitUntil { self.server.requests.count == round }
+            task.cancel()
+            _ = await task.result
+            server.requests[round - 1].say("click 1 1\n")
+            server.requests[round - 1].end()
+        }
+        XCTAssertEqual(server.opened, 1)
+        XCTAssertLessThanOrEqual(Set(server.requests.map(\.lane)).count, 3)
+    }
+
+    func testRepliesThatNeverEndCostANewConnectionNotAStall() async {
+        server.reply = { request, _ in request.begin() }
+        let socket = socket()
+        for round in 1...33 {
+            let task = Task { try await socket.respond(self.request(), log: nil, onFirst: {}, onLine: { _ in }) }
+            _ = await waitUntil { self.server.requests.count == round }
+            task.cancel()
+            _ = await task.result
+        }
+        XCTAssertEqual(server.requests.count, 33)
+        XCTAssertEqual(server.opened, 2)
+    }
+
+    func testAnOldConnectionIsReplacedBetweenTasks() async {
+        let socket = socket { $0.idle = 50 }
+        socket.open()
+        _ = await waitUntil { self.server.opened == 1 }
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        socket.open()
+        _ = await waitUntil { self.server.opened == 2 }
+        XCTAssertEqual(server.openNow, 1)
+        socket.close()
+        XCTAssertEqual(server.openNow, 0)
+    }
+}
+
+// MARK: A server in memory
+
+final class FakeServer: @unchecked Sendable {
+    typealias Reply = @Sendable (Request, FakeServer) -> Void
+
+    struct Request: @unchecked Sendable {
+        let number: Int, body: [String: Any]
+        fileprivate let channel: Channel
+        var lane: String { body["stream_id"] as? String ?? "" }
+        private var input: [[String: Any]] { body["input"] as? [[String: Any]] ?? [] }
+        var text: String { input.compactMap { $0["content"] as? String }.joined(separator: "\n") }
+        var pictures: Int {
+            input.flatMap { $0["content"] as? [[String: Any]] ?? [] }.filter { $0["type"] as? String == "input_image" }.count
+        }
+
+        private func push(_ event: [String: Any]) {
+            channel.push(event.merging(["stream_id": lane]) { $1 })
+        }
+        func begin() { push(["type": "response.created", "response": ["id": "resp-\(number)"]]) }
+        func say(_ text: String) { push(["type": "response.output_text.delta", "delta": text]) }
+        func end() {
+            push(["type": "response.completed", "response": [
+                "id": "resp-\(number)", "service_tier": "fast",
+                "usage": ["input_tokens": 100, "output_tokens": 5, "input_tokens_details": ["cached_tokens": 64]]] as [String: Any]])
+        }
+        func answer(_ lines: [String]) {
+            begin()
+            say(lines.joined(separator: "\n"))
+            end()
+        }
+        func fail(_ status: Int, _ code: String, param: String = "") {
+            push(["type": "error", "status": status, "error": ["code": code, "message": "SECRET", "param": param]])
+        }
+    }
+
+    final class Channel: ResponsesChannel, @unchecked Sendable {
+        private let server: FakeServer
+        private let stream: AsyncThrowingStream<String, Error>, input: AsyncThrowingStream<String, Error>.Continuation
+        fileprivate init(server: FakeServer) {
+            self.server = server
+            (stream, input) = AsyncThrowingStream<String, Error>.makeStream()
+        }
+        func opened() async throws {
+            if server.refuses { throw ProviderError.network }
+            while server.hangs, !server.isClosed(self) { try await Task.sleep(nanoseconds: 5_000_000) }
+            if server.hangs { throw ProviderError.cancelled }
+            server.didOpen(self)
+        }
+        func send(_ text: String) async throws {
+            if server.uploadMs > 0 { try await Task.sleep(nanoseconds: server.uploadMs * 1_000_000) }
+            server.receive(text, on: self)
+        }
+        func receive() async throws -> String {
+            for try await text in stream { return text }
+            throw URLError(.networkConnectionLost)
+        }
+        func push(_ event: [String: Any]) {
+            input.yield(String(decoding: try! JSONSerialization.data(withJSONObject: event), as: UTF8.self))
+        }
+        func close() {
+            input.finish(throwing: URLError(.networkConnectionLost))
+            server.didClose(self)
+        }
+    }
+
+    private let lock = NSLock()
+    private var list: [Request] = [], count = 0, live: [ObjectIdentifier: Channel] = [:], gone: Set<ObjectIdentifier> = [], onMain = false
+    var reply: Reply = { _, _ in }
+    var refuses = false, hangs = false, uploadMs: UInt64 = 0
+    var requests: [Request] { lock.withLock { list } }
+    var opened: Int { lock.withLock { count } }
+    var openNow: Int { lock.withLock { live.count } }
+    var sentOnMainThread: Bool { lock.withLock { onMain } }
+
+    func connect() throws -> any ResponsesChannel { Channel(server: self) }
+    func drop() { lock.withLock { Array(live.values) }.forEach { $0.close() } }
+
+    fileprivate func isClosed(_ channel: Channel) -> Bool { lock.withLock { gone.contains(ObjectIdentifier(channel)) } }
+    fileprivate func didOpen(_ channel: Channel) { lock.withLock { count += 1; live[ObjectIdentifier(channel)] = channel } }
+    fileprivate func didClose(_ channel: Channel) {
+        lock.withLock {
+            live[ObjectIdentifier(channel)] = nil
+            _ = gone.insert(ObjectIdentifier(channel))
+        }
+    }
+    fileprivate func receive(_ text: String, on channel: Channel) {
+        let isMain = pthread_main_np() != 0
+        let request = lock.withLock { () -> Request in
+            onMain = onMain || isMain
+            let request = Request(number: list.count + 1, body: try! JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any], channel: channel)
+            list.append(request)
+            return request
+        }
+        reply(request, self)
+    }
+}

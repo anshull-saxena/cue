@@ -79,7 +79,7 @@ enum LiveAPI {
     /// Streams one response and hands over each complete line as soon as its newline arrives.
     static func read(_ request: URLRequest, log: LiveRunLog?, session: URLSession = session, onFirst: @escaping @Sendable () -> Void,
                      onLine: (String) -> Void) async throws {
-        log?.write("request_sent")
+        log?.write("request_sent", ["transport": "http", "chained": false, "body_bytes": request.httpBody?.count ?? 0])
         let (bytes, response) = try await stream(request, session: session)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
@@ -93,28 +93,10 @@ enum LiveAPI {
             try Task.checkCancellation()
             throw ProviderError.from(status: status, headers: headers(response), body: body)
         }
-        var assembler = LiveLineAssembler(), first = true
+        var reply = LiveReply()
         for try await line in bytes.lines where line.hasPrefix("data:") {
             guard let event = (try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8))) as? [String: Any] else { continue }
-            let response = event["response"] as? [String: Any]
-            switch event["type"] as? String {
-            case "response.output_text.delta":
-                if first {
-                    log?.write("first_output")
-                    onFirst()
-                    first = false
-                }
-                assembler.push(event["delta"] as? String ?? "").forEach(onLine)
-            case "response.completed":
-                assembler.flush().forEach(onLine)
-                log?.write("response_done", tokenFields(response))
-                return
-            case "response.failed", "response.incomplete", "error":
-                let error = (response?["error"] ?? event["error"]) as? [String: Any]
-                throw OpenAIResponsesClient.failure(
-                    code: error?["code"] as? String ?? error?["type"] as? String ?? event["code"] as? String)
-            default: break
-            }
+            if try reply.take(event, log: log, onFirst: onFirst, onLine: onLine) { return }
         }
         throw ProviderError.streamEnded
     }
@@ -122,5 +104,46 @@ enum LiveAPI {
     private static func headers(_ response: URLResponse) -> [String: String] {
         let retry = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after")
         return retry.map { ["retry-after": $0] } ?? [:]
+    }
+}
+
+/// Follows the events of one reply, whichever connection brings them.
+struct LiveReply {
+    private var assembler = LiveLineAssembler()
+    /// Some of the text is here, so the request must not be sent again.
+    private(set) var hasOutput = false
+    private(set) var lines = 0
+    private(set) var id: String?
+
+    /// True when the reply is complete. Throws when it failed or was cut off.
+    mutating func take(_ event: [String: Any], log: LiveRunLog?, onFirst: () -> Void, onLine: (String) -> Void) throws -> Bool {
+        let response = event["response"] as? [String: Any]
+        func hand(_ complete: [String]) {
+            lines += complete.count
+            complete.forEach(onLine)
+        }
+        switch event["type"] as? String {
+        case "response.created": log?.write("request_accepted")
+        case "response.output_text.delta":
+            if !hasOutput {
+                log?.write("first_output")
+                onFirst()
+                hasOutput = true
+            }
+            hand(assembler.push(event["delta"] as? String ?? ""))
+        case "response.completed":
+            hand(assembler.flush())
+            id = response?["id"] as? String
+            var fields = tokenFields(response)
+            fields["tier"] = response?["service_tier"] as? String
+            log?.write("response_done", fields)
+            return true
+        case "response.failed", "response.incomplete", "error":
+            let error = (response?["error"] ?? event["error"]) as? [String: Any]
+            throw OpenAIResponsesClient.failure(
+                code: error?["code"] as? String ?? error?["type"] as? String ?? event["code"] as? String)
+        default: break
+        }
+        return false
     }
 }

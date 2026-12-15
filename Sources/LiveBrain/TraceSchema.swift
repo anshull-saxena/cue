@@ -8,6 +8,7 @@ enum TraceSchema {
         "task_started", "words_used", "task_ended", "task_stopped", "send_dropped", "done_without_action",
         "text_submitted", "partial_submitted", "speech_hold", "prime_done",
         "request_sent", "first_output", "response_done", "request_failed", "stream_cancelled",
+        "request_accepted", "request_uploaded", "request_retried", "transport_fallback", "socket_opened",
         "command_ready", "command_executed", "command_refused", "line_rejected", "no_command",
         "approval_asked", "approval_answered",
     ]
@@ -15,12 +16,13 @@ enum TraceSchema {
     /// Moments on the monotonic clock. An export gives them relative to the start of the task.
     static let moments: Set<String> = ["t_ms", "sent_ms", "frame_ms", "ready_ms", "started_ms", "partial_ms", "posted_ms"]
     static let amounts: Set<String> = [
-        "wait_ms", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
+        "wait_ms", "connect_ms", "encode_ms", "body_bytes", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
         "input_tokens", "cached_tokens", "output_tokens", "line", "lines", "streak",
     ]
     /// Needed to sort lines into tasks. Never exported.
     static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]
-    static let flags: Set<String> = ["stale", "confirmed", "dry_run", "focus_ready", "allowed", "woke_early", "typed"]
+    static let flags: Set<String> = ["stale", "confirmed", "dry_run", "focus_ready", "allowed", "woke_early", "typed",
+                                     "reused", "chained"]
 
     static let outcomes: Set<String> = ["finished", "previewed", "failed", "stopped", "replaced"]
     static let failures: Set<String> = [
@@ -35,12 +37,16 @@ enum TraceSchema {
         "target_changed", "unknown_target", "window_changed",
         // Why a request was cancelled.
         "words", "speech", "stop", "screen",
+        // Why a request was sent again, or over HTTPS after all.
+        "chain_missing", "connection_lost", "connection_limit", "tier_refused", "handshake", "no_answer", "not_supported",
         // Why a reply had nothing to run.
         "empty_reply", "text_only", "no_command",
     ])
     static let words: [String: Set<String>] = [
         "event": events, "brain": ["live"], "name": Set(CommandSpec.all.map(\.name)), "reason": reasons, "outcome": outcomes,
-        "failure": failures,
+        "failure": failures, "transport": ["ws", "http"],
+        // The tier the server says it used.
+        "tier": ["auto", "default", "fast", "flex", "priority", "scale"],
     ]
 
     /// Nil for a line that is no known event. Unknown fields are dropped; an unknown value of a known one becomes "other".
