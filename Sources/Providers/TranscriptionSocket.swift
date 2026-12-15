@@ -1,0 +1,116 @@
+import Foundation
+
+/// A text WebSocket to a realtime transcription service. Replaceable in tests.
+public protocol TranscriptionSocket: Sendable {
+    func send(_ text: String) async throws
+    func receive() async throws -> String
+    func close()
+}
+
+/// OpenAI realtime transcription socket (`gpt-live-transcribe`). The key travels only in the
+/// `Authorization` header of the handshake; redirects are refused.
+public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Sendable {
+    public static let endpoint = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!
+    private let session: URLSession
+    private let task: URLSessionWebSocketTask
+
+    public init(apiKey: String, endpoint: URL = OpenAITranscriptionSocket.endpoint) throws {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw ProviderError.missingKey(.openai) }
+        try Self.validate(endpoint)
+        var request = URLRequest(url: endpoint)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
+        task = session.webSocketTask(with: request)
+        task.maximumMessageSize = 1 << 20
+        task.resume()
+    }
+
+    static func validate(_ url: URL) throws {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(), let host = components.host,
+              components.user == nil, components.password == nil else {
+            throw ProviderError.invalidConfig("The transcription URL is not valid.")
+        }
+        guard scheme == "wss" || (scheme == "ws" && ProviderConfig.isLoopback(host)) else {
+            throw ProviderError.invalidConfig("The transcription URL must use wss.")
+        }
+    }
+
+    public func send(_ text: String) async throws {
+        do { try await task.send(.string(text)) } catch { throw mapped(error) }
+    }
+
+    public func receive() async throws -> String {
+        do {
+            switch try await task.receive() {
+            case .string(let s): return s
+            case .data(let d): return String(decoding: d, as: UTF8.self)
+            @unknown default: return ""
+            }
+        } catch {
+            throw mapped(error)
+        }
+    }
+
+    public func close() {
+        task.cancel(with: .normalClosure, reason: nil)
+        session.invalidateAndCancel()
+    }
+
+    private func mapped(_ error: Error) -> ProviderError {
+        if let status = (task.response as? HTTPURLResponse)?.statusCode, status >= 300 {
+            return ProviderError.from(status: status, headers: [:], body: Data())
+        }
+        let mapped = ProviderError.from(error)
+        return mapped == .network && task.closeCode != .invalid ? .streamEnded : mapped
+    }
+}
+
+/// Builds the client events of the transcription protocol.
+enum TranscriptionProtocol {
+    static let eventPrefix = "conversation.item.input_audio_transcription."
+
+    /// English only, client-side commits (no server turn detection). `simplified` drops the optional
+    /// hints after the server rejected them once.
+    static func sessionUpdate(model: String, prompt: String?, simplified: Bool) -> String {
+        var transcription: [String: Any] = ["model": model, "languages": ["en"]]
+        if !simplified {
+            transcription["delay"] = "low"
+            if let prompt { transcription["prompt"] = prompt }
+        }
+        let input: [String: Any] = [
+            "format": ["type": "audio/pcm", "rate": 24_000] as [String: Any],
+            "transcription": transcription,
+            "turn_detection": NSNull(),
+        ]
+        return json(["type": "session.update", "session": ["type": "transcription", "audio": ["input": input]] as [String: Any]])
+    }
+
+    static func append(_ pcm: Data) -> String {
+        json(["type": "input_audio_buffer.append", "audio": pcm.base64EncodedString()])
+    }
+
+    static let commit = json(["type": "input_audio_buffer.commit"])
+
+    static func json(_ object: [String: Any]) -> String {
+        String(decoding: (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
+    }
+
+    struct ServerEvent: Decodable {
+        struct Failure: Decodable {
+            let code: String?
+            let type: String?
+        }
+        let type: String
+        let item_id: String?
+        let delta: String?
+        let transcript: String?
+        let error: Failure?
+    }
+}
