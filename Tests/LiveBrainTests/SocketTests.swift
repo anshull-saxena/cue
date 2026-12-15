@@ -81,6 +81,7 @@ import SkySteerCore
         XCTAssertEqual(sent.map { $0.flag("reused") }, [false, true])
         XCTAssertEqual(sent.map { $0.flag("chained") }, [false, true])
         XCTAssertEqual(try logged("response_done").map { $0.word("tier") }, ["fast", "fast"])
+        XCTAssertEqual((sent + (try logged("response_done"))).map { $0.word("effort") }, ["low", "low", "low", "low"])
         XCTAssertEqual(try logged("response_done").first?.number("cached_tokens"), 64)
         let text = try String(contentsOfFile: folder + "/" + FileManager.default.contentsOfDirectory(atPath: folder)[0], encoding: .utf8)
         for secret in ["resp-", "lane-", "Save the report"] { XCTAssertFalse(text.contains(secret), secret) }
@@ -517,7 +518,7 @@ final class FakeServer: @unchecked Sendable {
         }
         func end() {
             push(["type": "response.completed", "response": [
-                "id": "resp-\(number)", "service_tier": "fast",
+                "id": "resp-\(number)", "service_tier": "fast", "reasoning": ["effort": "low"],
                 "usage": ["input_tokens": 100, "output_tokens": 5, "input_tokens_details": ["cached_tokens": 64]]] as [String: Any]])
         }
         func answer(_ lines: [String]) {

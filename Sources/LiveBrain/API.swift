@@ -152,6 +152,7 @@ struct LiveReply {
             id = response?["id"] as? String
             var fields = tokenFields(response)
             fields["tier"] = response?["service_tier"] as? String
+            fields["effort"] = (response?["reasoning"] as? [String: Any])?["effort"] as? String
             log?.write("response_done", fields)
             return true
         case "response.failed", "response.incomplete", "error":

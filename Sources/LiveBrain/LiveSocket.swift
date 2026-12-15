@@ -259,7 +259,7 @@ final class LiveSocket: @unchecked Sendable {
         // From here on nothing that comes in late on this lane reaches anyone.
         defer { lock.withLock { link.inboxes[lane] = nil } }
         log?.write("request_sent", ["transport": "ws", "reused": reused, "chained": chain != nil, "connect_ms": connectMs,
-                                    "encode_ms": encoded - encoding, "body_bytes": message.count])
+                                    "encode_ms": encoded - encoding, "body_bytes": message.count, "effort": request.options.effort])
         // Sending cannot be cancelled, so it must not hold up a correction.
         Task.detached { [weak self] in
             do {
