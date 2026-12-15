@@ -82,9 +82,9 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
 }
 
 /// Refuses every redirect, so a key or a picture never reaches another origin.
-final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+package final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
+    package func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
     }
 }

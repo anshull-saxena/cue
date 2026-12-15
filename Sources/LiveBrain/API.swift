@@ -19,14 +19,15 @@ public struct LiveOptions: Sendable {
     }
 }
 
-/// One URLSession for every request, so they share its open HTTP/2 connection.
+/// One URLSession for every request, so they share its open HTTP/2 connection. It refuses redirects:
+/// a task's picture and words go to the configured host or nowhere.
 enum LiveAPI {
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 60
         configuration.urlCache = nil
         configuration.httpMaximumConnectionsPerHost = 4
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
     }()
 
     static func body(options: LiveOptions, history: [[String: Any]], words: [String: Any]?, frame: LiveFrame,
