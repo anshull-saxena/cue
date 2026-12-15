@@ -202,8 +202,10 @@ struct HUDView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
             Image(systemName: Self.symbol(model.hud.phase))
-                .font(.title3)
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Self.tint(model.hud.phase))
+                // One width for every symbol, so the words do not shift from state to state.
+                .frame(width: 20)
                 .accessibilityHidden(true)
             Text(model.hud.title).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                 .accessibilityAddTraits(.updatesFrequently)
@@ -212,17 +214,17 @@ struct HUDView: View {
                 Button { Task { await model.toggleTalk() } } label: {
                     Image(systemName: model.talking ? "mic.fill" : "mic")
                 }
-                .controlSize(.small)
+                .buttonStyle(CapsuleButtonStyle(tint: model.talking ? .accentColor : nil))
                 .help(talkLabel)
                 .accessibilityLabel(talkLabel)
             }
             if model.canResume {
-                Button("Resume", action: model.resume).controlSize(.small)
+                Button("Resume", action: model.resume).buttonStyle(CapsuleButtonStyle())
             }
             Button(role: .destructive, action: model.stop) {
                 Label("Stop", systemImage: "stop.fill")
             }
-            .controlSize(.small)
+            .buttonStyle(CapsuleButtonStyle(tint: .red))
             .disabled(!model.isRunning)
             .accessibilityHint("Stops the current task now.")
         }
@@ -234,13 +236,13 @@ struct HUDView: View {
 
     private var taskField: some View {
         HStack {
-            TextField("Type a task, for example Export this report as a PDF", text: $hud.text)
+            TextField("Type a task", text: $hud.text, prompt: Text("For example, Export this report as a PDF"))
                 .textFieldStyle(.roundedBorder)
                 .focused($fieldFocused)
                 .onSubmit(submit)
                 .onExitCommand(perform: cancel)
                 .onAppear { fieldFocused = true }
-            Button("Send", action: submit).disabled(hud.text.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Send", action: submit).buttonStyle(CapsuleButtonStyle(tint: .accentColor)).disabled(hud.text.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 
@@ -249,13 +251,19 @@ struct HUDView: View {
         HStack(spacing: 8) {
             if model.mode == .live { typeButton }
             Spacer(minLength: 4)
-            Text(modeBadge).font(.caption2.weight(.semibold)).fixedSize()
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(model.execute ? Color.red.opacity(0.2) : Color.secondary.opacity(0.15), in: Capsule())
+            HStack(spacing: 3) {
+                if model.mode == .live {
+                    Image(systemName: model.execute ? "cursorarrow" : "eye").accessibilityHidden(true)
+                }
+                Text(modeBadge)
+            }
+            .font(.caption2.weight(.semibold)).fixedSize()
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(model.execute ? Color.red.opacity(0.22) : Color.primary.opacity(0.08), in: Capsule())
             if model.mode == .live, model.execute {
-                Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.controlSize(.small)
+                Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.buttonStyle(CapsuleButtonStyle())
             } else if model.mode == .live, !model.executeArmed {
-                Button("Execute…") { model.executeArmed = true }.controlSize(.small).disabled(model.starting)
+                Button("Execute…") { model.executeArmed = true }.buttonStyle(CapsuleButtonStyle()).disabled(model.starting)
             }
         }
     }
@@ -267,14 +275,16 @@ struct HUDView: View {
             HStack {
                 Button("Cancel") { model.executeArmed = false }
                 Button("Turn On Execute") { Task { await model.confirmExecute() } }
+                    .buttonStyle(CapsuleButtonStyle(tint: .red))
             }
-            .controlSize(.small)
+            .buttonStyle(CapsuleButtonStyle())
         }
     }
 
     @ViewBuilder private var typeButton: some View {
         if !hud.typing {
-            Button("Type a Task", action: type).controlSize(.small)
+            // While something runs, Stop is the button that stands out.
+            Button("Type a Task", action: type).buttonStyle(CapsuleButtonStyle(tint: model.isRunning ? nil : .accentColor))
                 // An open question keeps the keyboard.
                 .disabled(model.starting || model.hud.phase == .needsApproval)
                 .accessibilityHint("Opens a text field. Nothing is sent until you press Send.")

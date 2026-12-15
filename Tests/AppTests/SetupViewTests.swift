@@ -8,7 +8,9 @@ import XCTest
     private func draw(_ model: AppModel, _ name: String, height: CGFloat = 560) throws {
         let view = ConnectView(model: model, start: {})
         XCTAssertEqual(NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 480, height: height)).width, 480)
-        try render(view, size: CGSize(width: 480, height: height), name: "setup-\(name)")
+        for dark in [false, true] {
+            try render(view, size: CGSize(width: 480, height: height), dark: dark, name: "setup-\(name)-\(dark ? "dark" : "light")")
+        }
     }
 
     func testDrawsEachStep() async throws {
@@ -23,6 +25,10 @@ import XCTest
         await model.startRehearsal()
         try draw(model, "3-screen-refused")
 
+        let ready = await connectedModel(FakeBackend(grants: [.screen: true]))
+        await ready.refreshPermissions()
+        try draw(ready, "3b-ready-to-start")
+
         backend.grants[.screen] = true
         await model.refreshPermissions()
         await model.startRehearsal()
@@ -31,7 +37,27 @@ import XCTest
         model.executeArmed = true
         await model.confirmExecute()
         try draw(model, "5-execute-needs-access", height: 700)
+        try checkScrollsToTheEnd(model)
         XCTAssertFalse(backend.permissionCalls.contains { $0.0 == .microphone && $0.1 })
+    }
+
+    /// The longest setup in the smallest window: the last permission can be scrolled into view.
+    private func checkScrollsToTheEnd(_ model: AppModel) throws {
+        let host = NSHostingView(rootView: ConnectView(model: model, start: {}))
+        // The list only lays out its rows in a window. This one is never shown.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 560), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        func find(_ view: NSView) -> NSScrollView? { view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first }
+        let scroll = try XCTUnwrap(find(host)), content = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(content.frame.height, scroll.contentView.bounds.height)
+        XCTAssertLessThanOrEqual(scroll.convert(scroll.bounds, to: host).maxY, 560, "the list ends inside the window")
+        content.scroll(CGPoint(x: 0, y: content.isFlipped ? content.frame.height : 0))
+        XCTAssertEqual(content.isFlipped ? content.visibleRect.maxY : content.frame.height - content.visibleRect.minY,
+                       content.frame.height, accuracy: 1)
+        XCTAssertFalse(window.isVisible)
     }
 
     /// Drawing setup looks at permissions and never asks, checks or sends.
