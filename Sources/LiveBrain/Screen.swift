@@ -1,0 +1,210 @@
+import AppKit
+import AVFoundation
+import CoreImage
+import ScreenCaptureKit
+import SkySteerCore
+
+/// Milliseconds on the monotonic clock every timestamp in this brain uses.
+public func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
+
+public struct LiveGeometry: Equatable, Sendable {
+    /// Global points, top-left origin, as input events use.
+    public let display: CGRect
+    /// Size of the image the model sees.
+    public let pixels: CGSize
+
+    public init(display: CGRect, pixels: CGSize) { (self.display, self.pixels) = (display, pixels) }
+
+    public init(display: CGRect, longEdge: CGFloat) {
+        let scale = min(1, longEdge / max(display.width, display.height))
+        self.init(display: display, pixels: CGSize(width: (display.width * scale).rounded(),
+                                                   height: (display.height * scale).rounded()))
+    }
+
+    public func point(_ x: Double, _ y: Double) -> CGPoint? {
+        guard x.isFinite, y.isFinite, x >= 0, y >= 0, x < pixels.width, y < pixels.height else { return nil }
+        return CGPoint(x: display.minX + x * display.width / pixels.width,
+                       y: display.minY + y * display.height / pixels.height)
+    }
+}
+
+/// One captured screen. `pixels` is packed BGRA in image pixels, kept only in memory for the quick stale check.
+public struct LiveFrame: Sendable {
+    public let id: Int
+    public let jpeg: Data
+    public let geometry: LiveGeometry
+    public let capturedAt: Double
+    public let signature: [UInt8]
+    public let pixels: [UInt8]
+    public let width: Int
+    public let height: Int
+
+    public init(id: Int, jpeg: Data, geometry: LiveGeometry, capturedAt: Double, signature: [UInt8] = [],
+                pixels: [UInt8] = [], width: Int = 0, height: Int = 0) {
+        self.id = id
+        self.jpeg = jpeg
+        self.geometry = geometry
+        self.capturedAt = capturedAt
+        self.signature = signature
+        self.pixels = pixels
+        self.width = width
+        self.height = height
+    }
+
+    public var dataURL: String { "data:image/jpeg;base64," + jpeg.base64EncodedString() }
+
+    public func changedCells(since old: LiveFrame) -> Int {
+        zip(signature, old.signature).reduce(0) { $0 + (abs(Int($1.0) - Int($1.1)) > 12 ? 1 : 0) }
+    }
+
+    /// Six cells is about one small button. A blinking caret or the menu bar clock stays below it.
+    public func differsMaterially(from old: LiveFrame) -> Bool { changedCells(since: old) >= 6 }
+}
+
+/// A 64 x 40 brightness thumbnail, about 20 image pixels per cell, used only to tell whether the screen changed.
+public enum Signature {
+    public static let columns = 64, rows = 40
+
+    public static func of(bgra base: UnsafePointer<UInt8>, width: Int, height: Int, stride: Int) -> [UInt8] {
+        guard width > 0, height > 0 else { return [] }
+        var sums = [Int](repeating: 0, count: columns * rows), counts = sums
+        for y in Swift.stride(from: 0, to: height, by: 3) {
+            for x in Swift.stride(from: 0, to: width, by: 3) {
+                let pixel = base + y * stride + x * 4, cell = y * rows / height * columns + x * columns / width
+                sums[cell] += (Int(pixel[0]) + 2 * Int(pixel[1]) + Int(pixel[2])) / 4
+                counts[cell] += 1
+            }
+        }
+        return zip(sums, counts).map { UInt8($0 / max(1, $1)) }
+    }
+}
+
+public protocol LiveFrameSource: AnyObject, Sendable {
+    var latest: LiveFrame? { get }
+    /// Time up to which `latest` is known to show the current screen, changed or not.
+    var checkedAt: Double { get }
+}
+
+extension LiveFrameSource {
+    /// The screen as it looks `settle` ms after `time`. Returns nil only when cancelled or no frame ever came.
+    func settled(after time: Double, settle: Double, timeout: Double = 600) async -> LiveFrame? {
+        while checkedAt < time + settle, nowMs() < time + settle + timeout {
+            do { try await Task.sleep(nanoseconds: 5_000_000) } catch { return nil }
+        }
+        return latest
+    }
+}
+
+/// Main display at up to 10 frames a second, long edge 1280, without the pointer or SkySteer's own windows.
+public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var newest: LiveFrame?
+    private var checked = 0.0
+    private var nextID = 0
+    private var stream: SCStream?
+    private var geometry = LiveGeometry(display: .zero, pixels: .zero)
+    private let context = CIContext()
+    private let onFailure: @Sendable () -> Void
+
+    public init(onFailure: @escaping @Sendable () -> Void) { self.onFailure = onFailure }
+
+    public var latest: LiveFrame? { lock.withLock { newest } }
+    public var checkedAt: Double { lock.withLock { checked } }
+
+    public func start(longEdge: CGFloat = 1280, fps: Int32 = 10) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
+            throw Rejection.displayChanged
+        }
+        geometry = LiveGeometry(display: CGDisplayBounds(display.displayID), longEdge: longEdge)
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int(geometry.pixels.width)
+        configuration.height = Int(geometry.pixels.height)
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: fps)
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.showsCursor = false // otherwise every pointer move counts as a changed screen
+        configuration.queueDepth = 3
+        let own = content.applications.filter { $0.processID == getpid() }
+        let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        try stream.addStreamOutput(self, type: .screen,
+                                   sampleHandlerQueue: DispatchQueue(label: "skysteer.live.screen", qos: .userInteractive))
+        try await stream.startCapture()
+        self.stream = stream
+        let deadline = nowMs() + 3000
+        while latest == nil, nowMs() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        guard latest != nil else { throw Rejection.streamStalled }
+    }
+
+    public func stop() async {
+        let old = lock.withLock { () -> SCStream? in
+            defer { stream = nil; newest = nil }
+            return stream
+        }
+        try? await old?.stopCapture()
+    }
+
+    public func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                          as? [[SCStreamFrameInfo: Any]])?.first,
+              let status = (info[.status] as? Int).flatMap(SCFrameStatus.init) else { return }
+        // Idle means nothing changed: the frame we hold is still the screen, so do not encode another.
+        if status == .idle { return lock.withLock { if newest != nil { checked = nowMs() } } }
+        guard status == .complete, let buffer = sample.imageBuffer else { return }
+        let shown = (info[.displayTime] as? UInt64).map { AVAudioTime.seconds(forHostTime: $0) * 1000 } ?? nowMs()
+        let captured = min(shown, nowMs())
+        guard let jpeg = context.jpegRepresentation(
+            of: CIImage(cvImageBuffer: buffer), colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.7]) else { return }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { target in
+            for row in 0..<height {
+                memcpy(target.baseAddress! + row * width * 4, base + row * stride, width * 4)
+            }
+        }
+        let signature = Signature.of(bgra: base, width: width, height: height, stride: stride)
+        lock.withLock {
+            guard self.stream === stream else { return }
+            nextID += 1
+            newest = LiveFrame(id: nextID, jpeg: jpeg, geometry: geometry, capturedAt: captured, signature: signature,
+                               pixels: pixels, width: width, height: height)
+            checked = captured
+        }
+    }
+
+    public func stream(_ stream: SCStream, didStopWithError error: Error) {
+        guard lock.withLock({ self.stream === stream }) else { return }
+        onFailure()
+    }
+}
+
+/// The only image used before the user gives a task: shapes and words, never the real screen.
+public enum SyntheticScreen {
+    public static let size = CGSize(width: 1280, height: 800)
+
+    public static func frame() -> LiveFrame {
+        let jpeg = render()
+        return LiveFrame(id: 0, jpeg: jpeg, geometry: LiveGeometry(display: CGRect(origin: .zero, size: size), pixels: size),
+                         capturedAt: nowMs())
+    }
+
+    static func render() -> Data {
+        let width = Int(size.width), height = Int(size.height)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
+        context.setFillColor(CGColor(gray: 0.93, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1))
+        context.fill(CGRect(x: 520, y: 360, width: 240, height: 80))
+        context.setFillColor(CGColor(gray: 0.75, alpha: 1))
+        context.fill(CGRect(x: 0, y: height - 28, width: width, height: 28))
+        guard let image = context.makeImage() else { return Data() }
+        return CIContext().jpegRepresentation(of: CIImage(cgImage: image), colorSpace: space, options: [:]) ?? Data()
+    }
+}

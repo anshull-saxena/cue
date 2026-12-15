@@ -113,13 +113,21 @@ struct LiveCallbacks {
     func checkVision(_ config: ProviderConfig) async throws
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
     func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun
+    /// Which planner live sessions use.
+    var brain: BrainKind { get }
+}
+
+extension Backend {
+    var brain: BrainKind { .session }
 }
 
 @MainActor final class SystemBackend: Backend {
     let environment: [String: String]
+    let brain: BrainKind
 
     init() {
         let name = ProviderDraft.environmentName
+        brain = BrainKind(environment: ProcessInfo.processInfo.environment, defaults: UserDefaults.standard)
         environment = ProcessInfo.processInfo.environment.filter { $0.key == name }
         // Keep the key in this process only; nothing it starts should inherit it.
         unsetenv(name)
@@ -138,6 +146,9 @@ struct LiveCallbacks {
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
+        if brain == .live {
+            return try await LiveBrainRun.make(config: request.config, execute: request.execute, callbacks: callbacks)
+        }
         let model = try ProviderFactory.make(request.config)
         let capture = ScreenCapture(onStopped: callbacks.onCaptureStopped)
         try await capture.start()

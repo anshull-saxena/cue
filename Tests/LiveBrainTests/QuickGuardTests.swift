@@ -1,0 +1,168 @@
+import CoreGraphics
+import XCTest
+import SkySteerCore
+@testable import LiveBrain
+
+final class QuickGuardTests: XCTestCase {
+    let window = WindowStamp(id: 1, pid: 42, bounds: CGRect(x: 0, y: 0, width: 200, height: 120), isOwn: false)
+
+    func testSameFrameIsClear() {
+        let frame = makeFrame(id: 1)
+        XCTAssertEqual(QuickGuard().check(seen: frame, latest: frame, pixel: CGPoint(x: 100, y: 60),
+                                          windowThen: window, windowNow: window), .clear(changed: 0))
+    }
+
+    func testChangedPatchIsStale() {
+        let seen = makeFrame(id: 1)
+        let now = makeFrame(id: 2, mark: CGRect(x: 80, y: 50, width: 40, height: 20))
+        guard case .stale(let changed) = QuickGuard().check(seen: seen, latest: now, pixel: CGPoint(x: 100, y: 60),
+                                                            windowThen: window, windowNow: window) else {
+            return XCTFail("A popup over the target must be stale")
+        }
+        XCTAssertGreaterThan(changed, QuickGuard.maxChangedFraction)
+    }
+
+    func testChangeOutsidePatchIsIgnored() {
+        let seen = makeFrame(id: 1)
+        let now = makeFrame(id: 2, mark: CGRect(x: 0, y: 0, width: 50, height: 30))
+        XCTAssertEqual(QuickGuard().check(seen: seen, latest: now, pixel: CGPoint(x: 150, y: 90),
+                                          windowThen: window, windowNow: window), .clear(changed: 0))
+    }
+
+    func testSmallChangeBelowEightPercentIsClear() {
+        let seen = makeFrame(id: 1)
+        // 4 x 4 = 16 of 2304 pixels, under one percent.
+        let now = makeFrame(id: 2, mark: CGRect(x: 98, y: 58, width: 4, height: 4))
+        guard case .clear(let changed) = QuickGuard().check(seen: seen, latest: now, pixel: CGPoint(x: 100, y: 60),
+                                                            windowThen: window, windowNow: window) else {
+            return XCTFail("A caret-sized change must not block")
+        }
+        XCTAssertLessThan(changed, 0.01)
+    }
+
+    func testSmallBrightnessShiftIsNotAChange() {
+        let seen = makeFrame(id: 1, fill: 100)
+        let now = makeFrame(id: 2, fill: 115)
+        XCTAssertEqual(QuickGuard.changedFraction(seen, now, at: CGPoint(x: 100, y: 60)), 0)
+    }
+
+    func testOtherWindowAtPointIsRefused() {
+        let frame = makeFrame(id: 1)
+        let other = WindowStamp(id: 9, pid: 77, bounds: CGRect(x: 60, y: 40, width: 80, height: 40), isOwn: false)
+        XCTAssertEqual(QuickGuard().check(seen: frame, latest: frame, pixel: CGPoint(x: 100, y: 60),
+                                          windowThen: window, windowNow: other), .windowChanged)
+        let moved = WindowStamp(id: 1, pid: 42, bounds: CGRect(x: 10, y: 0, width: 200, height: 120), isOwn: false)
+        XCTAssertEqual(QuickGuard().check(seen: frame, latest: frame, pixel: CGPoint(x: 100, y: 60),
+                                          windowThen: window, windowNow: moved), .windowChanged)
+    }
+
+    func testOwnWindowIsRefused() {
+        let frame = makeFrame(id: 1)
+        let own = WindowStamp(id: 5, pid: getpid(), bounds: CGRect(x: 0, y: 0, width: 200, height: 120), isOwn: true)
+        XCTAssertEqual(QuickGuard().check(seen: frame, latest: frame, pixel: CGPoint(x: 100, y: 60),
+                                          windowThen: window, windowNow: own), .ownWindow)
+    }
+
+    func testPatchClipsAtImageEdges() {
+        let seen = makeFrame(id: 1)
+        let now = makeFrame(id: 2, mark: CGRect(x: 0, y: 0, width: 36, height: 16))
+        XCTAssertEqual(QuickGuard.changedFraction(seen, now, at: CGPoint(x: 0, y: 0)), 1)
+    }
+
+    func testTopmostLayerZeroWindowWins() {
+        let front = WindowStamp(id: 2, pid: 7, bounds: CGRect(x: 50, y: 50, width: 20, height: 20), isOwn: false)
+        XCTAssertEqual(WindowList.top(at: CGPoint(x: 55, y: 55), in: [front, window]), front)
+        XCTAssertEqual(WindowList.top(at: CGPoint(x: 5, y: 5), in: [front, window]), window)
+        let parsed = WindowList.parse([
+            ["kCGWindowLayer": 25, "kCGWindowNumber": 3, "kCGWindowOwnerPID": Int32(1),
+             "kCGWindowBounds": ["X": 0, "Y": 0, "Width": 10, "Height": 10]],
+            ["kCGWindowLayer": 0, "kCGWindowNumber": 4, "kCGWindowOwnerPID": Int32(2),
+             "kCGWindowBounds": ["X": 1, "Y": 2, "Width": 30, "Height": 40]],
+        ], ownPID: 2)
+        XCTAssertEqual(parsed, [WindowStamp(id: 4, pid: 2, bounds: CGRect(x: 1, y: 2, width: 30, height: 40), isOwn: true)])
+    }
+
+    func testCheckCostsWellUnderFiveMilliseconds() {
+        let seen = makeFrame(id: 1)
+        let now = makeFrame(id: 2, mark: CGRect(x: 80, y: 50, width: 40, height: 20))
+        let start = nowMs()
+        for _ in 0..<200 {
+            _ = QuickGuard().check(seen: seen, latest: now, pixel: CGPoint(x: 100, y: 60), windowThen: window, windowNow: window)
+        }
+        XCTAssertLessThan((nowMs() - start) / 200, 5)
+    }
+}
+
+final class CommandTests: XCTestCase {
+    func testParsesCompactLines() throws {
+        XCTAssertEqual(try Step(line: "click 640 400 double").command, .click(x: 640, y: 400, .double))
+        XCTAssertEqual(try Step(line: "type hello\\nworld").command, .type("hello\nworld"))
+        XCTAssertEqual(try Step(line: "key Cmd+Shift+Z").command, .key(KeyChord("cmd+shift+z")!))
+        XCTAssertEqual(try Step(line: "key alt+left").command, .key(KeyChord("opt+left")!))
+        XCTAssertEqual(try Step(line: "scroll 10 20 down 99").command, .scroll(x: 10, y: 20, .down, amount: 30))
+        XCTAssertTrue(try Step(line: "confirm click 1 2").confirm)
+        XCTAssertEqual(try Step(line: "done Exported the PDF").command, .done)
+    }
+
+    func testRejectsBadLines() {
+        XCTAssertThrowsError(try Step(line: "move 1 2"))
+        XCTAssertThrowsError(try Step(line: "click 1 2 3 4"))
+        XCTAssertThrowsError(try Step(line: "key cmd+f13"))
+        XCTAssertThrowsError(try Step(line: "click one two"))
+    }
+
+    func testAssemblerRunsEachLineWhenItsNewlineArrives() {
+        var assembler = LiveLineAssembler()
+        XCTAssertEqual(assembler.push("click 1 "), [])
+        XCTAssertEqual(assembler.push("2\ntype a"), ["click 1 2"])
+        XCTAssertEqual(assembler.flush(), ["type a"])
+        XCTAssertEqual(assembler.push("```\n"), [])
+    }
+
+    func testTypingPiecesFitInputEvents() {
+        let pieces = Executor.pieces(of: "abcdefghijk\nxy\tz")
+        XCTAssertEqual(pieces, ["abcdefgh", "ijk", "\n", "xy", "\t", "z"])
+        XCTAssertTrue(pieces.allSatisfy { $0.count <= 8 && $0.utf16.count <= 20 })
+    }
+
+    func testPromptKeepsTheLivePacing() {
+        XCTAssertTrue(LivePrompt.instructions.contains("At most 6 lines"))
+        XCTAssertTrue(LivePrompt.instructions.contains("Each line runs as soon as it is complete"))
+        XCTAssertFalse(LivePrompt.instructions.contains("move <x>"))
+    }
+}
+
+final class RequestShapeTests: XCTestCase {
+    func testRequestUsesFastTierLowEffortHighDetailAndNoStorage() throws {
+        let frame = makeFrame(id: 1)
+        let history: [[String: Any]] = [["role": "user", "content": "Instruction: open the File menu"]]
+        let body = LiveAPI.body(options: LiveOptions(), history: history, words: nil, frame: frame, speakerStillTalking: false)
+        XCTAssertEqual(body["service_tier"] as? String, "fast")
+        XCTAssertEqual(body["store"] as? Bool, false)
+        XCTAssertEqual(body["stream"] as? Bool, true)
+        XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "low")
+        XCTAssertEqual(body["model"] as? String, "gpt-6.1-terra")
+        let input = try XCTUnwrap(body["input"] as? [[String: Any]])
+        XCTAssertEqual(input.count, 2)
+        let screen = try XCTUnwrap(input.last?["content"] as? [[String: Any]])
+        XCTAssertEqual(screen.last?["detail"] as? String, "high")
+        XCTAssertEqual(screen.last?["type"] as? String, "input_image")
+
+        let request = try LiveAPI.request(options: LiveOptions(), key: "k", body: body)
+        XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/responses")
+    }
+
+    func testSpeakerNoteOnlyWhileTalking() throws {
+        let body = LiveAPI.body(options: LiveOptions(), history: [], words: nil, frame: makeFrame(id: 1), speakerStillTalking: true)
+        let input = try XCTUnwrap(body["input"] as? [[String: Any]])
+        let text = ((input.last?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(text.hasPrefix("The speaker may still be talking"))
+    }
+
+    func testPrimeUsesOnlyTheSyntheticImage() {
+        let frame = SyntheticScreen.frame()
+        XCTAssertFalse(frame.jpeg.isEmpty)
+        XCTAssertEqual(frame.geometry.pixels, SyntheticScreen.size)
+        XCTAssertTrue(frame.pixels.isEmpty, "The synthetic frame carries no screen pixels")
+    }
+}

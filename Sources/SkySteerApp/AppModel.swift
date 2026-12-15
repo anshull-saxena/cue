@@ -163,8 +163,9 @@ import SkySteerSim
             live = run
             starting = false
             // Real input stays locked until the takeover monitor has seen one event from the user.
-            notice = wantsExecute ? Self.executeReadyNotice
-                : "Rehearsal: SkySteer shows what it would do and sends nothing."
+            notice = (wantsExecute ? Self.executeReadyNotice
+                : "Rehearsal: SkySteer shows what it would do and sends nothing.")
+                + (backend.brain == .live ? " Planner: live brain." : "")
         } catch {
             guard current == generation else { return }
             starting = false
