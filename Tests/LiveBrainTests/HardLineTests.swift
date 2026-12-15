@@ -66,7 +66,7 @@ import SkySteerCore
     func testPasswordFieldAndSecureInputRefuseTyping() async throws {
         desktop.focused = LiveTarget(label: "", isPassword: true)
         do { let got = try await refused("type hunter2"); XCTAssertEqual(got, .secureField) }
-        desktop.focused = LiveTarget()
+        desktop.focused = known("", role: "AXTextField")
         desktop.secureInput = true
         do { let got = try await refused("type hunter2"); XCTAssertEqual(got, .secureField) }
         do { let got = try await refused("key tab"); XCTAssertEqual(got, .secureField) }
@@ -85,7 +85,7 @@ import SkySteerCore
     }
 
     func testRiskyButtonAsksAndDeclineSendsNothing() async throws {
-        desktop.targets = [LiveTarget(label: "Send"), LiveTarget(label: "Send")]
+        desktop.targets = [known("Send")]
         do { let got = try await refused("click 100 60"); XCTAssertEqual(got, .declined) }
         XCTAssertEqual(asked.count, 1)
         XCTAssertTrue(asked[0].summary.contains("Send"))
@@ -94,7 +94,8 @@ import SkySteerCore
 
     func testRiskyButtonPostsAfterApproval() async throws {
         answer = true
-        desktop.targets = [LiveTarget(label: "Delete"), LiveTarget(label: "Delete")]
+        let button = known("Delete")
+        desktop.targets = [button, button]
         let outcome = try await perform("click 100 60")
         XCTAssertTrue(outcome.ran)
         XCTAssertEqual(asked.count, 1)
@@ -103,7 +104,7 @@ import SkySteerCore
 
     func testTargetThatChangesDuringApprovalIsRefused() async throws {
         answer = true
-        desktop.targets = [LiveTarget(label: "Delete"), LiveTarget(label: "Restart Now")]
+        desktop.targets = [known("Delete"), known("Restart Now")]
         do { let got = try await refused("click 100 60"); XCTAssertEqual(got, .staleTarget) }
         XCTAssertTrue(sink.actions.isEmpty)
     }
@@ -121,10 +122,10 @@ import SkySteerCore
         answer = true
         _ = try await perform("key return")
         XCTAssertTrue(asked.isEmpty)
-        desktop.focused = LiveTarget(label: "Submit")
+        desktop.focused = known("Submit", role: "AXTextField")
         _ = try await perform("key return")
         XCTAssertEqual(asked.count, 1)
-        desktop.focused = LiveTarget()
+        desktop.focused = known("", role: "AXTextField")
         desktop.front = (42, "com.apple.MobileSMS")
         _ = try await perform("type hi\\n")
         XCTAssertEqual(asked.count, 2)
@@ -177,6 +178,8 @@ import SkySteerCore
 
     func testDragAlwaysReleasesTheButton() async throws {
         answer = true
+        let canvas = known("", role: "AXGroup")
+        desktop.targets = [canvas, canvas, canvas, canvas]
         let outcome = try await perform("drag 10 10 150 90")
         XCTAssertTrue(outcome.ran)
         XCTAssertEqual(sink.actions.first, .dragDown(CGPoint(x: 10, y: 10)))

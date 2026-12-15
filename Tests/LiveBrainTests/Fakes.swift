@@ -29,7 +29,7 @@ final class RecordingSink: InputSink, @unchecked Sendable {
 
 @MainActor final class FakeDesktop: LiveDesktop {
     var targets: [LiveTarget] = []
-    var focused = LiveTarget()
+    lazy var focused = known("", role: "AXTextField")
     var displayRect = CGRect(x: 0, y: 0, width: 200, height: 120)
     var front: (pid: Int32, bundleID: String?)? = (42, "com.example.editor")
     var bundles: [Int32: String] = [42: "com.example.editor"]
@@ -37,13 +37,24 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     var secureInput = false
     var opened: [String] = []
 
-    func target(at point: CGPoint) -> LiveTarget { targets.isEmpty ? LiveTarget(label: "Open") : targets.removeFirst() }
-    func focus() -> LiveTarget { focused }
+    func target(at point: CGPoint) -> LiveTarget { targets.isEmpty ? known("Open") : targets.removeFirst() }
+    /// Called on every focus query, so a test can move the keyboard at a chosen moment.
+    var onFocus: (() -> Void)?
+    func focus() -> LiveTarget { onFocus?(); return focused }
+    func focusedElement() -> ElementRef? { onFocus?(); return focused.element }
     func display() -> CGRect { displayRect }
     func frontApp() -> (pid: Int32, bundleID: String?)? { front }
     func bundleID(pid: Int32) -> String? { bundles[pid] }
     func windows() -> [WindowStamp] { windowList }
     func openApp(_ name: String, dryRun: Bool) async throws { opened.append(name) }
+}
+
+/// A readable accessibility element owned by the fake editor (pid 42). Each call makes a distinct element
+/// unless `object` is shared.
+func known(_ label: String, role: String = "AXButton", isPassword: Bool = false, object: AnyObject = NSObject(),
+           pid: Int32 = 42, parents: [ElementRef] = []) -> LiveTarget {
+    let element = ElementRef(pid: pid, role: role, object: object)
+    return LiveTarget(label: label, isPassword: isPassword, pid: pid, element: element, lineage: [element] + parents)
 }
 
 /// A 200 x 120 frame filled with one gray level, optionally with a bright square drawn at `mark`.

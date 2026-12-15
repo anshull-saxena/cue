@@ -39,7 +39,7 @@ import SkySteerCore
         XCTAssertFalse(model.execute)
     }
 
-    func testDeniedScreenRecordingFallsBackToDemo() async {
+    func testDeniedScreenRecordingStartsNothing() async {
         let backend = FakeBackend(grants: [.screen: false])
         let model = await connectedModel(backend)
         XCTAssertEqual(model.vision, .passed)
@@ -47,11 +47,8 @@ import SkySteerCore
         await model.startRehearsal()
         XCTAssertTrue(backend.liveRequests.isEmpty)
         XCTAssertEqual(model.mode, .idle)
-        XCTAssertTrue(model.notice?.contains("offline demo") == true)
-        XCTAssertTrue(model.fallbacks.contains { $0.contains("offline demo") })
-
-        model.startOfflineDemo()
-        XCTAssertEqual(model.mode, .offline)
+        XCTAssertTrue(model.notice?.contains("Screen Recording") == true)
+        XCTAssertTrue(model.fallbacks.contains { $0.contains("Screen Recording") })
     }
 
     func testDeniedAccessibilityKeepsRehearsal() async {

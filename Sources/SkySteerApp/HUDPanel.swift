@@ -146,6 +146,7 @@ struct HUDView: View {
         // A plain stack has a definite ideal height, so the panel never sizes itself to 0 x 0.
         VStack(alignment: .leading, spacing: 8) {
             header
+            status
             if hud.typing { taskField }
             if model.mode == .live { executeRow }
             if let notice = model.notice {
@@ -168,18 +169,9 @@ struct HUDView: View {
                 .font(.title3)
                 .foregroundStyle(Self.tint(model.hud.phase))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.hud.title).font(.headline)
-                if let detail = model.hud.detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.updatesFrequently)
+            Text(model.hud.title).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                .accessibilityAddTraits(.updatesFrequently)
             Spacer(minLength: 4)
-            Text(modeBadge).font(.caption2.weight(.semibold))
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(model.execute ? Color.red.opacity(0.2) : Color.secondary.opacity(0.15), in: Capsule())
             if model.mode == .live {
                 Button { Task { await model.toggleTalk() } } label: {
                     Image(systemName: model.talking ? "mic.fill" : "mic")
@@ -197,6 +189,21 @@ struct HUDView: View {
             .controlSize(.small)
             .disabled(!model.isRunning)
             .accessibilityHint("Stops the current task now.")
+        }
+    }
+
+    /// Below the buttons, so neither the reason nor the mode is squeezed by them.
+    private var status: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let detail = model.hud.detail {
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+            Spacer(minLength: 4)
+            Text(modeBadge).font(.caption2.weight(.semibold)).fixedSize()
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(model.execute ? Color.red.opacity(0.2) : Color.secondary.opacity(0.15), in: Capsule())
         }
     }
 
@@ -226,7 +233,7 @@ struct HUDView: View {
             Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.controlSize(.small)
         } else {
             HStack {
-                Text("Rehearsal: shows a ghost cursor and sends nothing.").font(.caption).foregroundStyle(.secondary)
+                Text("No clicks or keys are sent.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Execute…") { model.executeArmed = true }.controlSize(.small)
             }

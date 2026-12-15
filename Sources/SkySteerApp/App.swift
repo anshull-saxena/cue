@@ -24,7 +24,7 @@ enum SkySteerMain {
     private var items: [Item: NSMenuItem] = [:]
 
     private enum Item: CaseIterable {
-        case type, talk, stop, resume, demo, benchmark, settings, quit
+        case type, talk, stop, resume, settings, quit
     }
 
     static let welcomedKey = "SkySteerShowedWelcome"
@@ -72,8 +72,6 @@ enum SkySteerMain {
         add(.stop, "Stop", ".", #selector(stop))
         add(.resume, "Resume", "", #selector(resume))
         menu.addItem(.separator())
-        add(.demo, "Offline Demo", "", #selector(offlineDemo))
-        add(.benchmark, "Benchmark", "", #selector(benchmark))
         add(.settings, "Settings…", ",", #selector(settings))
         menu.addItem(.separator())
         add(.quit, "Quit SkySteer", "q", #selector(quit))
@@ -99,8 +97,6 @@ enum SkySteerMain {
 
     @objc private func stop() { model.stop() }
     @objc private func resume() { model.resume() }
-    @objc private func offlineDemo() { startDemo(.popup) }
-    @objc private func benchmark() { startDemo(.grid) }
     @objc private func settings() { showConnect() }
 
     @objc private func quit() {
@@ -110,23 +106,14 @@ enum SkySteerMain {
 
     // MARK: Windows
 
-    private func startDemo(_ scenario: Scenario) {
-        model.startOfflineDemo(scenario)
-        show("demo", title: "SkySteer Offline Demo",
-             OfflineDemoView(demo: model.demo,
-                             onStart: { [weak self] in self?.model.startOfflineDemo($0) },
-                             onStop: { [weak self] in self?.model.stop() }))
-    }
-
     private func showWelcome() {
         show("welcome", title: "Welcome to SkySteer",
-             WelcomeView(tryDemo: { [weak self] in self?.closeWindow("welcome"); self?.startDemo(.popup) },
-                         connect: { [weak self] in self?.closeWindow("welcome"); self?.showConnect() }))
+             WelcomeView(connect: { [weak self] in self?.closeWindow("welcome"); self?.showConnect() }))
     }
 
     private func showConnect() {
         show("connect", title: "Connect OpenAI",
-             ConnectView(model: model, tryDemo: { [weak self] in self?.startDemo(.popup) }))
+             ConnectView(model: model))
     }
 
     private func show(_ id: String, title: String, _ view: some View) {
@@ -154,7 +141,5 @@ enum SkySteerMain {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
         windows[id] = nil
-        // Closing the demo ends it; nothing keeps running unseen.
-        if id == "demo", model.mode == .offline { model.endSession() }
     }
 }

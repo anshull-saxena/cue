@@ -6,7 +6,6 @@ public final class LiveRunLog: @unchecked Sendable {
     private let file: FileHandle?
     private let lock = NSLock()
     public let path: String
-    private var utterances = 0
 
     public static var defaultFolder: String {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SkySteer").path
@@ -21,9 +20,6 @@ public final class LiveRunLog: @unchecked Sendable {
         guard FileManager.default.createFile(atPath: path, contents: nil) else { throw CommandError(message: "cannot write log") }
         file = FileHandle(forWritingAtPath: path)
     }
-
-    /// Numbers what the user says or types, so a command can be traced to the words that caused it.
-    func newUtterance() -> Int { lock.withLock { utterances += 1; return utterances } }
 
     public func write(_ event: String, at time: Double = nowMs(), _ fields: [String: Any] = [:]) {
         let record = fields.merging(["event": event, "t_ms": (time * 10).rounded() / 10, "brain": "live"]) { $1 }

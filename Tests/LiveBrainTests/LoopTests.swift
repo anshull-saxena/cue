@@ -97,6 +97,89 @@ import SkySteerCore
         XCTAssertEqual(events.events.last?.run, brain.run)
     }
 
+    func testRepliesWithoutACommandNeverCountAsDone() async {
+        for reply in [[], ["I would click the File menu."], ["I cannot do that.", "done"], ["click here now please"]] as [[String]] {
+            let sink = RecordingSink(), events = Collector()
+            let (brain, calls) = self.brain(lines: Array(repeating: reply, count: 10), frames: FakeFrames(makeFrame(id: 1)),
+                                            sink: sink, events: events)
+            brain.submit("Open the File menu")
+            let failed = await waitUntil { events.kinds().contains(.failed) }
+            XCTAssertTrue(failed)
+            XCTAssertFalse(events.kinds().contains(.finished), "\(reply)")
+            XCTAssertEqual(events.events.last?.reason, .invalid)
+            XCTAssertEqual(calls.count, LiveBrain.maxEmptyReplies)
+            XCTAssertTrue(sink.actions.isEmpty)
+        }
+    }
+
+    func testUnusableReplyIsLoggedByReasonOnly() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("live-log-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let log = try LiveRunLog(folder: folder), events = Collector()
+        let (brain, _) = self.brain(lines: [["The secret plan"], ["click one two"], ["done"]], frames: FakeFrames(makeFrame(id: 1)),
+                                    sink: RecordingSink(), events: events, log: log)
+        brain.submit("Open the File menu")
+        _ = await waitUntil { events.kinds().contains(.finished) }
+        let text = try String(contentsOfFile: log.path, encoding: .utf8)
+        for reason in ["not_a_command", "text_only", "bad_arguments"] { XCTAssertTrue(text.contains(reason), reason) }
+        XCTAssertFalse(text.contains("secret plan"))
+        XCTAssertFalse(text.contains("one two"))
+    }
+
+    // MARK: Unfinished sentences
+
+    private func hear(_ brain: LiveBrain, _ text: String, _ utterance: Int?, final: Bool) -> Int {
+        let ticket = brain.gate.advance()
+        brain.hear(text: text, utterance: utterance ?? ticket, final: final, ticket: ticket)
+        return utterance ?? ticket
+    }
+
+    func testPartialActsEarlyWaitsForTheEndAndIsNotRedone() async {
+        let sink = RecordingSink(), events = Collector()
+        let (brain, calls) = self.brain(lines: [["click 100 60", "done"], ["done"]], frames: FakeFrames(makeFrame(id: 1)),
+                                        sink: sink, events: events)
+        _ = hear(brain, "Open the report", nil, final: false)
+        let acted = await waitUntil { sink.actions.count == 1 }
+        XCTAssertTrue(acted, "starts on the partial")
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(events.kinds().contains(.finished), "done means nothing while the sentence is open")
+        XCTAssertEqual(calls.count, 1)
+        brain.confirmSpeech()
+        let finished = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    func testEmptyReplyToAPartialWaitsInsteadOfFailing() async {
+        let sink = RecordingSink(), events = Collector()
+        let (brain, calls) = self.brain(lines: [[], ["click 100 60", "done"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
+        let sentence = hear(brain, "Open the", nil, final: false)
+        _ = await waitUntil { calls.count == 1 }
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(events.kinds().contains(.rejected))
+        _ = hear(brain, "Open the report", sentence, final: true)
+        let finished = await waitUntil { events.kinds().contains(.finished) }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    func testStopAfterAPartialEndsItAndLateWordsStayDropped() async {
+        let sink = RecordingSink(), events = Collector()
+        let (brain, _) = self.brain(lines: [["wait 2000", "click 100 60"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
+        let sentence = hear(brain, "Open the report", nil, final: false)
+        let late = brain.gate.ticket
+        _ = await waitUntil { events.kinds().contains(.command) }
+        brain.gate.advance(stop: true)
+        brain.stopTask(.takeover, advance: false)
+        brain.hear(text: "Open the report now", utterance: sentence, final: true, ticket: late)
+        brain.hearEarlier(text: "Open the report now", utterance: sentence, ticket: late)
+        let closed = await waitUntil { !brain.isTaskOpen }
+        XCTAssertTrue(closed)
+        XCTAssertFalse(brain.isAwaitingSpeech)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(events.kinds().filter { $0 == .stopped }.count, 1)
+    }
+
     func testModelErrorFailsTheRun() async {
         let events = Collector()
         let reader: LiveReader = { _, _, _, _ in throw CommandError(message: "HTTP 401 invalid key") }

@@ -104,6 +104,13 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(try Step(line: "done Exported the PDF").command, .done)
     }
 
+    func testHarmlessFormattingIsAcceptedAndTypedTextIsKept() throws {
+        for line in ["- click 640 400", "1. click 640 400", "`click 640 400`", "click (640, 400)", "click 640, 400."] {
+            XCTAssertEqual(try Step(line: line).command, .click(x: 640, y: 400, .left), line)
+        }
+        XCTAssertEqual(try Step(line: "type Total (1, 2). ").command, .type("Total (1, 2). "))
+    }
+
     func testRejectsBadLines() {
         XCTAssertThrowsError(try Step(line: "move 1 2"))
         XCTAssertThrowsError(try Step(line: "click 1 2 3 4"))

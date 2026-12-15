@@ -13,7 +13,7 @@ import SkySteerSim
     var shutdowns = 0
     var keyChanges: [Bool] = []
 
-    func submit(_ text: String) async { submits.append(text) }
+    func submit(_ text: String) { submits.append(text) }
     func stop(_ reason: String) { stops.append(reason) }
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
         voiceStarts += 1

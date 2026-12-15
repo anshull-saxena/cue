@@ -40,7 +40,7 @@ import SkySteerSim
 
     var environment: [String: String] { backend.environment }
     var hasLive: Bool { live != nil }
-    var isRunning: Bool { hud.isActive || demo.running }
+    var isRunning: Bool { hud.isActive || demo.running || talking }
     var canResume: Bool {
         switch mode {
         case .live: return hud.isResumable && lastTask != nil
@@ -53,7 +53,7 @@ import SkySteerSim
     var fallbacks: [String] {
         var notes: [String] = []
         if permissions[.screen] == false {
-            notes.append("Without Screen Recording only the offline demo can run.")
+            notes.append("Without Screen Recording SkySteer cannot see the screen, so it cannot plan.")
         }
         if permissions[.accessibility] == false || permissions[.inputMonitoring] == false {
             notes.append("Rehearsal still works; Execute needs Accessibility and Input Monitoring.")
@@ -138,7 +138,7 @@ import SkySteerSim
             return
         }
         guard await check(.screen, request: true) else {
-            notice = "Screen Recording is off. The offline demo still works."
+            notice = "Screen Recording is off. SkySteer needs it to see the screen."
             return
         }
         let current = beginGeneration(.live)
@@ -166,15 +166,13 @@ import SkySteerSim
             live = run
             starting = false
             // Real input stays locked until the takeover monitor has seen one event from the user.
-            notice = (wantsExecute ? Self.executeReadyNotice
-                : "Rehearsal: SkySteer shows what it would do and sends nothing.")
-                + (backend.brain == .live ? " Planner: live brain." : "")
+            notice = wantsExecute ? Self.executeReadyNotice : Self.rehearsalNotice
         } catch {
             guard current == generation else { return }
             starting = false
             mode = .idle
             self.execute = false
-            notice = "Could not start: \(Self.describe(error)). The offline demo still works."
+            notice = "Could not start: \(Self.describe(error))."
         }
     }
 
@@ -206,7 +204,8 @@ import SkySteerSim
 
     // MARK: Tasks
 
-    static let stopWords: Set<String> = ["stop", "stop now", "cancel", "pause"]
+    static let rehearsalNotice =
+        "Rehearsal: screenshots and your task still go to OpenAI to plan, but no clicks or keys are sent to your Mac."
     static let executeReadyNotice =
         "Execute is on. Move the mouse or press a key once before sending a task. Moving the mouse later pauses SkySteer."
 
@@ -219,16 +218,15 @@ import SkySteerSim
     func submitTask(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let plain = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!?, "))
-        if Self.stopWords.contains(plain) { return stop() }
+        if StopWords.matches(text) { return stop() }
         guard let live, mode == .live else {
-            notice = "Connect a model to give your own tasks. The offline demo runs scripted ones."
+            notice = "Connect OpenAI first, then start a rehearsal."
             return
         }
         confirms.cancelAll()
         lastTask = text
         ghost = nil
-        Task { await live.submit(text) }
+        live.submit(text)
     }
 
     func stop() {
@@ -300,6 +298,8 @@ import SkySteerSim
         hud.apply(event)
         // The rehearsal preview stays up after .finished; only a new task clears it.
         if hud.run != before { ghost = nil }
+        // Spoken tasks can be resumed too.
+        if event.kind == .instruction, let text = event.note { lastTask = text }
         if Self.endsAttention(event) {
             // A stop or takeover voids the open question and ends continuous listening at once,
             // so later speech cannot quietly start something new.

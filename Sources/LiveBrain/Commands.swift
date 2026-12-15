@@ -28,7 +28,15 @@ public struct Step: Equatable, Sendable {
     }
 }
 
-public struct CommandError: Error, Equatable { public let message: String }
+/// `message` goes back to the model; only `code`, a fixed name, is ever logged.
+public struct CommandError: Error, Equatable {
+    public let message: String
+    public var code = CommandError.badArguments
+
+    public static let notACommand = "not_a_command"
+    public static let badArguments = "bad_arguments"
+    public static let tooLong = "too_long"
+}
 
 /// Declares each command once: the text syntax and the parser both come from here.
 struct CommandSpec {
@@ -128,21 +136,20 @@ extension Step {
 
     /// One line of compact text, e.g. `click 640 400 double`, `confirm key return`, `type hello\n`.
     public init(line raw: String) throws {
-        var line = Substring(raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r")))
-        line = line.drop { $0 == " " }
-        guard line.count <= 2000 else { throw CommandError(message: "line too long") }
+        guard raw.count <= 2000 else { throw CommandError(message: "line too long", code: CommandError.tooLong) }
+        var line = Substring(Self.normalize(raw))
         let confirm = line.hasPrefix("confirm ")
         if confirm { line = line.dropFirst("confirm ".count) }
         let name = String(line.prefix { $0 != " " })
         guard let spec = CommandSpec.all.first(where: { $0.name == name }) else {
-            throw CommandError(message: "unknown command \(name.prefix(20))")
+            throw CommandError(message: "not a command, ignored: \(name.prefix(20))", code: CommandError.notACommand)
         }
         let rest = line.dropFirst(name.count + 1)
         var arguments: [String: Any] = ["confirm": confirm]
         if let param = spec.params.first, case .rest = param.kind {
             arguments[param.name] = name == "type" ? Self.unescape(rest) : rest.trimmingCharacters(in: .whitespaces)
         } else {
-            let words = rest.split(separator: " ").map(String.init)
+            let words = rest.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
             // done may carry a trailing remark; every other command must match its syntax exactly.
             guard words.count <= spec.params.count || name == "done" else { throw CommandError(message: "\(name): too many values") }
             for (param, word) in zip(spec.params, words) {
@@ -150,6 +157,32 @@ extension Step {
             }
         }
         try self.init(name: name, arguments: arguments)
+    }
+
+    private static let listMarker = try! NSRegularExpression(pattern: #"^(?:[-*\u2022]|\d{1,2}[.)])\s+"#)
+    private static let pointerVerb = try! NSRegularExpression(pattern: #"^(?:confirm\s+)?(?:click|drag|scroll|wait)\b"#)
+
+    /// Strips harmless formatting models add around a command: list markers, wrapping backticks, and
+    /// commas, parentheses or a final period around coordinates. Typed text is never changed.
+    static func normalize(_ raw: String) -> String {
+        // Only leading space goes: a trailing space can be part of typed text.
+        var line = String(raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r")).drop { $0 == " " || $0 == "\t" })
+        if line.count >= 2, line.hasPrefix("`"), line.hasSuffix("`"), !line.hasPrefix("```") {
+            line = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        let range = NSRange(line.startIndex..., in: line)
+        if let match = listMarker.firstMatch(in: line, range: range), let found = Range(match.range, in: line) {
+            line.removeSubrange(found)
+        }
+        let pointer = pointerVerb.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+        if pointer {
+            line = String(line.map { ",()".contains($0) ? " " : $0 })
+        }
+        if pointer || line.hasPrefix("key ") || line.hasPrefix("confirm key ") || line.hasPrefix("open_app ") {
+            while let last = line.last, ".;".contains(last) { line.removeLast() }
+            line = line.trimmingCharacters(in: .whitespaces)
+        }
+        return line
     }
 
     private static func unescape(_ text: Substring) -> String {

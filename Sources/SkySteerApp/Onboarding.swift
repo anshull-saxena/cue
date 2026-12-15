@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// First screen: two ways in, neither of which asks for anything up front.
+/// First screen. Nothing is requested until the user chooses to connect.
 struct WelcomeView: View {
-    let tryDemo: () -> Void
     let connect: () -> Void
 
     var body: some View {
@@ -12,11 +11,9 @@ struct WelcomeView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             entry(title: "Connect OpenAI", symbol: "key",
-                  text: "Paste your OpenAI key and see where your data goes, then check permissions. Starts in rehearsal.",
+                  text: "Paste your OpenAI key and see where your data goes, then check permissions. Starts in rehearsal, "
+                    + "which still sends screenshots to OpenAI but no clicks or keys to your Mac.",
                   action: connect)
-            entry(title: "Try Offline Demo", symbol: "play.rectangle",
-                  text: "No permissions, no key, no network. A scripted replay on a simulated desktop.",
-                  action: tryDemo)
         }
         .padding(24)
         .frame(width: 460)
@@ -45,7 +42,6 @@ struct WelcomeView: View {
 /// Connect a Model, which doubles as Settings: provider, key, vision check and permission checklist.
 struct ConnectView: View {
     @ObservedObject var model: AppModel
-    let tryDemo: () -> Void
 
     var body: some View {
         Form {
@@ -56,8 +52,11 @@ struct ConnectView: View {
                         .disabled(model.vision == .checking)
                     visionStatus
                 }
-                Text("Sends one synthetic test image, never your screen, to confirm the model can point at things.")
+                Text("Sends synthetic test images to \(ProviderDraft.host), never your screen, to confirm the model can point at "
+                     + "things and to warm up the connection. Starting a session, typing a task or turning on Talk may send "
+                     + "another warm-up image. These requests may cost money too.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section("Permissions") {
                 ForEach(Permission.allCases) { permission in
@@ -75,12 +74,13 @@ struct ConnectView: View {
                 HStack {
                     Button("Start Rehearsal") { Task { await model.startRehearsal() } }
                         .disabled(model.vision != .passed || model.starting)
-                    Button("Try Offline Demo", action: tryDemo)
                     Spacer()
                     if model.mode != .idle { Button("End Session", action: model.endSession) }
                 }
-                Text("Rehearsal shows what SkySteer would do and sends no input. Turn on Execute from the capsule.")
+                Text("Rehearsal still sends screenshots and your task to OpenAI to plan, and shows where it would act, "
+                     + "but sends no clicks or keys to your Mac. Turn on Execute from the capsule.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let notice = model.notice { Text(notice).font(.caption) }
             }
         }
@@ -115,9 +115,9 @@ struct ConnectView: View {
     }
 
     private var destination: String {
-        "Your key, screenshots of your main display, your task and recent results will be sent to "
-            + "\(ProviderDraft.host). Talk audio goes there too, only while Talk is on. "
-            + "Requests may cost money on your account. Nothing is sent until you start."
+        "While a task runs, in Rehearsal and Execute alike, screenshots of your main display, your task and recent results "
+            + "go to \(ProviderDraft.host) with your key. While Talk is on, what you say is uploaded there as audio. "
+            + "Requests may cost money on your account. Nothing is sent before you press Check Model."
     }
 
     @ViewBuilder private var visionStatus: some View {

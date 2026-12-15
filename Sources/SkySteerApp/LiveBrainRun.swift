@@ -4,79 +4,126 @@ import MacDesktop
 import Providers
 import SkySteerCore
 
-/// Which planner drives a live session. Chosen at launch with SKYSTEER_BRAIN; the default is the session brain.
-enum BrainKind: String, Equatable {
-    case session, live
+/// Connects the takeover monitor and voice input to the live brain. Both call in from their own threads,
+/// so every call first advances the brain's gate under its lock, which voids older posts at once, and then
+/// hands the rest to the brain on the main actor. Words are tied to the ticket taken here; when anything
+/// newer has happened by the time they arrive, the brain drops them.
+final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
+    let gate: LiveGate
+    private let lock = NSLock()
+    private var hearing = true
+    private var prepared: (ticket: Int, text: String)?
+    /// Which sentence a ticket belongs to, named by the ticket the sentence began with.
+    private var sentences: [Int: Int] = [:]
+    private var stopReason = Rejection.cancelled
+    private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
 
-    static let environmentName = "SKYSTEER_BRAIN"
-
-    init(environment: [String: String], defaults: UserDefaults? = nil) {
-        let value = (environment[Self.environmentName] ?? defaults?.string(forKey: Self.environmentName) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        self = BrainKind(rawValue: value) ?? .session
+    init(gate: LiveGate, main: @escaping @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void) {
+        self.gate = gate
+        self.main = main
     }
 
-    var label: String {
-        switch self {
-        case .session: return "session brain"
-        case .live: return "live brain"
+    /// Off while voice is being closed or replaced by typed words: nothing said then can act any more.
+    func setHearing(_ on: Bool) {
+        lock.withLock {
+            hearing = on
+            prepared = nil
+            sentences = [:]
         }
     }
-}
 
-/// A screen source that never produces a frame. It keeps the anchor session's placeholder run waiting forever,
-/// so the anchor never plans, captures or posts anything.
-final class IdleSource: ScreenSource {
-    func latestFrame() -> Frame? { nil }
-    func confirmFresh(since time: TimeInterval, timeout: TimeInterval) async -> Bool {
-        while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000) }
-        return false
+    var lastStop: Rejection { lock.withLock { stopReason } }
+
+    // MARK: Takeover
+
+    var takeoverTicket: Int { gate.ticket }
+    var isConfirming: Bool { gate.isConfirming }
+
+    /// Takeover, lost monitoring, stop words and failed speech all stop the task.
+    func stop(_ reason: String) {
+        gate.advance(stop: true)
+        let rejection = Rejection(rawValue: reason) ?? .cancelled
+        lock.withLock {
+            prepared = nil
+            stopReason = rejection
+        }
+        main { $0.stopTask(rejection, advance: false) }
     }
-    func scene() -> DesktopScene { DesktopScene(windows: [], focus: Focus(app: "", windowID: nil)) }
-    func target(at point: CGPoint?) -> TargetInfo { TargetInfo(label: nil, isSecure: nil, element: nil) }
-}
 
-/// Never asked: the anchor session's placeholder run waits for a frame that never comes.
-struct IdleModel: ModelClient {
-    func stream(_ request: TurnRequest) -> ModelStream {
-        ModelStream(events: AsyncThrowingStream { $0.finish() }, cancel: {})
-    }
-}
+    // MARK: Speech
 
-/// What the anchor session's events mean for the live brain.
-enum AnchorSignal: Equatable {
-    case ignore, rearm
-    case partial(String), final(String), finalUnchanged
-    case takeover(Rejection)
+    var speechTicket: Int { gate.ticket }
 
-    static let placeholder = "SkySteer live brain is idle."
-
-    init(_ event: LabEvent) {
-        if event.note == Self.placeholder { self = .ignore; return }
-        switch event.kind {
-        case .preparing: self = event.note.map(AnchorSignal.partial) ?? .ignore
-        case .instruction, .transcriptFinal: self = event.note.map(AnchorSignal.final) ?? .finalUnchanged
-        case .stopped:
-            switch event.reason {
-            case .superseded?: self = .ignore
-            case .takeover?: self = .takeover(.takeover)
-            case .listeningLost?: self = .takeover(.listeningLost)
-            default: self = .rearm
+    func holdForSpeech(ticket: Int?) -> Int? {
+        let next: Int? = lock.withLock {
+            guard hearing else { return nil }
+            guard let ticket else {
+                let next = gate.advance(held: true)
+                sentences = sentences.filter { $0.key > next - 100 }
+                sentences[next] = next
+                prepared = nil
+                return next
             }
-        case .failed, .finished: self = .rearm
-        default: self = .ignore
+            guard let next = gate.advance(from: ticket, held: true) else { return nil }
+            sentences[next] = sentences[ticket] ?? ticket
+            prepared = nil
+            return next
         }
+        guard let next else { return nil }
+        main { $0.holdForSpeech(ticket: next) }
+        return next
+    }
+
+    /// A steady partial at a pause. The plan may start on it; its final confirms or corrects it.
+    func prepare(_ text: String, ticket: Int?) -> Int? {
+        let started: (ticket: Int, sentence: Int)? = lock.withLock {
+            guard hearing, let ticket, let next = gate.advance(from: ticket) else { return nil }
+            let sentence = sentences[ticket] ?? ticket
+            sentences[next] = sentence
+            prepared = (next, text)
+            return (next, sentence)
+        }
+        guard let started else { return nil }
+        main { $0.hear(text: text, utterance: started.sentence, final: false, ticket: started.ticket) }
+        return started.ticket
+    }
+
+    func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
+        enum Action { case ignore, dropped, same, earlier(Int, Int), words(Int, Int) }
+        let action: Action = lock.withLock {
+            guard hearing, let ticket else { return .ignore }
+            let sentence = sentences[ticket] ?? ticket
+            // The same words as the partial the plan already started on: nothing is redone.
+            if gate.isCurrent(ticket), let earlier = prepared, earlier.ticket == ticket, Transcript.isSame(earlier.text, text) {
+                prepared = nil
+                return .same
+            }
+            if let next = gate.advance(from: ticket) {
+                prepared = nil
+                return .words(sentence, next)
+            }
+            // Stopped since: gone. Otherwise the user is already saying the next sentence, and both count.
+            return gate.wasStopped(since: ticket) ? .dropped : .earlier(sentence, ticket)
+        }
+        switch action {
+        case .ignore: return false
+        case .dropped:
+            let reason = lastStop
+            main { $0.reportDropped(reason) }
+            return false
+        case .same: main { $0.confirmSpeech() }
+        case .earlier(let sentence, let ticket): main { $0.hearEarlier(text: text, utterance: sentence, ticket: ticket) }
+        case .words(let sentence, let next): main { $0.hear(text: text, utterance: sentence, final: true, ticket: next) }
+        }
+        return true
     }
 }
 
-/// Runs the live brain inside the same app shell as the session brain: the same capsule, approval panel,
-/// voice input, takeover monitor and input sink. Takeover and voice input are built around a `Session`, so an
-/// anchor session holds them. It always has a placeholder run that never acts; a takeover stops that run, which
-/// is how the live brain hears about it, and voice transcripts arrive as the anchor's instruction events.
+/// A live session: local screen capture, the live brain, and in Execute the takeover monitor and real input.
 @MainActor final class LiveBrainRun: LiveRun {
     private let brain: LiveBrain
+    private let bridge: LiveBridge
     private let screen: LiveScreen
-    private let anchor: Session
     private let takeover: Takeover?
     private var voice: VoiceInput?
     private var closed = false
@@ -84,67 +131,59 @@ enum AnchorSignal: Equatable {
     static func make(config: ProviderConfig, execute: Bool, callbacks: LiveCallbacks) async throws -> LiveBrainRun {
         guard let key = config.apiKey, !key.isEmpty else { throw Rejection.unavailable }
         let screen = LiveScreen(onFailure: callbacks.onCaptureStopped)
-        try await screen.start()
-        let sink: any InputSink = execute ? EventSink() : GhostSink(onGhost: callbacks.onGhost)
-        let box = RunBox()
-        let anchor = Session(source: IdleSource(), sink: sink, model: IdleModel(), confirm: { _ in false },
-                             onEvent: { event in
-                                 DispatchQueue.main.async { MainActor.assumeIsolated { box.run?.anchorEvent(event) } }
-                             })
+        do { try await screen.start() } catch {
+            await screen.stop()
+            throw error
+        }
+        let eventSink = execute ? EventSink() : nil
+        let sink: any InputSink = eventSink ?? GhostSink(onGhost: callbacks.onGhost)
+        let brain = LiveBrain(options: LiveOptions(model: config.model), key: key, frames: screen, desktop: SystemDesktop(),
+                              sink: sink, log: try? LiveRunLog(), confirm: callbacks.confirm, onEvent: callbacks.onEvent)
+        let box = WeakBrain(brain)
+        let bridge = LiveBridge(gate: brain.gate) { work in
+            DispatchQueue.main.async { MainActor.assumeIsolated { if let brain = box.brain { work(brain) } } }
+        }
         var takeover: Takeover?
-        if execute {
-            // No real input until the takeover monitor is listening.
+        if let eventSink {
+            // No real input until the takeover monitor is listening and has seen the user.
             let monitor = Takeover()
-            do { try monitor.start(session: anchor) } catch {
-                anchor.stop("Takeover monitor unavailable")
+            do { try monitor.start(target: bridge, sink: eventSink) } catch {
                 await screen.stop()
                 throw error
             }
             takeover = monitor
         }
-        let brain = LiveBrain(options: LiveOptions(model: config.model), key: key, frames: screen, desktop: SystemDesktop(),
-                              sink: sink, log: try? LiveRunLog(), confirm: callbacks.confirm, onEvent: callbacks.onEvent)
-        let run = LiveBrainRun(brain: brain, screen: screen, anchor: anchor, takeover: takeover)
-        box.run = run
         brain.start()
         brain.prime()
-        run.arm()
-        return run
+        return LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover)
     }
 
-    private final class RunBox: @unchecked Sendable { weak var run: LiveBrainRun? }
-
-    private init(brain: LiveBrain, screen: LiveScreen, anchor: Session, takeover: Takeover?) {
-        (self.brain, self.screen, self.anchor, self.takeover) = (brain, screen, anchor, takeover)
+    private final class WeakBrain: @unchecked Sendable {
+        weak var brain: LiveBrain?
+        init(_ brain: LiveBrain) { self.brain = brain }
     }
 
-    private func arm() {
+    private init(brain: LiveBrain, bridge: LiveBridge, screen: LiveScreen, takeover: Takeover?) {
+        (self.brain, self.bridge, self.screen, self.takeover) = (brain, bridge, screen, takeover)
+    }
+
+    func submit(_ text: String) {
         guard !closed else { return }
-        anchor.submit(AnchorSignal.placeholder)
-    }
-
-    func anchorEvent(_ event: LabEvent) {
-        guard !closed else { return }
-        switch AnchorSignal(event) {
-        case .ignore: break
-        case .rearm: DispatchQueue.main.async { [weak self] in self?.arm() }
-        case .partial(let text): brain.hear(text: text, utterance: brain.openUtterance, final: false)
-        case .final(let text): brain.hear(text: text, utterance: brain.openUtterance, final: true)
-        case .finalUnchanged: brain.confirmSpeech()
-        case .takeover(let reason):
-            // Reaching for the approval panel is not a takeover; the question itself decides.
-            if !brain.isConfirming { brain.stopTask(reason) }
-            DispatchQueue.main.async { [weak self] in self?.arm() }
+        bridge.setHearing(false)
+        // Old actions stop here, and a stop or takeover from now on also drops these words.
+        let ticket = brain.holdForTyping()
+        Task {
+            await closeVoice()
+            // Give focus back first so the first look sees the app the user means.
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !closed else { return }
+            guard let next = brain.gate.advance(from: ticket) else {
+                // Newer typed words speak for themselves; a stop has to be shown.
+                if brain.gate.wasStopped(since: ticket) { brain.reportDropped(bridge.lastStop) }
+                return
+            }
+            brain.hear(text: text, utterance: nil, final: true, ticket: next)
         }
-    }
-
-    func submit(_ text: String) async {
-        let ticket = brain.gate.ticket
-        await stopVoice()
-        // Give focus back first so the first look sees the app the user means.
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        guard !closed, brain.gate.isCurrent(ticket) else { return }
-        brain.submit(text)
     }
 
     func stop(_ reason: String) {
@@ -153,16 +192,26 @@ enum AnchorSignal: Equatable {
 
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
         await stopVoice()
-        let input = VoiceInput(session: anchor, apiKey: apiKey, onStatus: onStatus)
+        guard !closed else { return }
+        bridge.setHearing(true)
+        let input = VoiceInput(target: bridge, apiKey: apiKey, onStatus: onStatus)
         voice = input
         try await input.start(continuous: true)
     }
 
+    /// Closing the microphone in the middle of a sentence loses its end, which may have been a correction,
+    /// so the task it would have changed stops too.
     func stopVoice() async {
+        guard voice != nil else { return }
+        bridge.setHearing(false)
+        if brain.isAwaitingSpeech { brain.stopTask(.cancelled) }
+        await closeVoice()
+    }
+
+    private func closeVoice() async {
         guard let input = voice else { return }
         voice = nil
         await input.abort()
-        brain.confirmSpeech(heard: false)
     }
 
     func panelIsKey(_ value: Bool) {}
@@ -172,7 +221,6 @@ enum AnchorSignal: Equatable {
         closed = true
         brain.shutdown()
         takeover?.stop()
-        anchor.stop("SkySteer ended this session")
         await stopVoice()
         await screen.stop()
     }

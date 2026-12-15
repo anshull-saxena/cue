@@ -3,14 +3,57 @@ import ApplicationServices
 import Carbon
 import SkySteerCore
 
+/// One accessibility element, compared within this process only and never logged. Identity is `CFEqual` on
+/// the retained element itself; the hash only speeds up lookups and is never taken as identity.
+public struct ElementRef: Hashable, @unchecked Sendable {
+    public let pid: Int32
+    public let role: String
+    private let object: AnyObject
+
+    public init(pid: Int32, role: String, object: AnyObject) { (self.pid, self.role, self.object) = (pid, role, object) }
+
+    public static func == (a: ElementRef, b: ElementRef) -> Bool {
+        a.pid == b.pid && a.role == b.role && CFEqual(a.object as CFTypeRef, b.object as CFTypeRef)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(pid)
+        hasher.combine(role)
+        hasher.combine(CFHash(object as CFTypeRef))
+    }
+}
+
 /// What the Accessibility API says about the place a command would act on.
+/// `element == nil` means the API could not tell; that is never treated as safe for real input.
 public struct LiveTarget: Equatable, Sendable {
     public var label = ""
-    public var isPassword = false
+    /// Nil when unknown.
+    public var isPassword: Bool?
+    public var pid: Int32?
+    public var element: ElementRef?
+    /// The element and a few ancestors, to match a click with the keyboard focus it produced.
+    public var lineage: [ElementRef] = []
 
-    public init(label: String = "", isPassword: Bool = false) {
+    public init(label: String = "", isPassword: Bool? = nil, pid: Int32? = nil, element: ElementRef? = nil,
+                lineage: [ElementRef] = []) {
         self.label = label
         self.isPassword = isPassword
+        self.pid = pid
+        self.element = element
+        self.lineage = lineage.isEmpty ? element.map { [$0] } ?? [] : lineage
+    }
+
+    public var isKnown: Bool { element != nil }
+
+    /// The element, or something it sits in, takes typed text.
+    public var isTextInput: Bool {
+        lineage.contains { ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains($0.role) }
+    }
+
+    /// True when one element is the other or one of its near ancestors.
+    public func isRelated(to other: LiveTarget) -> Bool {
+        guard let mine = element, let theirs = other.element else { return false }
+        return mine == theirs || other.lineage.contains(mine) || lineage.contains(theirs)
     }
 }
 
@@ -20,34 +63,52 @@ public struct WindowStamp: Equatable, Sendable {
     public let pid: Int32
     public let bounds: CGRect
     public let isOwn: Bool
+    /// 0 for normal windows; menus, panels, alerts and overlays sit higher.
+    public let layer: Int
 
-    public init(id: Int, pid: Int32, bounds: CGRect, isOwn: Bool) {
-        (self.id, self.pid, self.bounds, self.isOwn) = (id, pid, bounds, isOwn)
+    public init(id: Int, pid: Int32, bounds: CGRect, isOwn: Bool, layer: Int = 0) {
+        (self.id, self.pid, self.bounds, self.isOwn, self.layer) = (id, pid, bounds, isOwn, layer)
     }
 }
 
 public enum WindowList {
-    /// Front to back, layer 0 only, including SkySteer's own windows so a click on them can be refused.
+    /// Front to back, every layer, including SkySteer's own windows so a click on them can be refused.
     public static func snapshot() -> [WindowStamp] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return [] }
-        return parse(list, ownPID: getpid())
+        // The pointer is itself a window above everything else and never receives a click.
+        let pointer = Int(CGWindowLevelForKey(.cursorWindow))
+        return parse(list, ownPID: getpid(), allLayers: true).filter { $0.layer < pointer }
     }
 
-    static func parse(_ list: [[String: Any]], ownPID: Int32) -> [WindowStamp] {
+    static func parse(_ list: [[String: Any]], ownPID: Int32, allLayers: Bool = false) -> [WindowStamp] {
         list.compactMap { info in
-            guard (info[kCGWindowLayer as String] as? Int) == 0,
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            guard allLayers || layer == 0,
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let id = info[kCGWindowNumber as String] as? Int,
                   let pid = info[kCGWindowOwnerPID as String] as? Int32,
                   let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsInfo as CFDictionary) else { return nil }
-            return WindowStamp(id: id, pid: pid, bounds: bounds, isOwn: pid == ownPID)
+            return WindowStamp(id: id, pid: pid, bounds: bounds, isOwn: pid == ownPID, layer: layer)
         }
     }
 
+    /// The topmost normal (layer 0) window under the point, or SkySteer's own window if one is in front.
     public static func top(at point: CGPoint, in windows: [WindowStamp]) -> WindowStamp? {
+        windows.first { $0.bounds.contains(point) && ($0.layer == 0 || $0.isOwn) }
+    }
+
+    /// Whatever is frontmost under the point at any layer: a menu, alert, popover or normal window.
+    public static func front(at point: CGPoint, in windows: [WindowStamp]) -> WindowStamp? {
         windows.first { $0.bounds.contains(point) }
+    }
+
+    /// What a click planned on `known` windows would hit: the normal window under the point, unless something at a
+    /// higher layer, such as an alert or menu, has opened over it since.
+    public static func target(at point: CGPoint, in windows: [WindowStamp], knownTo known: [WindowStamp]) -> WindowStamp? {
+        if let front = front(at: point, in: windows), front.layer != 0, !known.contains(where: { $0.id == front.id }) { return front }
+        return top(at: point, in: windows)
     }
 }
 
@@ -135,6 +196,12 @@ public enum LiveRisk {
         }
     }
 
+    /// Editing keys that leave the keyboard in the same field.
+    static func keepsFocus(_ chord: KeyChord) -> Bool {
+        if chord.modifiers == [.cmd] { return ["a", "c", "v", "x", "z"].contains(chord.key) }
+        return ["delete", "left", "right", "up", "down", "home", "end"].contains(chord.key)
+    }
+
     /// Nil when no approval is needed, otherwise the reason shown in the approval panel.
     public static func confirmationReason(_ step: Step, target: LiveTarget, frontApp: String?) -> String? {
         if case .drag = step.command { return "Releasing a drag may move or drop an item." }
@@ -189,38 +256,51 @@ public enum LiveAccessibility {
         return (found as! AXUIElement)
     }
 
+    private static func ref(_ element: AXUIElement) -> ElementRef {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return ElementRef(pid: pid, role: value(element, kAXRoleAttribute) as? String ?? "", object: element)
+    }
+
     private static func describe(_ start: AXUIElement) -> LiveTarget {
-        var current: AXUIElement? = start, target = LiveTarget()
+        let first = ref(start)
+        var current: AXUIElement? = start, label = "", isPassword = false, lineage: [ElementRef] = []
         // A hit inside a button often returns its text or icon, so look a little way up for the control.
-        for _ in 0..<3 {
+        for depth in 0..<4 {
             guard let element = current else { break }
             let role = value(element, kAXRoleAttribute) as? String ?? ""
-            if value(element, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { target.isPassword = true }
-            if ["AXButton", "AXMenuItem", "AXLink", "AXMenuButton", "AXDockItem", "AXImage", "AXStaticText"].contains(role) {
+            lineage.append(depth == 0 ? first : ref(element))
+            if value(element, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { isPassword = true }
+            if label.isEmpty, ["AXButton", "AXMenuItem", "AXLink", "AXMenuButton", "AXDockItem", "AXImage", "AXStaticText",
+                               "AXMenuBarItem", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXTab"].contains(role) {
                 let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute,
                              role == "AXStaticText" ? kAXValueAttribute : kAXTitleAttribute]
-                target.label = names.compactMap { value(element, $0) as? String }.first { !$0.isEmpty } ?? target.label
-                if role != "AXImage", role != "AXStaticText" { break }
+                label = names.compactMap { value(element, $0) as? String }.first { !$0.isEmpty } ?? ""
             }
             current = Self.element(element, kAXParentAttribute)
         }
-        return target
+        return LiveTarget(label: label, isPassword: isPassword, pid: first.pid, element: first, lineage: lineage)
     }
 
     public static func target(at point: CGPoint) -> LiveTarget {
         var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success,
+        guard AXIsProcessTrusted(), AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success,
               let found else { return LiveTarget() }
         return describe(found)
     }
 
+    public static func focusedElement() -> ElementRef? {
+        AXIsProcessTrusted() ? element(system, kAXFocusedUIElementAttribute).map(ref) : nil
+    }
+
     /// The focused field, plus the button Return would press in the focused window.
     public static func focus() -> LiveTarget {
-        var target = element(system, kAXFocusedUIElementAttribute).map(describe) ?? LiveTarget()
-        target.isPassword = target.isPassword || IsSecureEventInputEnabled()
+        var target = (AXIsProcessTrusted() ? element(system, kAXFocusedUIElementAttribute).map(describe) : nil) ?? LiveTarget()
+        if IsSecureEventInputEnabled() { target.isPassword = true }
         if !LiveRisk.label(target.label), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
            let window = element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
            let button = element(window, kAXDefaultButtonAttribute) {
+            // Return presses this button, so its name decides whether Return needs approval.
             target.label = describe(button).label
         }
         return target

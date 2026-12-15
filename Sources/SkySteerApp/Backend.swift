@@ -1,4 +1,5 @@
 import AppKit
+import LiveBrain
 import MacDesktop
 import Providers
 import SkySteerCore
@@ -71,7 +72,7 @@ final class GhostSink: InputSink {
 
 /// One live connection: capture, session and, in Execute, the takeover monitor.
 @MainActor protocol LiveRun: AnyObject {
-    func submit(_ text: String) async
+    func submit(_ text: String)
     func stop(_ reason: String)
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws
     func stopVoice() async
@@ -114,21 +115,13 @@ struct LiveCallbacks {
     func prime(_ config: ProviderConfig)
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
     func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun
-    /// Which planner live sessions use.
-    var brain: BrainKind { get }
-}
-
-extension Backend {
-    var brain: BrainKind { .session }
 }
 
 @MainActor final class SystemBackend: Backend {
     let environment: [String: String]
-    let brain: BrainKind
 
     init() {
         let name = ProviderDraft.environmentName
-        brain = BrainKind(environment: ProcessInfo.processInfo.environment, defaults: UserDefaults.standard)
         environment = ProcessInfo.processInfo.environment.filter { $0.key == name }
         // Keep the key in this process only; nothing it starts should inherit it.
         unsetenv(name)
@@ -146,91 +139,18 @@ extension Backend {
         try await ProviderFactory.checkVision(config)
     }
 
+    /// Warms the live brain's own connection with a synthetic image. No screen is sent.
     func prime(_ config: ProviderConfig) {
-        Task.detached { await ProviderFactory.prime(config) }
+        guard let key = config.apiKey, !key.isEmpty else { return }
+        LiveBrain.prime(options: LiveOptions(model: config.model), key: key)
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
-        if brain == .live {
-            return try await LiveBrainRun.make(config: request.config, execute: request.execute, callbacks: callbacks)
-        }
-        let model = try ProviderFactory.make(request.config)
-        let capture = ScreenCapture(onStopped: callbacks.onCaptureStopped)
-        try await capture.start()
-        let sink: any InputSink = request.execute ? EventSink() : GhostSink(onGhost: callbacks.onGhost)
-        let session = Session(source: capture, sink: sink, model: model,
-                              confirm: callbacks.confirm, onEvent: { event in
-                                  capture.record(event)
-                                  callbacks.onEvent(event)
-                              })
-        var takeover: Takeover?
-        if request.execute {
-            // No real input until the takeover monitor is listening.
-            let monitor = Takeover()
-            do { try monitor.start(session: session) } catch {
-                session.stop("Takeover monitor unavailable")
-                await capture.stop()
-                throw error
-            }
-            takeover = monitor
-        }
-        return SessionRun(session: session, capture: capture, takeover: takeover)
+        try await LiveBrainRun.make(config: request.config, execute: request.execute, callbacks: callbacks)
     }
 
     func makeDemo(_ scenario: Scenario, seed: UInt64, onEvent: @escaping @Sendable (LabEvent) -> Void) -> DemoRun {
-        // Scripted model, simulated desktop: no permission, key or network.
+        // Scripted model, simulated desktop: no permission, key or network. Kept for offline tests.
         ScenarioRun(scenario: scenario, seed: seed, model: nil, onEvent: onEvent)
-    }
-}
-
-@MainActor final class SessionRun: LiveRun {
-    private let session: Session
-    private let capture: ScreenCapture
-    private let takeover: Takeover?
-    private var voice: VoiceInput?
-
-    init(session: Session, capture: ScreenCapture, takeover: Takeover?) {
-        self.session = session
-        self.capture = capture
-        self.takeover = takeover
-    }
-
-    func submit(_ text: String) async {
-        // Pause whatever runs now, then drop older speech so its transcript cannot replace this text.
-        session.holdForSpeech()
-        let ticket = session.gate.ticket
-        await stopVoice()
-        // Give focus back first so the first look sees the app the user means.
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        // Refused if the user stopped, took over or gave another task meanwhile.
-        session.submit(text, ticket: ticket)
-    }
-
-    func stop(_ reason: String) {
-        session.stop(reason)
-    }
-
-    func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
-        await stopVoice()
-        let input = VoiceInput(session: session, apiKey: apiKey, onStatus: onStatus)
-        voice = input
-        try await input.start(continuous: true)
-    }
-
-    func stopVoice() async {
-        guard let input = voice else { return }
-        voice = nil
-        await input.abort()
-    }
-
-    func panelIsKey(_ value: Bool) {
-        capture.setPanelIsKey(value)
-    }
-
-    func shutdown() async {
-        session.stop("SkySteer ended this session")
-        takeover?.stop()
-        await stopVoice()
-        await capture.stop()
     }
 }
