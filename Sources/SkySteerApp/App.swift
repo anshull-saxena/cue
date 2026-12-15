@@ -41,6 +41,10 @@ enum SkySteerMain {
         self.makeWindow = makeWindow
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = Self.makeMainMenu()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: "SkySteer")
@@ -69,6 +73,19 @@ enum SkySteerMain {
     }
 
     // MARK: Menu
+
+    /// Never visible in a menu bar app, but AppKit finds Command-V and the other editing shortcuts here.
+    /// With no target, each action goes to the focused field, which decides what it allows.
+    private static func makeMainMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let main = NSMenu()
+        main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        return main
+    }
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()

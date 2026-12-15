@@ -25,6 +25,27 @@ import SkySteerCore
         XCTAssertFalse(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: visible))
     }
 
+    func testLaunchInstallsEditShortcutsForTheFocusedField() throws {
+        let app = NSApplication.shared
+        let previous = app.mainMenu
+        defer { app.mainMenu = previous }
+        makeDelegate(AppModel(backend: FakeBackend()), welcomed: true)
+            .applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
+
+        let edit = try XCTUnwrap(app.mainMenu?.item(withTitle: "Edit")?.submenu)
+        let expected: [(key: String, action: Selector)] = [
+            ("x", #selector(NSText.cut(_:))), ("c", #selector(NSText.copy(_:))),
+            ("v", #selector(NSText.paste(_:))), ("a", #selector(NSText.selectAll(_:))),
+        ]
+        for (key, action) in expected {
+            let item = try XCTUnwrap(edit.items.first { $0.keyEquivalent == key }, key)
+            XCTAssertEqual(item.action, action)
+            XCTAssertEqual(item.keyEquivalentModifierMask, .command)
+            // A fixed target would bypass the focused field and its password protection.
+            XCTAssertNil(item.target)
+        }
+    }
+
     func testWelcomeShowsOnceThenLaunchOpensConnect() {
         let delegate = makeDelegate(AppModel(backend: FakeBackend()), welcomed: false)
         delegate.showLaunchWindow()
