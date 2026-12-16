@@ -217,7 +217,7 @@ final class BubblePanel: NSPanel {
     private let bubble = BubbleModel()
     private let panel: BubblePanel
     private var watches: Set<AnyCancellable> = []
-    /// The run whose answer the user closed. Reopening clears it.
+    /// The run whose answer the user closed. It is not shown again.
     private var closedRun: Int?
 
     init(model: AppModel, state: HUDController, capsule: @escaping () -> CGRect) {

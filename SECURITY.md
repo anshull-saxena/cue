@@ -1,6 +1,6 @@
 # Security Policy
 
-SkySteer captures your main display and, once you choose **Start Now** in setup or **Start** on the capsule, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
+SkySteer captures your main display and, once you choose **Start Now**, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
 
 ## Reporting a Vulnerability
 

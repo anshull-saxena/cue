@@ -3,7 +3,7 @@ import LiveBrain
 import Providers
 import SkySteerCore
 
-/// App state. A session is always Execute: it starts only when the user presses Start Execute, and every start or end
+/// App state. A session is always Execute: it starts only when the user presses Start Now, and every start or end
 /// begins a new generation, so anything from an older one is dropped.
 @MainActor final class AppModel: ObservableObject {
     enum Mode: Equatable { case idle, live }

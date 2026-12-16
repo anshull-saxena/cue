@@ -189,7 +189,8 @@ struct PreferencesCard: View {
 
     var body: some View {
         Card {
-            row("Talk Key", "Hold to talk. Press twice for hands-free.") {
+            // Two sentences, one line each: together they are wider than the row.
+            row("Talk Key", "Press twice to mute or unmute.\nHold to talk while muted.") {
                 Button { choosing.toggle() } label: {
                     HStack(spacing: 6) {
                         Keycap(key: model.talkKey, isDown: keys.down == model.talkKey)

@@ -14,7 +14,7 @@ You need your own OpenAI API key with billing and access to an image-capable mod
 4. Bring a blank TextEdit document to the front on your main display and choose the keyboard button, **Type a task**, on the capsule.
 5. Enter `Type hello in the document.` and press **Send**.
 
-Choose **End Session**, the ✕ button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you start it again with **Start** on the capsule, which stays on screen, or **Start Now** in **Settings…**.
+Choose **End Session**, the ✕ button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you start it again with **Start Now** on the capsule, which stays on screen, or in **Settings…**.
 
 ### Building from source
 
@@ -59,7 +59,7 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 
 - **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. During a session, reopening SkySteer jumps straight to the task field when no task is running and hands-free is off, so mute the microphone first.
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
-- **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
+- **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Now** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and controls](#voice-and-controls) for what each control ends and what it keeps.
 
 ## Execute speed
@@ -102,7 +102,7 @@ Open **System Settings → Privacy & Security** and check the entry for the SkyS
 | **Input Monitoring** | Execute cannot start, or a task stops because input monitoring was lost | Enable SkySteer in **Input Monitoring**. After **Start Now**, move the mouse or press a key once before the first task. |
 | **Microphone** | Holding the talk key or hands-free does nothing | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
 
-Turning one of the first three off ends Execute. Turning it on again does not start it: choose **Start Now**, or **Start** on the capsule.
+Turning one of the first three off ends Execute. Turning it on again does not start it: choose **Start Now**.
 
 ## Check Model and Gatekeeper
 

@@ -9,7 +9,7 @@ final class WarmUpTests: XCTestCase {
         func warm(_ model: String, key: String = "a", at now: TimeInterval) {
             WarmUp.run(ProviderConfig(model: model, apiKey: key), now: now) { sent.append(model) }
         }
-        // Check Model, Start Execute, then Type a Task.
+        // Check Model, Start Now, then Type a Task.
         warm(name, at: 100)
         warm(name, at: 102)
         warm(name, key: "b", at: 104)
