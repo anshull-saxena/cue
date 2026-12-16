@@ -6,12 +6,12 @@ This guide covers everyday controls, keeping macOS permissions across rebuilds, 
 
 - **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. When connected, idle, and with hands-free off, reopening SkySteer jumps straight to the task field.
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
-- **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **Settings… → End Session** to stop screen capture. **Stop** interrupts an active task while keeping the session open.
+- **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Execute** to begin again. **Stop** interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and control](../README.md#voice-and-control) for what each control ends and what it keeps.
 
 ## Execute speed
 
-Open **Model** in **Connect OpenAI** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`.
+Set **Execute Speed** in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`.
 
 - **Standard** is the default and sends `low`.
 - **Quick** sends `none`, so the model skips reasoning. It may make more mistakes on complex tasks, and some models don’t support it. If that happens, go back to **Standard**.
@@ -55,7 +55,7 @@ Turning one of the first three off ends Execute. Turning it on again does not st
 
 `Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch SkySteer another way and it inherits that variable, SkySteer can use it when the key field is empty. **Forget Key** ends the session, clears the pasted key and removes it from the Keychain, where SkySteer saves a key once it passes **Check Model**. To remove an inherited key, quit and reopen the app without that variable.
 
-- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app. If your account does not have access to the default model, expand **Model: gpt-6.1-terra** in **Connect OpenAI** and enter another image-capable OpenAI model.
+- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app. If your account does not have access to the default model, open **Connect OpenAI** in **Settings…** and enter another image-capable OpenAI model.
 - **macOS blocks a copied app:** Build from a checkout you trust on your own Mac instead of copying an unsigned or ad-hoc bundle from elsewhere. Keep Gatekeeper enabled.
 
 ## Task History and diagnostics
@@ -68,7 +68,7 @@ Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They
 
 ### Session recordings for review
 
-To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It starts off at every launch, is never remembered across restarts, and never uploads anything. Turning it on shows a red **REC** badge on the capsule and affects only subsequent sessions or tasks; turning it off lets events already queued finish writing and records nothing new after that.
+To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It is off by default, stays on across restarts once you turn it on, until you turn it off, and never uploads anything. Turning it on shows a red **REC** badge on the capsule and affects only subsequent sessions or tasks; turning it off lets events already queued finish writing and records nothing new after that.
 
 - **Location and permissions:** Each recorded session creates a `0700` folder at `~/Library/Logs/SkySteer/recordings/<session>/` with `0600` files.
 - **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw `model_reply` entries with every received line in `lines`/`text`, `processed_lines`, `stream_complete`, and optional `cancelled`/`failure`, `line_rejected` entries, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Audio, API keys, request headers, and environment variables are never recorded.

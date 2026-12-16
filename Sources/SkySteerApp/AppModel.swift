@@ -24,8 +24,8 @@ import SkySteerCore
     /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
     @Published private(set) var talkPending = false
     @Published private(set) var starting = false
-    /// Off at every launch; records subsequent tasks locally while turned on.
-    @Published private(set) var isRecording = false
+    /// Records subsequent tasks locally while turned on. Stays as the user left it, off until then.
+    @Published private(set) var isRecording: Bool
 
     let recording = RecordingSwitch()
     /// Changing it needs no new session: the input monitor reads the setting.
@@ -51,6 +51,8 @@ import SkySteerCore
         self.backend = backend
         talkKey = backend.talkKey
         talkKeySetting = TalkKeySetting(backend.talkKey)
+        isRecording = backend.recordsSessions
+        recording.isOn = isRecording
     }
 
     /// The key saved after an earlier Check Model, once at launch. A key typed since then wins.
@@ -191,8 +193,6 @@ import SkySteerCore
             }
             live = run
             starting = false
-            // Real input stays locked until the takeover monitor has seen one event from the user.
-            notice = Self.readyNotice
             return true
         } catch {
             guard current == generation else { return false }
@@ -234,16 +234,12 @@ import SkySteerCore
 
     func toggleRecording() {
         isRecording.toggle()
-        recording.isOn = isRecording
+        (recording.isOn, backend.recordsSessions) = (isRecording, isRecording)
     }
 
     // MARK: Tasks
 
-    static let readyNotice =
-        "Execute is on. SkySteer clicks and types without asking first. Move the mouse or press a key once before your first "
-        + "task. Esc pauses it."
-
-    static let captureNotice = "Screen capture stopped. Choose Start Execute in Settings."
+    static let captureNotice = "Screen capture stopped. Choose Start Execute to go on."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Start Execute again."
@@ -265,8 +261,6 @@ import SkySteerCore
             notice = "Choose Start Execute in Settings first."
             return
         }
-        // Advice for before the first task. Anything that still needs the user stays.
-        if notice == Self.readyNotice { notice = nil }
         live.submit(text, sentAt: sentAt)
     }
 
@@ -366,7 +360,8 @@ import SkySteerCore
         let wasHolding = holding
         holding = status == .speaking
         if holding {
-            unheard = false
+            // Whatever kept the microphone closed before is over.
+            (unheard, notice) = (false, nil)
             if !hud.isActive { primeForTask() }
             hud.voice(listening: true)
         } else if wasHolding {
@@ -383,13 +378,8 @@ import SkySteerCore
             : "Microphone access is off. You can still type a task."
     }
 
-    /// How to talk right now, in one line.
-    var talkHint: String {
-        if holding { return "Listening while you hold \(talkKey.name)" }
-        if talking { return "Hands-free is on · Press \(talkKey.name) twice to turn it off" }
-        if unheard { return "No words heard · Hold \(talkKey.name) and say it again" }
-        return "Hold \(talkKey.name) to talk · Press twice for hands-free"
-    }
+    /// What went wrong with the last hold. How to talk is on the microphone button.
+    var talkHint: String? { unheard && !talking ? "No words heard. Try again." : nil }
 
     /// The only way a saved key is removed.
     func forgetKey() {
@@ -421,6 +411,8 @@ import SkySteerCore
         case .unheard: break
         }
     }
+
+    func dismissNotice() { notice = nil }
 
     /// The user has gone to Settings, where the notice says the same.
     func dismissFailure() { if mode == .idle { hud = HUDState() } }

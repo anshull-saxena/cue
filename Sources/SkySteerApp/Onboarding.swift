@@ -1,76 +1,40 @@
+import MacDesktop
 import Providers
+import SkySteerCore
 import SwiftUI
 
-/// First screen and Settings in one. Nothing is requested until the user chooses it, and the two things that
-/// send data, checking the model and Execute, each say what they do next to their own button.
+/// First screen and Settings in one, read from top to bottom: allow, connect, choose, start. A finished step
+/// folds to one line. Nothing is requested until the user chooses it.
 struct ConnectView: View {
+    private enum Step { case access, openAI }
+
     @ObservedObject var model: AppModel
     let start: () -> Void
+    /// What the user has opened or folded by hand, until the step itself moves on.
+    @State private var unfolded: [Step: Bool] = [:]
     @FocusState private var keyFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Form {
-                // First, because macOS may want SkySteer reopened, which clears a pasted key not yet checked.
-                Section {
-                    title("Mac access", mark(1))
-                    ForEach(Permission.required) { row($0) }
+            ScrollView {
+                VStack(spacing: Theme.large) {
+                    accessCard
+                    openAICard
+                    PreferencesCard(model: model)
                 }
-                Section {
-                    HStack {
-                        title("OpenAI", mark(2))
-                        Spacer()
-                        if !model.draft.key.isEmpty { Button("Forget Key", action: model.forgetKey).controlSize(.small) }
-                    }
-                    SecureField("API key", text: $model.draft.key, prompt: Text("Saved in your Keychain once checked"))
-                        .textFieldStyle(.roundedBorder)
-                        .focused($keyFocused)
-                    if usesEnvironmentKey {
-                        caption("Using \(ProviderDraft.environmentName) from the environment.")
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            checkButton
-                            visionStatus
-                        }
-                        fact("photo", "Sends synthetic test images to \(ProviderDraft.host), never your screen. Starting a session, "
-                             + "opening the task field or talking may send another.")
-                        fact("dollarsign.circle", "Requests may cost money.")
-                    }
-                    DisclosureGroup("Model: \(model.draft.model)" + (model.draft.executeSpeed == .quick ? " · Quick" : "")) {
-                        ModelOptions(model: model)
-                    }
-                }
-                Section {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            title("Execute", mark(3))
-                            Spacer()
-                            if model.starting { ProgressView().controlSize(.small) }
-                            if model.mode != .idle { Button("End Session", action: model.endSession) }
-                            startButton
-                        }
-                        if let notice = model.notice {
-                            Text(notice).font(.callout).fixedSize(horizontal: false, vertical: true)
-                        }
-                        fact("cursorarrow.click.2", "Really controls this Mac: it clicks, types, drags and opens apps without asking before "
-                             + "each step. A step can send, delete or buy something.")
-                        fact("hand.raised", "Stay nearby. Press Esc, type, click, drag or scroll in any app to take over.")
-                        fact("display", "Captures your main display. Each task sends screenshots, your words and recent results to "
-                             + "\(ProviderDraft.host), which may cost money.")
-                    }
-                }
-                Section { row(.microphone) }
+                .padding(.horizontal, Theme.edge)
+                .padding(.bottom, Theme.wide)
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.top, 8, for: .scrollContent)
+            .scrollBounceBehavior(.basedOnSize)
+            .fixedSize(horizontal: false, vertical: true)
+            footer
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(width: 480)
-        .frame(minHeight: 560)
-        .onAppear { keyFocused = model.draft.key.isEmpty && !usesEnvironmentKey }
+        .frame(width: 460)
+        .background(Theme.background)
+        .foregroundStyle(Theme.text)
+        .onChange(of: model.hasRequiredAccess) { unfolded = [:] }
+        .onChange(of: model.vision == .passed) { unfolded[.openAI] = nil }
         .task {
             // Look without prompting; asking happens only when the user presses Allow.
             await model.refreshPermissions()
@@ -78,111 +42,255 @@ struct ConnectView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            BrandMark()
+        HStack(spacing: Theme.large) {
+            Orb(size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text("SkySteer").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Text("Say or type a task. SkySteer does it on your Mac.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text("SkySteer").font(Theme.title).accessibilityAddTraits(.isHeader)
+                Text("Say it. SkySteer does it on your Mac.").font(Theme.body).foregroundStyle(Theme.textSecondary)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .padding(.horizontal, Theme.edge)
+        .padding(.bottom, Theme.wide)
     }
 
-    /// Where the user is: what is done, the one thing to do next, and what comes after.
-    private func mark(_ step: Int) -> StepMark.State {
-        let done = [model.hasRequiredAccess, model.vision == .passed, model.hasLive]
-        if done[step - 1] { return .done }
-        return done.firstIndex(of: false) == step - 1 ? .next(step) : .later(step)
-    }
+    // MARK: Steps
 
-    private func title(_ text: String, _ state: StepMark.State) -> some View {
-        HStack(spacing: 8) {
-            StepMark(state: state)
-            Text(text).font(.headline)
+    private func isOpen(_ step: Step) -> Bool {
+        if let chosen = unfolded[step] { return chosen }
+        switch step {
+        // Unknown for a moment after launch. Opening then would make the window jump for everyone who is done.
+        case .access: return !model.permissions.isEmpty && !model.hasRequiredAccess
+        case .openAI: return model.hasRequiredAccess && model.vision != .passed
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityValue(state.spoken)
     }
 
-    /// Return checks the model at any time. macOS paints such a button blue, so while Mac access is still to be
-    /// allowed it wears a plain style: checking first is possible, but a restart would lose the key and the check.
-    @ViewBuilder private var checkButton: some View {
-        let button = Button("Check Model") { Task { await model.verifyModel() } }
-            .keyboardShortcut(model.vision == .passed ? nil : .defaultAction)
+    private func stepHeader(_ step: Step, _ title: String, _ mark: StepMark.State, summary: String?) -> some View {
+        Button { unfolded[step] = !isOpen(step) } label: {
+            HStack(spacing: Theme.medium) {
+                StepMark(state: mark)
+                Text(title).font(Theme.heading)
+                Spacer()
+                if !isOpen(step), let summary { Text(summary).font(Theme.body).foregroundStyle(Theme.textSecondary).lineLimit(1) }
+                Image(systemName: isOpen(step) ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textMuted)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(mark.spoken)
+        .accessibilityHint(isOpen(step) ? "Folds this step." : "Opens this step.")
+    }
+
+    private var accessCard: some View {
+        Card {
+            stepHeader(.access, "Allow Mac Access", model.hasRequiredAccess ? .done : .next(1),
+                       summary: model.hasRequiredAccess ? "Allowed" : nil)
+            // The microphone is optional, so the step is done without it, but it stays in view until it is allowed.
+            let shown = isOpen(.access) ? Permission.allCases
+                : model.hasRequiredAccess && model.permissions[.microphone] != true ? [.microphone] : []
+            ForEach(shown) { permission in
+                Divider().overlay(Theme.border)
+                row(permission)
+            }
+        }
+    }
+
+    private func row(_ permission: Permission) -> some View {
+        PermissionRow(permission: permission,
+                      isNext: permission == Permission.required.first { model.permissions[$0] != true },
+                      granted: model.permissions[permission], refused: model.wasRefused(permission),
+                      ask: { Task { await model.check(permission, request: true) } },
+                      open: { model.openSettings(for: permission) })
+    }
+
+    private var openAICard: some View {
+        Card {
+            stepHeader(.openAI, "Connect OpenAI", model.vision == .passed ? .done : model.hasRequiredAccess ? .next(2) : .later(2),
+                       summary: model.vision == .passed ? "Connected" : nil)
+            if isOpen(.openAI) {
+                Divider().overlay(Theme.border)
+                VStack(alignment: .leading, spacing: Theme.medium) {
+                    HStack(spacing: Theme.medium) {
+                        SecureField("API key", text: $model.draft.key,
+                                    prompt: Text(usesEnvironmentKey ? "Using \(ProviderDraft.environmentName)" : "API key, saved in your Keychain once checked")
+                                        .foregroundStyle(Theme.textMuted))
+                            .textFieldStyle(.plain)
+                            .focused($keyFocused)
+                            .onAppear { keyFocused = model.draft.key.isEmpty && !usesEnvironmentKey }
+                            .modifier(FieldFrame(isFocused: keyFocused))
+                        if model.vision != .passed { checkButton }
+                    }
+                    if case .failed(let problem) = model.vision {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .font(Theme.body).foregroundStyle(Theme.error).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: Theme.medium) {
+                        Text("Model").font(Theme.body).foregroundStyle(Theme.textSecondary)
+                        TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
+                            .textFieldStyle(.plain).font(Theme.body)
+                        if !model.draft.key.isEmpty { Button("Forget Key", action: model.forgetKey).buttonStyle(PillButtonStyle()) }
+                    }
+                    .frame(minHeight: 24)
+                    .padding(.leading, Theme.small)
+                }
+            }
+        }
+    }
+
+    /// Return checks the model. While Mac access is still to be allowed the button is not the one that stands out: macOS may
+    /// reopen SkySteer, which loses a key that has not been checked.
+    private var checkButton: some View {
+        Button(model.vision == .checking ? "Checking…" : "Check Model") { Task { await model.verifyModel() } }
+            .buttonStyle(PillButtonStyle(kind: model.hasRequiredAccess ? .primary : .secondary))
+            .keyboardShortcut(.defaultAction)
             .disabled(model.vision == .checking)
-        if mark(1).isNext { button.buttonStyle(CapsuleButtonStyle()) } else { button }
-    }
-
-    /// Blue only when it is the next step. Never the default button: Return alone must not start real input.
-    @ViewBuilder private var startButton: some View {
-        let button = Button("Start Execute", action: start).disabled(!model.canStart)
-        if mark(3).isNext { button.buttonStyle(.borderedProminent) } else { button }
-    }
-
-    /// One thing to know before pressing the button above it.
-    private func fact(_ symbol: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: symbol).font(.caption).foregroundStyle(.secondary).frame(width: 16).accessibilityHidden(true)
-            caption(text)
-        }
+            .accessibilityHint("Sends a synthetic test image to OpenAI, never your screen.")
     }
 
     private var usesEnvironmentKey: Bool {
         model.draft.key.isEmpty && model.draft.resolvedKey(environment: model.environment) != nil
     }
 
-    private func row(_ permission: Permission) -> some View {
-        PermissionRow(permission: permission, isNext: permission == Permission.required.first { model.permissions[$0] != true }, granted: model.permissions[permission], refused: model.wasRefused(permission),
-                      ask: { Task { await model.check(permission, request: true) } },
-                      open: { model.openSettings(for: permission) })
-    }
+    // MARK: Start
 
-    private func caption(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder private var visionStatus: some View {
-        switch model.vision {
-        case .unchecked: EmptyView()
-        case .checking: ProgressView().controlSize(.small)
-        case .passed: verdict("Can see and point", "checkmark.circle.fill", .green)
-        case .failed(let text): verdict(text, "exclamationmark.triangle.fill", .red)
+    /// What the user agrees to stands right above the button that starts it, in every state of setup.
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: Theme.large) {
+            Text("It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(ProviderDraft.host), billed to your key.")
+                .font(Theme.body).foregroundStyle(Theme.textSecondary).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            if let notice = model.notice {
+                Label(notice, systemImage: "info.circle.fill").font(Theme.body).foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.hasLive {
+                Button("End Session", action: model.endSession).buttonStyle(PillButtonStyle(wide: true))
+            } else {
+                // Never the default button: Return alone must not start real input.
+                Button(model.starting ? "Starting…" : "Start Execute", action: start)
+                    .buttonStyle(PillButtonStyle(kind: .primary, wide: true))
+                    .disabled(!model.canStart)
+            }
         }
+        .padding(Theme.edge)
+        .background(Theme.surface)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
-    /// The color is on the symbol, so the words stay readable in light and dark.
-    private func verdict(_ text: String, _ symbol: String, _ color: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+}
+
+/// The two choices that shape every task, always in view.
+struct PreferencesCard: View {
+    @ObservedObject var model: AppModel
+    @StateObject private var keys = HeldKeys()
+    @State var choosing = false
+
+    var body: some View {
+        Card {
+            row("Talk Key", "Hold to talk. Press twice for hands-free.") {
+                Button { choosing.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Keycap(key: model.talkKey, isDown: keys.down == model.talkKey)
+                        Text(choosing ? "Cancel" : "Change").font(Theme.label).foregroundStyle(Theme.textSecondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Talk key: \(model.talkKey.name)")
+                .accessibilityHint("Opens the choice of keys.")
+            }
+            if choosing { choices }
+            Divider().overlay(Theme.border)
+            row("Execute Speed", model.hasLive ? "Changing it ends this session." : "Quick is faster but less careful.") {
+                Picker("Execute speed", selection: $model.draft.executeSpeed) {
+                    Text("Standard").tag(ExecuteSpeed.standard)
+                    Text("Quick").tag(ExecuteSpeed.quick)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!model.canChangeSpeed)
+            }
+        }
+        .onChange(of: keys.down) { _, key in if choosing, let key { choose(key) } }
+    }
+
+    private var choices: some View {
+        VStack(alignment: .leading, spacing: Theme.medium) {
+            Text("Press the key you want, or click it. Pick one no other app uses.")
+                .font(Theme.body).foregroundStyle(Theme.textSecondary)
+            HStack(spacing: 6) {
+                ForEach(TalkKey.allCases, id: \.self) { key in
+                    Button { choose(key) } label: { Keycap(key: key, isDown: key == model.talkKey) }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(key == model.talkKey ? .isSelected : [])
+                }
+            }
+        }
+        .padding(Theme.medium)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.cardRadius - 4))
+    }
+
+    private func choose(_ key: TalkKey) {
+        model.talkKey = key
+        choosing = false
+    }
+
+    private func row(_ title: String, _ text: String, @ViewBuilder control: () -> some View) -> some View {
+        HStack(spacing: Theme.large) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Theme.heading)
+                Text(text).font(Theme.caption).foregroundStyle(Theme.textSecondary)
+            }
+            Spacer(minLength: 0)
+            control()
         }
     }
 }
 
-/// What is behind the folded model line: its name, and how long it may reason.
-struct ModelOptions: View {
-    @ObservedObject var model: AppModel
+/// The key of the talk keys that is down while SkySteer has the keyboard, so setup can show that the key arrives.
+/// Sees nothing typed into other apps, and needs no permission.
+@MainActor private final class HeldKeys: ObservableObject {
+    @Published private(set) var down: TalkKey?
+    private var monitor: Any?
+
+    init() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let flags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)), code = Int64(event.keyCode)
+            let key = TalkKey.allCases.first { $0.keyCode == code && $0.isDown(flags) }
+            MainActor.assumeIsolated { self?.down = key }
+            return event
+        }
+    }
+
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+}
+
+private struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
-        TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
-        VStack(alignment: .leading, spacing: 5) {
-            Picker("Execute speed", selection: $model.draft.executeSpeed) {
-                Text("Standard").tag(ExecuteSpeed.standard)
-                Text("Quick").tag(ExecuteSpeed.quick)
-            }
-            .pickerStyle(.segmented)
-            .disabled(!model.canChangeSpeed)
-            Text(model.canChangeSpeed
-                 ? "Quick skips reasoning and may make more mistakes on complex tasks. Some models don’t support it. "
-                    + "Changing speed ends this session."
-                 : "You can change speed once the check or start has finished.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        VStack(alignment: .leading, spacing: Theme.large) { content }
+            .padding(Theme.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(Theme.border))
+    }
+}
+
+private struct FieldFrame: ViewModifier {
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .font(Theme.body)
+            .padding(.horizontal, Theme.large)
+            .frame(height: 32)
+            .background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.medium))
+            .overlay(RoundedRectangle(cornerRadius: Theme.medium).strokeBorder(isFocused ? Theme.accent : Theme.border))
     }
 }
 
@@ -190,11 +298,6 @@ struct ModelOptions: View {
 struct StepMark: View {
     enum State: Equatable {
         case done, next(Int), later(Int)
-
-        var isNext: Bool {
-            if case .next = self { return true }
-            return false
-        }
 
         var spoken: String {
             switch self {
@@ -210,13 +313,12 @@ struct StepMark: View {
     var body: some View {
         Group {
             switch state {
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            case .next(let step): Image(systemName: "\(step).circle.fill").symbolRenderingMode(.palette)
-                .foregroundStyle(.white, Color.accentColor)
-            case .later(let step): Image(systemName: "\(step).circle").foregroundStyle(.secondary)
+            case .done: Image(systemName: "checkmark").foregroundStyle(Color.white).frame(width: 20, height: 20).background(Theme.success, in: Circle())
+            case .next(let step): Text("\(step)").foregroundStyle(Theme.onPrimary).frame(width: 20, height: 20).background(Theme.primary, in: Circle())
+            case .later(let step): Text("\(step)").foregroundStyle(Theme.textSecondary).frame(width: 20, height: 20).background(Theme.fill, in: Circle())
             }
         }
-        .font(.title3)
+        .font(.system(size: 11, weight: .semibold))
         .accessibilityHidden(true)
     }
 }
@@ -233,33 +335,26 @@ struct PermissionRow: View {
     let open: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Image(systemName: granted == true ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(granted == true ? Color.green : Color.secondary)
-                .accessibilityHidden(true)
+        HStack(spacing: Theme.medium) {
+            Image(systemName: permission.symbol).foregroundStyle(Theme.textSecondary).frame(width: 20).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(permission.title)
-                explanation
+                Text(permission.title).font(Theme.label)
+                if granted != true {
+                    Text(refused ? "Already on in System Settings? Quit and reopen SkySteer." : permission.purpose)
+                        .font(Theme.caption).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityValue(granted == true ? "Allowed" : granted == false ? "Not allowed" : "Not checked")
-            Spacer()
-            if granted != true {
-                if isNext { button.buttonStyle(.borderedProminent) } else { button }
+            Spacer(minLength: 0)
+            if granted == true {
+                Image(systemName: "checkmark").font(Theme.label).foregroundStyle(Theme.success).accessibilityHidden(true)
+            } else {
+                Button(refused ? "Open Settings" : "Allow", action: refused ? open : ask)
+                    .buttonStyle(PillButtonStyle(kind: isNext ? .primary : .secondary))
+                    .accessibilityLabel(refused ? "Open System Settings for \(permission.title)" : "Allow \(permission.title)")
             }
         }
-    }
-
-    @ViewBuilder private var explanation: some View {
-        if granted != true {
-            Text(refused ? "Already on in System Settings? Quit and reopen SkySteer." : permission.purpose)
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var button: some View {
-        Button(refused ? "Open System Settings" : "Allow…", action: refused ? open : ask).controlSize(.small)
-            .accessibilityLabel(refused ? "Open System Settings for \(permission.title)" : "Allow \(permission.title)")
     }
 }

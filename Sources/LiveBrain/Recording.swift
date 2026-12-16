@@ -1,6 +1,6 @@
 import Foundation
 
-/// Whether new tasks are recorded for review. Off at every launch; the menu turns it on.
+/// Whether new tasks are recorded for review. Off until the menu turns it on; the app remembers the choice.
 public final class RecordingSwitch: @unchecked Sendable {
     private let lock = NSLock()
     private var on = false, turnedOn = 0

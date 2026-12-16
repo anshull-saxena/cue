@@ -283,7 +283,7 @@ import SkySteerCore
         let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), key = backend.callbacks[0].onTalkKey
         XCTAssertFalse(model.talking || model.holding, "the microphone is off until the user asks")
         XCTAssertEqual(backend.runs[0].voiceStarts, 0)
-        XCTAssertTrue(model.talkHint.contains("Hold Right Command"))
+        XCTAssertNil(model.talkHint)
         key(.voice(.speaking))
         await drainMain()
         XCTAssertTrue(model.holding && model.isBusy && !model.talking)
@@ -294,12 +294,12 @@ import SkySteerCore
         await drainMain()
         XCTAssertFalse(model.holding)
         XCTAssertEqual(model.hud.phase, .ready)
-        XCTAssertTrue(model.talkHint.contains("No words heard"))
+        XCTAssertEqual(model.talkHint?.contains("No words heard"), true)
 
         key(.toggleHandsFree)
         await drainMain()
         XCTAssertTrue(model.talking)
-        XCTAssertTrue(model.talkHint.contains("Hands-free is on"))
+        XCTAssertNil(model.talkHint)
         key(.toggleHandsFree)
         await drainMain()
         XCTAssertFalse(model.talking)

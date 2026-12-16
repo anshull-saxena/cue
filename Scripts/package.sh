@@ -82,6 +82,8 @@ else
   <string>SkySteer</string>
   <key>CFBundleExecutable</key>
   <string>SkySteerApp</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>io.github.withalignai.skysteer</string>
   <key>CFBundleInfoDictionaryVersion</key>

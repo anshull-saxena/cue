@@ -31,7 +31,7 @@ struct HUDState: Equatable {
         case .listening: return "Listening"
         case .planning: return "Planning"
         case .checking: return "Checking"
-        case .paused: return "Paused · You’re in Control"
+        case .paused: return "Paused"
         case .blocked: return "Blocked · Re-looking"
         case .stopped: return "Stopped"
         case .failed: return "Failed"
@@ -120,7 +120,7 @@ struct HUDState: Equatable {
     }
 
     mutating func stoppedByUser() {
-        set(.stopped, "You stopped the task")
+        set(.stopped)
     }
 
     mutating func fail(_ text: String) {
@@ -159,16 +159,16 @@ extension Rejection {
         case .noProgress: return "No progress after several tries."
         case .timeout: return "Timed out."
         case .cancelled: return "Cancelled."
-        case .typing: return "Paused while you type. Send adds to this task. Continue goes on without changes."
-        case .speechLost: return "SkySteer could not make out what you said. Say it again, or press Continue."
+        case .typing: return "Waiting while you type."
+        case .speechLost: return "SkySteer could not make out what you said. Say it again."
         case .noInstruction: return "SkySteer has no complete instruction, so nothing was done. Say or type it again."
         case .cancelledByUser: return "You asked to stop. Steps already done are kept."
         case .stuck: return "The model could not go on."
-        case .takeoverEscape: return "You pressed Esc. Press Continue when ready."
-        case .takeoverKey: return "You typed in another app. Press Continue when ready."
-        case .takeoverClick: return "You clicked the mouse. Press Continue when ready."
-        case .takeoverDrag: return "You dragged the mouse. Press Continue when ready."
-        case .takeoverScroll: return "You scrolled. Press Continue when ready."
+        case .takeoverEscape: return "You pressed Esc."
+        case .takeoverKey: return "You typed in another app."
+        case .takeoverClick: return "You clicked the mouse."
+        case .takeoverDrag: return "You dragged the mouse."
+        case .takeoverScroll: return "You scrolled."
         case .listeningLost: return "SkySteer has not seen your mouse or keyboard. Move the mouse or press a key, then send the task again. If that fails, choose End Session and start Execute again."
         }
     }

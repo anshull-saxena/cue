@@ -191,7 +191,13 @@ enum SkySteerMain {
         let host = NSHostingController(rootView: view)
         let window = makeWindow(host)
         window.title = title
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        if id == "connect" {
+            // As tall as its content, with one surface from edge to edge. The view has its own title.
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = NSColor(Theme.background)
+        } else { window.styleMask.insert(.resizable) }
         window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier(id)
         window.delegate = self
@@ -203,10 +209,21 @@ enum SkySteerMain {
     /// Coming back to Settings, also from System Settings, shows what macOS allows now.
     func windowDidBecomeKey(_ notification: Notification) {
         switch (notification.object as? NSWindow)?.identifier?.rawValue {
-        case "connect": Task { await model.refreshPermissions() }
+        case "connect":
+            hud?.state.setupInFront = true
+            Task { await model.refreshPermissions() }
         case "history": history.reload()
         default: break
         }
+    }
+
+    func windowDidResignKey(_ notification: Notification) { setupLeft(notification) }
+
+    /// Setup may now be behind other windows or gone. A menu bar app has no Dock icon to find it again, so the capsule
+    /// takes over.
+    private func setupLeft(_ notification: Notification) {
+        guard (notification.object as? NSWindow)?.identifier?.rawValue == "connect" else { return }
+        hud?.state.setupInFront = false
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -214,6 +231,7 @@ enum SkySteerMain {
     }
 
     func windowWillClose(_ notification: Notification) {
+        setupLeft(notification)
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
         windows[id] = nil
     }
