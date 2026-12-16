@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The capsule tells **Done** from **No Action Taken**, **Sent · Not Verified** and **Question for You**, and names how you took over.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
 - Task notes: the model can `note` what a screen shows and keep it for the rest of the task, up to 6,000 characters, then rewrite them shorter. Notes survive new words, pauses and Continue, and are cleared when a new task starts or you stop. They stay in memory and never reach the log. A task that keeps writing notes may take up to 80 turns instead of 30.
-- **Answer** in the capsule: the model can end a task with a reply, such as the summary of a page, that scrolls in the capsule and can be copied.
+- **Answer** bubble: the model can end a task with a reply, such as the summary of a page, shown in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. It scrolls, can be copied, and closes with its button, the next task or the end of the session. The capsule shows the start of it and **Show Answer** reopens it.
 
 ### Removed
 

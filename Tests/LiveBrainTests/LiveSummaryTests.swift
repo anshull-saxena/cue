@@ -73,7 +73,8 @@ import SkySteerCore
         let found = Self.sections.map { section in section.fact.contains { answer.localizedCaseInsensitiveContains($0) } }
         print("LIVE_SUMMARY model=\(options.model) effort=\(options.effort) transport=\(http ? "http" : "ws") end=\(end?.kind.rawValue ?? "none") "
               + "reason=\(end?.reason?.rawValue ?? "-") requests=\(requests) seconds=\(Int((nowMs() - started) / 1000)) "
-              + "reached=\(sink.furthest)/\(article.maxOffset) facts=\(found.map { $0 ? "1" : "0" }.joined())")
+              + "reached=\(sink.furthest)/\(article.maxOffset) facts=\(found.map { $0 ? "1" : "0" }.joined()) "
+              + "point=\(end?.point.map { "\(Int($0.x)),\(Int($0.y))" } ?? "none")")
         print("LIVE_SUMMARY answer: " + (end?.note ?? "").replacingOccurrences(of: "\n", with: " / "))
         XCTAssertTrue(ended)
         XCTAssertEqual(end?.kind, .answered)

@@ -473,15 +473,15 @@ public struct Sent: Sendable {
     }
 
     /// How a reply ended the task.
-    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String), answered(String) }
+    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String), answered(String, CGPoint?) }
 
     private func conclude(_ ending: Ending) {
         func quoted(_ text: String?) -> String { text.flatMap { $0.isEmpty ? nil : " The model replied: “\($0)”" } ?? "" }
         switch ending {
-        case .answered(let text):
+        case .answered(let text, let point):
             interrupted = nil
-            taskLog?.write("answer_given", ["text_length": text.count, "notes_length": ledger.notesLength])
-            end(run, LabEvent(.answered, run: run, note: text))
+            taskLog?.write("answer_given", ["text_length": text.count, "notes_length": ledger.notesLength, "confirmed": point != nil])
+            end(run, LabEvent(.answered, run: run, note: text, point: point))
         case .asked(let question):
             keep("You asked the user: " + question)
             end(run, LabEvent(.asked, run: run, note: question))
@@ -677,7 +677,12 @@ public struct Sent: Sendable {
                 func short(_ text: String, _ length: Int = 200) -> String { String(text.trimmingCharacters(in: .whitespaces).prefix(length)) }
                 switch step.command {
                 case .askUser(let question): ending = .asked(short(question, 300))
-                case .answer(let text): ending = .answered(short(text, 2000))
+                case .answer(let text, let at):
+                    // Two numbers outside the picture were the start of the reply, not a point: the bubble goes beside
+                    // the capsule and keeps them.
+                    let point = at.flatMap { frame.geometry.point($0.x, $0.y) }
+                    let reply = at != nil && point == nil ? "\(Self.number(at!.x)) \(Self.number(at!.y)) \(text)" : text
+                    ending = .answered(short(reply, 2000), point)
                 case .finish(.unverified, let why): ending = .unverified(short(why))
                 case .finish(.stuck, let why): ending = .stuck(short(why))
                 default:
@@ -791,6 +796,10 @@ public struct Sent: Sendable {
         try Task.checkCancellation()
         if let lost, ending == nil, !isCancelled { throw lost }
         return (ending, isCancelled, pacing)
+    }
+
+    private static func number(_ value: Double) -> String {
+        value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
 
     private func readerEnded(_ turn: Int) { if turn == turnCount { streaming = false } }
