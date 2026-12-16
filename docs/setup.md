@@ -4,7 +4,7 @@ This guide covers everyday controls, keeping macOS permissions across rebuilds, 
 
 ## Everyday controls
 
-- **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. When connected, idle, and with **Talk** off, reopening SkySteer jumps straight to the task field.
+- **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. When connected, idle, and with hands-free off, reopening SkySteer jumps straight to the task field.
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **Settings… → End Session** to stop screen capture. **Stop** interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and control](../README.md#voice-and-control) for what each control ends and what it keeps.
@@ -47,7 +47,7 @@ Open **System Settings → Privacy & Security** and check the entry for the SkyS
 | **Screen Recording** *(Screen & System Audio Recording on some Macs)* | Execute cannot start | Allow SkySteer to capture the display, then retry **Start Execute**. If it is already enabled, quit and reopen SkySteer. |
 | **Accessibility** | Execute cannot start | Enable SkySteer in **Accessibility**, then retry **Start Execute**. |
 | **Input Monitoring** | Execute cannot start, or a task stops because input monitoring was lost | Enable SkySteer in **Input Monitoring**. After **Start Execute**, move the mouse or press a key once before the first task. |
-| **Microphone** | Talk cannot start | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
+| **Microphone** | Holding the talk key or hands-free does nothing | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
 
 Turning one of the first three off ends Execute. Turning it on again does not start it: choose **Start Execute**.
 

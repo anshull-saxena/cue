@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Speech and text in any language, detected automatically. The model decides what words mean, including stopping the current task.
 - **Continue** goes on with a paused task from the current screen without repeating input. **Add to Task** corrects a running one. Task, microphone and session end separately.
 - The capsule tells **Done** from **No Action Taken**, **Sent · Not Verified** and **Question for You**, and names how you took over.
+- Hold Right Command to talk; letting go ends the sentence. Pressing it twice turns hands-free on or off. The microphone is off when a session starts.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
 
 ### Removed
@@ -26,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Noise and speech without recognizable words no longer pause a running task. It goes on from a new picture.
 - Setup numbers its three steps and marks each one when done. The floating panel highlights the main action for its current state.
 - Takeover pauses on `Esc`, or on typing, clicking, dragging or scrolling in another app, rather than on mouse movement. The listener must see one user input event before the first task.
 - Targets and fields that Accessibility cannot read are refused. A spoken sentence is planned on only once it is complete.

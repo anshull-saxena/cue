@@ -53,7 +53,7 @@ security settings, or start Execute.
 
 ## Voice and control
 
-**To speak a task**, choose **Talk** in the menu bar or the microphone button in the capsule, then allow microphone access. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete.
+**To speak a task**, hold **Right Command**, speak, and let go. The first time, allow microphone access. Letting go ends the sentence. A tap does nothing, and Right Command still works in shortcuts, which drop what you were saying. For **hands-free**, press Right Command twice, or choose **Talk** in the menu bar or the microphone button in the capsule: the microphone then stays open and a short pause ends a sentence. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete. When no words were heard, the task goes on by itself from a new picture.
 
 The task, the microphone and the session end separately:
 
@@ -61,10 +61,10 @@ The task, the microphone and the session end separately:
 | --- | --- |
 | Take over | Press **Esc**, or type, click, drag or scroll in any app. Input stops at once and the task pauses with what it has done. Moving the mouse alone does not pause it. **Esc** also drops a sentence you are still saying; clicking around while you dictate does not. |
 | Go on after taking over | **Continue**. SkySteer looks at the screen as it is now and does not repeat what it already sent. |
-| Add to or correct a task | **Add to Task** pauses it while you type. With **Talk** on, just say it. |
+| Add to or correct a task | **Add to Task** pauses it while you type. Or hold **Right Command** and say it. |
 | Stop a task by button | **Stop**. The task is over, the microphone and session stay. |
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
-| Turn the microphone off | The microphone button or **Stop Talking**. It is never turned on again by itself. |
+| Turn hands-free off | Right Command twice, the microphone button or **Stop Talking**. It is never turned on again by itself. |
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, open **Model** and set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
@@ -74,8 +74,8 @@ The task, the microphone and the session end separately:
 
 - **Direct to OpenAI.** SkySteer has no backend, account, or remote telemetry. Requests go directly to `api.openai.com` with HTTP redirects refused.
 - **Screen and text.** While a session is open, SkySteer captures your main display locally so it can check targets before acting. Each planning turn sends OpenAI one high-detail screenshot of your main display, your instruction, what was done so far, and the identifier of the app in front, with `store` set to false. The model can also ask for one part of that screen in full resolution and for the names of running apps.
-- **Model checks and warm-ups.** **Check Model** sends a synthetic test image rather than your screen. Passing the check, opening the task field, or turning on **Talk** may also send a throttled warm-up request with a synthetic image at most once every 20 seconds per model. These requests can incur OpenAI charges before your first task.
-- **Audio.** Only **Talk** uses the microphone and streams audio to OpenAI Realtime transcription, which OpenAI bills separately. Typed tasks need no microphone permission.
+- **Model checks and warm-ups.** **Check Model** sends a synthetic test image rather than your screen. Passing the check, opening the task field, holding the talk key, or turning on hands-free may also send a throttled warm-up request with a synthetic image at most once every 20 seconds per model. These requests can incur OpenAI charges before your first task.
+- **Audio.** The microphone is open only while you hold the talk key or hands-free is on. SkySteer then streams audio to OpenAI Realtime transcription, which OpenAI bills separately. Typed tasks need no microphone permission.
 - **API key.** A pasted key stays in memory until you choose **Forget Key** or quit, and is never written to disk or Keychain. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
 - **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay on your Mac in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, and fixed reason codes without screenshots, audio, task text, or keys.
 
