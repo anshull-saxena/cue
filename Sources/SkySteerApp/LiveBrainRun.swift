@@ -14,6 +14,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private var hearing = true
     private var stopReason = Rejection.cancelled
     private var onTalk: (@Sendable (TalkGesture) -> Void)?
+    /// What the talk key holds while it is down.
+    private var keyTicket: Int?
     private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
 
     init(gate: LiveGate, main: @escaping @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void) {
@@ -28,7 +30,20 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     func note(_ reason: Rejection) { lock.withLock { stopReason = reason } }
 
     func setTalk(_ take: (@Sendable (TalkGesture) -> Void)?) { lock.withLock { onTalk = take } }
-    func talk(_ gesture: TalkGesture) { lock.withLock { onTalk }?(gesture) }
+    func talk(_ gesture: TalkGesture) {
+        let take = lock.withLock {
+            keyTicket = nil
+            return onTalk
+        }
+        take?(gesture)
+    }
+
+    /// Takes the hold of a press. Until the key is let go, scrolling has no input to interrupt.
+    func holdForKey() -> Int? {
+        let ticket = holdForSpeech(byKey: true)
+        lock.withLock { keyTicket = ticket }
+        return ticket
+    }
 
     // MARK: Takeover
 
@@ -42,6 +57,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     /// The user takes over, or the monitor is lost. While nothing is said or runs there is nothing to take over.
     func stop(_ reason: String) {
         let rejection = Rejection(rawValue: reason) ?? .cancelled
+        if rejection == .takeoverScroll, let held = lock.withLock({ keyTicket }), gate.isCurrent(held) { return }
         halt(rejection) { rejection.isTakeover ? gate.takeOver(escape: rejection == .takeoverEscape) : gate.advance(stop: true) }
     }
 

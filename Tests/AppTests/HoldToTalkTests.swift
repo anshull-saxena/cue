@@ -155,6 +155,47 @@ import SkySteerCore
         XCTAssertEqual(model.calls, 1)
     }
 
+    func testScrollingWhileTheKeyIsHeldLosesNothing() async {
+        model.script = [["wait 3000", "click 100 60"], ["wait 3000"]]
+        await startTask()
+        bridge.talk(.pressed)
+        bridge.stop(Rejection.takeoverScroll.rawValue)
+        await until { self.desk.open == 1 }
+        for _ in 0..<6 {
+            desk.feed()
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        bridge.stop(Rejection.takeoverScroll.rawValue)
+        bridge.talk(.released)
+        await until { self.desk.commits == 1 }
+        desk.final("a", "No, the folder")
+        await until { self.model.calls == 2 && self.events.kinds.filter { $0 == .command }.count == 2 }
+        XCTAssertFalse(events.kinds.contains(.stopped))
+        XCTAssertTrue(model.lastInput.contains("New words from the user: No, the folder"))
+        // With the key up it takes over as ever.
+        bridge.stop(Rejection.takeoverScroll.rawValue)
+        await until { self.events.all.last?.reason == .takeoverScroll }
+    }
+
+    func testClickingWhileTheKeyIsHeldStillTakesOver() async {
+        model.script = [["wait 3000", "click 100 60"]]
+        await startTask()
+        bridge.talk(.pressed)
+        bridge.stop(Rejection.takeoverClick.rawValue)
+        bridge.talk(.cancelled)
+        await until { self.events.all.last?.reason == .takeoverClick && self.desk.open == 0 }
+        XCTAssertTrue(brain.canContinue)
+    }
+
+    func testScrollingTakesOverWhileHandsFreeIsOnWhateverTheKeyDoes() async throws {
+        try await run.startVoice(apiKey: "k") { _ in }
+        model.script = [["wait 3000", "click 100 60"]]
+        await startTask()
+        bridge.talk(.pressed)
+        bridge.stop(Rejection.takeoverScroll.rawValue)
+        await until { self.events.all.last?.reason == .takeoverScroll }
+    }
+
     func testWhileHandsFreeIsOnTheKeyOpensNoSecondMicrophone() async throws {
         try await run.startVoice(apiKey: "k") { _ in }
         bridge.talk(.pressed)
