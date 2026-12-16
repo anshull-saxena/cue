@@ -57,6 +57,6 @@ flowchart TD
 | `Sources/LiveBrain` | OpenAI Responses requests, WebSocket and HTTPS fallback, connection warm-up, action-line parser, pre-click screen/window/pixel target checks, Accessibility password-field and secure-input checks, action ledger, and input gate. |
 | `Sources/Providers` | OpenAI model verification, warm-up throttling, and OpenAI Realtime voice transcription. |
 | `Sources/MacDesktop` | macOS permissions, listen-only takeover monitoring, and `CGEvent` mouse/keyboard synthesis. |
-| `Sources/SkySteerCore` | Shared domain contracts (commands, desktop/window metadata, frames, events, rejections) and static hard-line policy lists (blocked app bundle IDs and allowed modifier key chords). |
+| `Sources/SkySteerCore` | Shared domain contracts (commands, desktop/window metadata, frames, events, rejections) and static hard-line policy lists (blocked app bundle IDs and the log out and lock screen key chords). |
 
 Unit tests in `Tests/` mirror these five targets and run completely offline using fake screens, fake models, and fake input sinks. See [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) for development commands and safety red lines.

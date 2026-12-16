@@ -69,10 +69,18 @@ import SkySteerCore
         do { let got = try await refused("click 100 60"); XCTAssertEqual(got, .secureField) }
     }
 
-    func testShortcutsOutsideAllowlistAreRefused() async throws {
-        do { let got = try await refused("key cmd+opt+escape"); XCTAssertEqual(got, .blockedKey) }
-        do { let got = try await refused("key ctrl+cmd+q"); XCTAssertEqual(got, .blockedKey) }
+    func testLogOutAndLockScreenShortcutsAreRefused() async throws {
+        for line in ["key cmd+shift+q", "key opt+shift+cmd+q", "key ctrl+cmd+q"] {
+            do { let got = try await refused(line); XCTAssertEqual(got, .blockedKey, line) }
+        }
         XCTAssertTrue(sink.actions.isEmpty)
+    }
+
+    func testCommonShortcutsRunDirectly() async throws {
+        for line in ["key cmd+t", "key cmd+tab", "key cmd+space", "key cmd+return", "key shift+return", "key ctrl+tab"] {
+            let outcome = try await perform(line)
+            XCTAssertTrue(outcome.ran, line)
+        }
     }
 
     func testSendingDeletingAndDraggingRunDirectly() async throws {
