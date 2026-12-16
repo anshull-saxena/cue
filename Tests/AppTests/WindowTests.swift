@@ -209,10 +209,16 @@ import SkySteerCore
             XCTAssertTrue(panel.shown)
         }
 
+        // Closed for good, then opened again from Finder, Spotlight or a Dock tile: there is a window in front.
+        reopen(delegate)
+        XCTAssertEqual(opened.last?.fronted, 1)
+        XCTAssertEqual(activations, 2)
+        opened.last?.close()
+
         XCTAssertFalse(model.hasLive, "nothing starts by itself")
         delegate.hud?.start()
         while !model.hasLive { await Task.yield() }
-        XCTAssertEqual(opened.count, 1, "nothing was missing, so setup stays away")
+        XCTAssertEqual(opened.count, 2, "nothing was missing, so setup stays away")
     }
 
     func testStartFromTheCapsuleOpensSetupWhenAPermissionIsMissing() async {
