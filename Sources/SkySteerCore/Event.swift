@@ -75,7 +75,7 @@ public struct LabEvent: Sendable {
         case finishedUnverified
         /// The model needs an answer. The task waits for the user's next words.
         case asked
-        /// The model told the user what they wanted to know. The note is the whole answer.
+        /// The model ended the task with a reply for the user, such as a summary.
         case answered
     }
 

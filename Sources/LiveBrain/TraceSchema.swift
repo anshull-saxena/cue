@@ -13,7 +13,7 @@ enum TraceSchema {
         // Only in logs of versions that asked for approval.
         "approval_asked", "approval_answered",
         "task_continued", "checking_result", "looked_closer",
-        // What was written is never logged, only its length.
+        // Lengths only: notes and answers are task content.
         "note_kept", "answer_given",
         // The talk key, and the moment the words said with it were back.
         "talk_pressed", "talk_released", "talk_cancelled", "talk_final",
@@ -25,14 +25,14 @@ enum TraceSchema {
     static let moments: Set<String> = ["t_ms", "sent_ms", "frame_ms", "ready_ms", "started_ms", "partial_ms", "posted_ms"]
     static let amounts: Set<String> = [
         "wait_ms", "connect_ms", "encode_ms", "body_bytes", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
-        "input_tokens", "cached_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak",
+        "input_tokens", "cached_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak", "notes_length",
     ]
     /// Needed to sort lines into tasks. Never exported.
     static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]
     static let flags: Set<String> = ["stale", "confirmed", "dry_run", "focus_ready", "allowed", "woke_early", "typed",
                                      "reused", "chained"]
 
-    static let outcomes: Set<String> = ["finished", "no_action", "unverified", "asked", "answered", "previewed", "failed", "stopped", "replaced"]
+    static let outcomes: Set<String> = ["finished", "no_action", "unverified", "asked", "previewed", "failed", "stopped", "replaced"]
     static let failures: Set<String> = [
         "missing_key", "invalid_config", "unauthorized", "forbidden", "model_not_found", "bad_request", "rate_limited",
         "quota_exceeded", "server_error", "http_status", "redirect_refused", "timeout", "cancelled", "network", "stream_ended",

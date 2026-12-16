@@ -14,14 +14,12 @@ struct HUDState: Equatable {
         case unverified
         /// The model needs an answer before it goes on.
         case asking
-        /// The model told the user what they wanted to know.
+        /// The model ended the task with a reply, such as a summary. `detail` holds it.
         case answered
     }
 
     private(set) var phase: Phase = .ready
     private(set) var detail: String?
-    /// Stays below whatever the capsule says next, until a new task begins or the user closes it.
-    private(set) var answer: String?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
 
@@ -65,7 +63,6 @@ struct HUDState: Equatable {
         case .speechStarted:
             set(.listening)
         case .instruction:
-            answer = nil
             set(.planning, event.note.map { "“\($0)”" })
         case .speechEnded, .transcriptFinal, .preparing, .request, .firstDelta:
             set(.planning, phase == .planning ? detail : nil)
@@ -98,8 +95,7 @@ struct HUDState: Equatable {
         case .asked:
             set(.asking, event.note)
         case .answered:
-            answer = event.note
-            set(.answered)
+            set(.answered, event.note)
         case .failed:
             // The note of a failed request names its kind, such as a refused key. It is fixed text, never the server's.
             let kind = event.reason == .modelFailed || event.reason == .stuck ? event.note : nil
@@ -122,11 +118,6 @@ struct HUDState: Equatable {
 
     mutating func stoppedByUser() {
         set(.stopped, "You stopped the task")
-    }
-
-    mutating func closeAnswer() {
-        answer = nil
-        if phase == .answered { set(.ready) }
     }
 
     mutating func fail(_ text: String) {

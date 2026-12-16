@@ -122,7 +122,7 @@ struct TraceRow: View {
         switch task.outcome {
         case .failed: return .red
         case .stopped, .unverified, .asked: return .orange
-        case .finished, .noAction, .answered, .previewed, .running: return .primary
+        case .finished, .noAction, .previewed, .running: return .primary
         case .replaced, .unknown: return .secondary
         }
     }
@@ -165,7 +165,6 @@ enum TraceText {
         case .noAction: return "Ended without an action"
         case .unverified: return "Sent, not verified"
         case .asked: return "Asked you a question"
-        case .answered: return "Answered you"
         case .previewed: return "Previewed"
         case .running: return "Running"
         case .replaced: return "Replaced by new words"

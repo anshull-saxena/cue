@@ -70,8 +70,6 @@ struct LiveRequest {
 
 struct LiveCallbacks {
     let onEvent: @Sendable (LabEvent) -> Void
-    /// Within the step that takes new words, unlike the event that tells of them.
-    let onTaken: @MainActor @Sendable () -> Void
     let onCaptureStopped: @Sendable () -> Void
     let onTalkKey: @Sendable (TalkKeyEvent) -> Void
 }

@@ -85,7 +85,7 @@ import XCTest
         XCTAssertGreaterThan(heights[1], heights[0] + 100)
         XCTAssertGreaterThan(heights[2], heights[1])
         XCTAssertEqual(heights[3], heights[2], "the rest scrolls")
-        XCTAssertLessThan(heights[3], empty + AnswerView.maxHeight + 60)
+        XCTAssertLessThan(heights[3], empty + HUDLayout.answerHeight + 60)
     }
 
     func testReturnSendsAndEscapeClosesTheField() async throws {

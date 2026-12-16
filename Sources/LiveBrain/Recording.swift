@@ -196,7 +196,7 @@ extension LiveCommand {
         case .inspect(let region):
             return region.map { ["x": $0.minX, "y": $0.minY, "w": $0.width, "h": $0.height] } ?? [:]
         case .askUser(let question): return ["question": question]
-        case .note(let text), .answer(let text): return ["text": text]
+        case .note(let text), .rewriteNotes(let text), .answer(let text): return ["text": text]
         case .finish(let status, let remark): return ["status": status.rawValue, "remark": remark]
         case .listApps, .done, .cancelCurrentTask: return [:]
         }

@@ -158,6 +158,7 @@ import XCTest
                 line("type secret-typed-text")
                 line("key cmd+s")
                 line("note secret-note-text")
+                line("notes_rewrite secret-rewritten-text")
                 for await _ in holdStream { break }
             case 2:
                 line("key cmd+shift+q")
@@ -169,7 +170,7 @@ import XCTest
             case 5:
                 line("ask_user secret-question-text?")
             default:
-                line("answer secret-answer-line1\nsecret-answer-line2")
+                line("answer secret-answer-line1\\nsecret-answer-line2")
             }
             log?.write("response_done")
         }, recorder: recorder)
@@ -247,7 +248,7 @@ import XCTest
         let reply1Lines = try XCTUnwrap(reply1["lines"] as? [String])
         XCTAssertTrue(reply1Lines.contains("Thinking out loud secret-prose-line"))
         XCTAssertTrue(reply1Lines.contains("note secret-note-text"))
-        XCTAssertEqual(reply1["processed_lines"] as? Int, 5)
+        XCTAssertEqual(reply1["processed_lines"] as? Int, 6)
         XCTAssertEqual(reply1["stream_complete"] as? Bool, false)
         XCTAssertEqual(reply1["cancelled"] as? Bool, true)
 
@@ -270,6 +271,9 @@ import XCTest
         let noteCmd = try XCTUnwrap(commands.first { $0["name"] as? String == "note" })
         XCTAssertEqual((noteCmd["args"] as? [String: Any])?["text"] as? String, "secret-note-text")
         XCTAssertEqual(noteCmd["result"] as? String, "kept")
+        let rewriteCmd = try XCTUnwrap(commands.first { $0["name"] as? String == "notes_rewrite" })
+        XCTAssertEqual((rewriteCmd["args"] as? [String: Any])?["text"] as? String, "secret-rewritten-text")
+        XCTAssertEqual(rewriteCmd["result"] as? String, "kept")
 
         let askCmd = try XCTUnwrap(commands.first { $0["name"] as? String == "ask_user" })
         XCTAssertEqual((askCmd["args"] as? [String: Any])?["question"] as? String, "secret-question-text?")
@@ -290,7 +294,7 @@ import XCTest
         XCTAssertEqual(t3Start["answering_question"] as? String, "secret-question-text?")
 
         let ended = recorded.filter { $0["event"] as? String == "task_ended" }
-        XCTAssertEqual(ended.compactMap { $0["outcome"] as? String }, ["finished", "asked", "answered"])
+        XCTAssertEqual(ended.compactMap { $0["outcome"] as? String }, ["finished", "asked", "finished"])
         XCTAssertEqual(ended.last?["message"] as? String, "secret-answer-line1\nsecret-answer-line2")
 
         // Trace file must share task/request numbering and contain ZERO task content or API keys.
@@ -300,7 +304,7 @@ import XCTest
         let rawTrace = try String(contentsOfFile: log.path, encoding: .utf8)
         for forbidden in [
             "secret-typed-instruction", "secret-voice-correction", "secret-prose-line", "secret-typed-text",
-            "secret-note-text", "secret-done-remark", "secret-voice-instruction", "secret-question-text",
+            "secret-note-text", "secret-rewritten-text", "secret-done-remark", "secret-voice-instruction", "secret-question-text",
             "secret-user-answer", "secret-answer-line1", "sk-live-super-secret-key",
         ] {
             XCTAssertFalse(rawTrace.contains(forbidden), "trace leaked \(forbidden)")

@@ -1,5 +1,4 @@
 import AppKit
-import LiveBrain
 import XCTest
 import SkySteerCore
 @testable import SkySteerApp
@@ -106,48 +105,16 @@ import SkySteerCore
         XCTAssertEqual(backend.runs[0].submits, ["Click File", "Click Edit"])
     }
 
-    /// Selected text can be copied with the keyboard, and the next task finds the keyboard back with the user's app.
-    func testOnlyAnAnswerMayHaveTheKeyboardUntilTheNextTask() async {
+    func testAnAnswerNeverTakesTheKeyboard() async {
         let model = await connectedModel(FakeBackend(grants: .execute))
         await model.startExecute()
         let controller = makeController(model)
-        let ends: [@MainActor () -> Void] = [{ model.receive(LabEvent(.instruction, run: 2), generation: model.generation) },
-                                             { model.closeAnswer() }]
-        for (run, end) in ends.enumerated() {
-            XCTAssertFalse(panel.allowsKey)
-            model.receive(LabEvent(.answered, run: run * 2 + 1, note: "One"), generation: model.generation)
-            XCTAssertTrue(panel.allowsKey)
-            XCTAssertFalse(panel.hasKeyboard, "an answer does not take it by itself")
-            controller.typeTask()
-            controller.cancelTyping()
-            XCTAssertTrue(panel.allowsKey)
-            panel.makeKeyAndOrderFront(nil)
-            end()
-            XCTAssertFalse(panel.hasKeyboard)
-            XCTAssertTrue(panel.shown)
-        }
+        model.receive(LabEvent(.answered, run: 1, note: "One"), generation: model.generation)
         XCTAssertFalse(panel.allowsKey)
-    }
-
-    func testSendingATaskTakesTheAnswerAndItsKeyboardAwayAtOnce() async {
-        let backend = FakeBackend(grants: .execute)
-        let model = await connectedModel(backend)
-        await model.startExecute()
-        let controller = makeController(model)
-        await drainMain()
-        let small = panel.frame.height
-        model.receive(LabEvent(.answered, run: 1, note: String(repeating: "Line\n", count: 30)), generation: model.generation)
-        await drainMain()
-        XCTAssertGreaterThan(panel.frame.height, small + 100)
-        panel.makeKeyAndOrderFront(nil)
         controller.typeTask()
         controller.state.text = "Open Notes"
         controller.submit()
-        XCTAssertEqual(backend.runs[0].submits, ["Open Notes"])
-        XCTAssertFalse(panel.hasKeyboard)
-        XCTAssertFalse(panel.allowsKey, "a click on the capsule no longer takes it")
-        XCTAssertNil(model.hud.answer)
-        XCTAssertLessThan(panel.frame.height, small + 100, "nothing waits for a later turn of the main loop")
+        XCTAssertFalse(panel.hasKeyboard || panel.allowsKey)
     }
 
     func testClosingTheFieldKeepsTheDraftAndSendsNothing() async {
@@ -182,13 +149,9 @@ import SkySteerCore
 final class FakePanel: HUDPanel {
     private(set) var hasKeyboard = false
     private(set) var shown = false
-    private(set) var gaveKeyboardBackAt = 0.0
 
     override var isKeyWindow: Bool { hasKeyboard }
     override func makeKeyAndOrderFront(_ sender: Any?) { (hasKeyboard, shown) = (true, true) }
     override func orderFrontRegardless() { shown = true }
-    override func orderOut(_ sender: Any?) {
-        if hasKeyboard { gaveKeyboardBackAt = nowMs() }
-        (hasKeyboard, shown) = (false, false)
-    }
+    override func orderOut(_ sender: Any?) { (hasKeyboard, shown) = (false, false) }
 }

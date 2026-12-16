@@ -62,8 +62,6 @@ public struct Sent: Sendable {
     /// The first utterance already recorded on `task_started`, and the last question asked of the user.
     private var taskStartUtterance: Int?, askedQuestion: String?
     private let onEvent: (LabEvent) -> Void
-    /// Words were taken and will be acted on. Called within that step, so before any of the Mac is read for them.
-    public var onTaken: () -> Void = {}
     private let reader: LiveReader
     /// The session's lasting connection. Nil means HTTPS for every request.
     private let socket: LiveSocket?
@@ -102,6 +100,10 @@ public struct Sent: Sendable {
     private var interrupted: (ledger: Ledger, reason: String)?
     /// The part of the screen the model asked to see closely, for the next request.
     private var closeUp: CGRect?
+    /// The picture a turn ended on with a scroll, to tell the model when the next one shows the same.
+    private var scrolledFrom: LiveFrame?
+    /// The last turn kept or rewrote a note.
+    private var wroteNote = false
     /// The run the open task reports under. Changes with every instruction or correction.
     public private(set) var run = 0
 
@@ -153,7 +155,6 @@ public struct Sent: Sendable {
         guard interrupted != nil, !pending.contains(where: { $0.sent != nil || $0.isContinue }),
               let ticket = gate.replaceSpeech(held: false) else { return }
         log?.write("task_continued")
-        onTaken()
         (run, heardAt, speaking, emptyReplies) = (ticket, ticket, false, 0)
         pending = [Words(utterance: ticket, text: "", at: nowMs())]
         emit(LabEvent(.preparing, run: run))
@@ -172,7 +173,6 @@ public struct Sent: Sendable {
         guard !text.isEmpty else { return }
         let ticket = ticket ?? gate.advance()
         guard gate.accept(ticket) else { return }
-        onTaken()
         let words = Words(utterance: ticket, text: text, at: nowMs(), sent: sent)
         log?.write("text_submitted", at: words.at, ["utterance": ticket])
         speaking = false
@@ -308,7 +308,6 @@ public struct Sent: Sendable {
         // A short press can be over before the main thread hears that it began.
         replan("speech")
         running?.cancel()
-        onTaken()
         run = ticket
         emit(LabEvent(.preparing, run: run))
     }
@@ -428,7 +427,7 @@ public struct Sent: Sendable {
     private func task() async throws {
         emptyReplies = 0
         executor.forgetClick()
-        (acted, refusal, unseen, closeUp, verifying) = (false, nil, [], nil, false)
+        (acted, refusal, unseen, closeUp, verifying, scrolledFrom) = (false, nil, [], nil, false, nil)
         posted = ledger.hasSent
         // Going on: what was sent before still has to be seen.
         if posted { unseen = [(0, .none)] }
@@ -436,7 +435,9 @@ public struct Sent: Sendable {
         (chain, socketFailed) = (nil, false)
         history = Array(history.suffix(12))
         var lookAt = posted ? lastInputAt.map { $0 + options.settle } : nil, click: ClickResult?, first = true, outdated = 0
-        for _ in 0..<options.maxTurns {
+        var turns = 0, limit = options.maxTurns
+        while turns < limit {
+            turns += 1
             try Task.checkCancellation()
             var frame: LiveFrame?
             // While the user is speaking nothing runs; the words that follow decide what happens. Both can also
@@ -460,6 +461,8 @@ public struct Sent: Sendable {
             first = false
             compact()
             let result = try await turn(frame)
+            // Reading something long takes a turn per screen; a turn that learned nothing new still counts.
+            if wroteNote { limit = min(max(options.maxTurns, options.maxTurnsWithNotes), limit + 1) }
             click = result.pacing.click
             lookAt = result.pacing.lookAt(settle: options.settle, interval: 1000 / max(1, options.fps))
             if stopRequested { break }
@@ -521,14 +524,14 @@ public struct Sent: Sendable {
     private func conclude(_ ending: Ending) {
         func quoted(_ text: String?) -> String { text.flatMap { $0.isEmpty ? nil : " The model replied: “\($0)”" } ?? "" }
         switch ending {
+        case .answered(let text):
+            interrupted = nil
+            taskLog?.write("answer_given", ["text_length": text.count, "notes_length": ledger.notesLength])
+            end(run, LabEvent(.answered, run: run, note: text))
         case .asked(let question):
             askedQuestion = question
             keep("You asked the user: " + question)
             end(run, LabEvent(.asked, run: run, note: question))
-        case .answered(let text):
-            interrupted = nil
-            taskLog?.write("answer_given", ["text_length": text.count])
-            end(run, LabEvent(.answered, run: run, note: text))
         case .stuck(let why):
             keep("You could not go on.")
             end(run, LabEvent(.failed, run: run, reason: .stuck, note: why.isEmpty ? nil : why))
@@ -616,6 +619,12 @@ public struct Sent: Sendable {
             } catch { request.focus += " The part you asked for could not be shown." }
         }
         closeUp = nil
+        request.notes = ledger.notesBlock
+        // A scroll that moved nothing is how the model learns that it reached the end.
+        if let old = scrolledFrom, !old.signature.isEmpty, !frame.signature.isEmpty, !frame.differsMaterially(from: old) {
+            request.focus += " The screen did not change after your last scroll: you may be at the end of it."
+        }
+        (scrolledFrom, wroteNote) = (nil, false)
         let utterance = utterance
         let windows = desktop.windows()
         let (pieces, continuation) = AsyncThrowingStream<Piece, Error>.makeStream()
@@ -663,7 +672,7 @@ public struct Sent: Sendable {
         defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
-        var lineCount = 0, skipped = 0, refused = false, invalid: String?
+        var lineCount = 0, skipped = 0, refused = false, noted = false, invalid: String?
         var lost: Error?
         do { for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, so the rest of it must not run, whether or not it
@@ -678,6 +687,16 @@ public struct Sent: Sendable {
             if commands == options.maxCommandsPerTurn { results.append("only \(commands) commands run per turn"); break }
             said.append(line)
             lineCount += 1
+            // A note may quote the screen, so a page could otherwise have its own lines run.
+            if noted, Step.readsAsText(line) {
+                let known = Step.knownName(in: line), reason = CommandError.notACommand
+                log?.write("line_rejected", ["name": known ?? "other", "reason": reason, "line": lineCount, "utterance": utterance])
+                recorder?.record("line_rejected", task: taskCount,
+                                 Self.recordedRejected(request: turn, line: lineCount, text: line, reason: reason, name: known))
+                results.append("note: a line after it read like more of the note, so nothing from there on was kept or run; "
+                    + "write line breaks in a note as \\n")
+                break
+            }
             let step: Step
             do { step = try Step(line: line) } catch let error as CommandError {
                 // Only the fixed command name and reason code are logged, never the line itself.
@@ -702,7 +721,32 @@ public struct Sent: Sendable {
                 isCancelled = pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
                 recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
                                                               "result": isCancelled ? "cancelled" : "ignored"])
-            case .done, .finish, .askUser:
+            case .note(let text), .rewriteNotes(let text):
+                commands += 1
+                noted = true
+                let kept: Bool
+                if case .note = step.command {
+                    let result = ledger.note(text)
+                    kept = result != .full
+                    if result == .cut { results.append("note: kept, but cut to \(Ledger.noteLimit) characters") }
+                    if result == .full { results.append("note: not kept, notes are full; rewrite them shorter with notes_rewrite first") }
+                } else {
+                    kept = ledger.rewriteNotes(text)
+                    results.append(kept ? "notes_rewrite: done, \(ledger.notesLength) of \(Ledger.notesLimit) characters"
+                                        : "notes_rewrite: not done, longer than \(Ledger.notesLimit) characters")
+                }
+                if kept, ledger.notesLength >= Ledger.notesWarning, case .note = step.command {
+                    results.append("notes: nearly full, \(ledger.notesLength) of \(Ledger.notesLimit) characters")
+                }
+                wroteNote = wroteNote || kept
+                // A pause in the middle of the reply has already put the task aside.
+                interrupted?.ledger = ledger
+                // Only lengths: a note is task content.
+                log?.write("note_kept", ["name": step.name, "text_length": text.count, "notes_length": ledger.notesLength,
+                                         "confirmed": kept])
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": kept ? "kept" : "refused"])
+                continue
+            case .done, .finish, .askUser, .answer:
                 // Nothing is finished when the reply explained instead of acting.
                 if step.command == .done, commands == 0, skipped > 0 {
                     recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": [:],
@@ -720,23 +764,15 @@ public struct Sent: Sendable {
                 case .finish(.stuck, let why):
                     ending = .stuck(short(why))
                     recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "stuck"])
+                case .answer(let text):
+                    ending = .answered(short(text, 2000))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "answered"])
                 default:
                     let remark = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { short(String($0)) }
                     ending = .done(remark?.isEmpty == false ? remark : nil)
                     recorder?.record("command", task: taskCount, ["request": turn, "name": step.name,
                                                                   "args": remark.flatMap { $0.isEmpty ? nil : ["remark": $0] } ?? [:], "result": "done"])
                 }
-            case .answer(let text):
-                ending = .answered(text)
-                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "answered"])
-            case .note(let text):
-                // Its text goes back as part of the reply, and from the ledger once the reply is no longer sent.
-                commands += 1
-                ledger.note(text)
-                log?.write("note_kept", ["text_length": text.count])
-                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "kept"])
-                results.append("note: kept")
-                continue
             case .listApps:
                 commands += 1
                 let apps = Array(desktop.apps().prefix(40))
@@ -805,7 +841,12 @@ public struct Sent: Sendable {
                              Self.recordedCommand(request: turn, step: step, outcome: outcome, action: action, state: state, wokeEarly: wokeEarly))
             results.append((action.map { "#\($0) " } ?? "") + "\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
                                               : outcome.forModel))
+            // A model that counts in pixels would otherwise jump past what it meant to read.
+            if outcome.ran, let asked = Step.cappedScroll(in: line) {
+                results.append("scroll: amount is in lines, not pixels; \(Int(asked)) was cut to 30 lines, more than a screen")
+            }
             commands += 1
+            scrolledFrom = outcome.ran && step.name == "scroll" ? frame : step.name == "wait" ? scrolledFrom : nil
             if outcome.ran, step.name == "wait" { (pacing.wait, pacing.click) = (nowMs(), nil) }
             // Text that was only partly typed changed the screen too.
             else if outcome.ran || executor.posted != nil {
@@ -869,11 +910,10 @@ public struct Sent: Sendable {
         // A task opened by the end of an earlier sentence still has the run of the task before it, which has ended.
         let outcome: String
         switch event.kind {
-        case .finished: outcome = "finished"
+        case .finished, .answered: outcome = "finished"
         case .finishedWithoutAction: outcome = posted ? "finished" : "no_action"
         case .finishedUnverified: outcome = "unverified"
         case .asked: outcome = "asked"
-        case .answered: outcome = "answered"
         case .failed: outcome = "failed"
         default: outcome = "stopped"
         }

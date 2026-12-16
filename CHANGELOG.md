@@ -20,8 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The capsule tells **Done** from **No Action Taken**, **Sent · Not Verified** and **Question for You**, and names how you took over.
 - Hold Right Command to talk; letting go ends the sentence. Pressing it twice turns hands-free on or off. The microphone is off when a session starts.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
-- SkySteer answers questions about what is on the screen and summarizes pages, also ones longer than the screen. The capsule shows the whole answer, with scrolling, text selection and **Copy**, until the next task.
 - Opt-in **Record Sessions for Review** menu-bar switch (off at every launch, with a **REC** badge on the capsule and **Show Recordings in Finder**) that saves local-only session recordings (`events.jsonl`, `meta.json`, and uploaded request JPEGs) under `~/Library/Logs/SkySteer/recordings/`, and packaged build revision stamping (`SkySteerRevision`) recorded in trace `session_started` events and recording metadata.
+- Task notes: the model can `note` what a screen shows and keep it for the rest of the task, up to 6,000 characters, then rewrite them shorter. Notes survive new words, pauses and Continue, and are cleared when a new task starts or you stop. They stay in memory and never reach the task log; only a recording you turn on saves them. A task that keeps writing notes may take up to 80 turns instead of 30.
+- **Answer** in the capsule: the model can end a task with a reply, such as the summary of a page, that scrolls in the capsule and can be copied.
 
 ### Removed
 
@@ -36,3 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Targets and fields that Accessibility cannot read are refused. A spoken sentence is planned on only once it is complete.
 - Changes on the screen no longer cancel a request that is under way. Keys are checked right before they are sent, as clicks were, so a dialog that opens between typing and Return does not get the Return.
 - `Scripts/package.sh` and `Scripts/try.sh` prefer a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available so macOS preserves permissions across rebuilds.
+
+### Fixed
+
+- Typing into Electron apps such as Slack, VS Code or chat apps. SkySteer asks each app to expose its accessibility tree, so their focused field can be read instead of being refused as an unknown target.
