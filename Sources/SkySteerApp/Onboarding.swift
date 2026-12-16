@@ -169,7 +169,7 @@ struct ConnectView: View {
                 Button("End Session", action: model.endSession).buttonStyle(PillButtonStyle(wide: true))
             } else {
                 // Never the default button: Return alone must not start real input.
-                Button(model.starting ? "Starting…" : "Start Execute", action: start)
+                Button(model.starting ? "Starting…" : "Start Now", action: start)
                     .buttonStyle(PillButtonStyle(kind: .primary, wide: true))
                     .disabled(!model.canStart)
             }

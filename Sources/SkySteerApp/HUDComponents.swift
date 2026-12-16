@@ -1,10 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Adaptive frosted-glass palette shared by the floating pill, detached stop button, and lower status bubble.
+/// Adaptive frosted-glass palette shared by the floating pill and lower status bubble.
 enum HUDGlassStyle {
     static let pillHeight: CGFloat = 34
-    static let stopButtonGap: CGFloat = 6
     static let bubbleGap: CGFloat = 6
     static let bubbleCornerRadius: CGFloat = 12
 
@@ -36,12 +35,6 @@ enum HUDGlassStyle {
     static func glyph(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color(red: 238 / 255, green: 238 / 255, blue: 242 / 255)
-            : Color(red: 30 / 255, green: 30 / 255, blue: 32 / 255)
-    }
-
-    static func stopBase(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 58 / 255, green: 58 / 255, blue: 62 / 255)
             : Color(red: 30 / 255, green: 30 / 255, blue: 32 / 255)
     }
 
@@ -218,41 +211,6 @@ struct HUDCircleButton<Icon: View>: View {
             return tintFill.opacity(hovering ? 0.30 : 0.20)
         }
         return HUDGlassStyle.buttonFill(scheme, hovered: hovering)
-    }
-}
-
-/// Detached circular Stop control beside the pill: white rounded square inside a dark circle that turns red on hover.
-struct HUDStopButton: View {
-    var onHover: (Bool) -> Void = { _ in }
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var scheme
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(hovering ? Color(nsColor: .systemRed) : HUDGlassStyle.stopBase(scheme))
-                    .frame(width: 22.4, height: 22.4)
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: 8.8, height: 8.8)
-            }
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .frame(width: HUDGlassStyle.pillHeight, height: HUDGlassStyle.pillHeight)
-            .hudGlass(in: Circle())
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .overlay {
-            HUDHoverCursorArea { inside in
-                hovering = inside
-                onHover(inside)
-            }
-        }
-        .accessibilityLabel("Stop")
-        .accessibilityHint("Stops the current task now.")
     }
 }
 

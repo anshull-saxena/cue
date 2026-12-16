@@ -25,7 +25,6 @@ import SkySteerCore
     func testForgetKeyEndsTheSessionAndTheMicrophone() async {
         let backend = FakeBackend(grants: all)
         let model = await executing(backend)
-        await model.toggleTalk()
         XCTAssertTrue(model.talking)
         model.forgetKey()
         // Synchronous: nothing can slip in before the next turn of the main queue.
@@ -93,9 +92,8 @@ import SkySteerCore
         let backend = FakeBackend(grants: all)
         let model = await executing(backend)
         XCTAssertEqual(backend.liveRequests.map(\.config.executeSpeed), [.standard])
-        await model.toggleTalk()
+        XCTAssertTrue(model.talking)
         model.submitTask("Open Notes.")
-        await model.toggleTalk()
         let callbacks = backend.callbacks[0]
         let checks = backend.visionCalls, primed = backend.primedModels.count
 
@@ -104,7 +102,7 @@ import SkySteerCore
         XCTAssertFalse(model.talking)
         assertEnded(model)
         XCTAssertEqual(model.vision, .passed)
-        XCTAssertEqual(model.notice, "The Execute speed changed, so the session ended. Choose Start Execute to go on.")
+        XCTAssertEqual(model.notice, "The Execute speed changed, so the session ended. Choose Start Now to go on.")
         callbacks.onEvent(LabEvent(.instruction, run: 2, note: "late"))
         await drainMain()
         XCTAssertEqual(model.hud.phase, .ready, "the old session can no longer change anything")

@@ -147,8 +147,7 @@ import SkySteerCore
         }
         model.receive(LabEvent(.finished, run: 1), generation: model.generation)
 
-        await model.toggleTalk()
-        XCTAssertTrue(model.talking)
+        XCTAssertTrue(model.talking, "Execute starts unmuted by default")
         reopen(delegate)
         XCTAssertFalse(panel.hasKeyboard)
         XCTAssertTrue(model.talking)

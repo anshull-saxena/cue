@@ -56,22 +56,31 @@ class HUDPanel: NSPanel {
     @Published var setupInFront = false
     /// Pill control currently under the pointer (for tooltip hints in the lower bubble).
     @Published var hoveredControl: HUDControl?
+    /// The "Done" status bubble has auto-dismissed after its brief display window.
+    @Published var doneDismissed = false
 }
 
 @MainActor final class HUDPanelController: NSObject, NSWindowDelegate {
+    nonisolated static let defaultDoneDisplayDuration: TimeInterval = 2.0
+
     private let model: AppModel
     private let connect: () -> Void
+    private let doneDisplayDuration: TimeInterval
     let state = HUDController()
     private let panel: HUDPanel
     private var watches: Set<AnyCancellable> = []
     private var bubble: AnswerBubbleController?
+    private var doneDismissTask: Task<Void, Never>?
+    private var lastDoneRun: Int?
 
     init(model: AppModel, connect: @escaping () -> Void,
+         doneDisplayDuration: TimeInterval = HUDPanelController.defaultDoneDisplayDuration,
          makePanel: (CGRect, NSWindow.StyleMask) -> HUDPanel = {
              HUDPanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: false)
          }) {
         self.model = model
         self.connect = connect
+        self.doneDisplayDuration = doneDisplayDuration
         panel = makePanel(CGRect(origin: .zero, size: CGSize(width: 220, height: 64)),
                           [.nonactivatingPanel, .borderless])
         super.init()
@@ -95,8 +104,7 @@ class HUDPanel: NSPanel {
         let host = NSHostingController(rootView: HUDView(model: model, hud: state, type: { [weak self] in self?.typeTask() },
                                                          submit: { [weak self] in self?.submit() },
                                                          cancel: { [weak self] in self?.cancelTyping() },
-                                                         start: { [weak self] in self?.start() },
-                                                         showAnswer: { [weak self] in self?.bubble?.reopen() }))
+                                                         start: { [weak self] in self?.start() }))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
         bubble = AnswerBubbleController(model: model, state: state) { [weak self] in self?.panel.frame ?? .zero }
@@ -112,6 +120,9 @@ class HUDPanel: NSPanel {
         // on the next turn of the main loop, so nothing can be sent in between.
         model.$mode.dropFirst().filter { $0 != .live }
             .sink { [weak self] _ in self?.discardTyping() }
+            .store(in: &watches)
+        model.$hud.combineLatest(model.$mode).receive(on: RunLoop.main)
+            .sink { [weak self] hud, mode in self?.scheduleDoneDismiss(hud: hud, isLive: mode == .live) }
             .store(in: &watches)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.updateMaxHeight() }
@@ -189,6 +200,28 @@ class HUDPanel: NSPanel {
         panel.setFrame(panel.frame, display: true)
     }
 
+    private func scheduleDoneDismiss(hud: HUDState, isLive: Bool) {
+        guard isLive, hud.phase == .done else {
+            doneDismissTask?.cancel()
+            doneDismissTask = nil
+            lastDoneRun = nil
+            if state.doneDismissed { state.doneDismissed = false }
+            return
+        }
+        guard lastDoneRun != hud.run else { return }
+        lastDoneRun = hud.run
+        doneDismissTask?.cancel()
+        state.doneDismissed = false
+        let run = hud.run
+        let delayNanos = UInt64(max(0, doneDisplayDuration) * 1_000_000_000)
+        doneDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanos)
+            guard !Task.isCancelled, let self else { return }
+            guard self.model.mode == .live, self.model.hud.phase == .done, self.model.hud.run == run else { return }
+            self.state.doneDismissed = true
+        }
+    }
+
     func windowDidResignKey(_ notification: Notification) {
         if state.typing, state.text.isEmpty { state.typing = false }
     }
@@ -201,10 +234,8 @@ struct HUDView: View {
     let submit: () -> Void
     let cancel: () -> Void
     var start: () -> Void = {}
-    var showAnswer: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var fieldFocused: Bool
 
     private var presentation: HUDPresentation {
@@ -215,14 +246,15 @@ struct HUDView: View {
             talking: model.talking,
             holding: model.holding,
             talkPending: model.talkPending,
+            voiceActivity: model.voiceActivity,
             isRecording: model.isRecording,
             notice: model.notice,
             talkHint: model.talkHint,
             talkKeyName: model.talkKey.name,
             typing: hud.typing,
             answerOpen: hud.answerOpen,
+            doneDismissed: hud.doneDismissed,
             canContinue: model.canContinue,
-            canStop: model.canStop,
             hovered: hud.hoveredControl
         )
     }
@@ -230,7 +262,7 @@ struct HUDView: View {
     var body: some View {
         let viewModel = presentation
         VStack(alignment: .center, spacing: HUDGlassStyle.bubbleGap) {
-            pillRow(viewModel)
+            mainPill(viewModel)
                 .fixedSize()
             if hud.typing {
                 composerBubble
@@ -241,17 +273,6 @@ struct HUDView: View {
         .padding(HUDLayout.shadowInsets)
         .frame(maxHeight: hud.maxHeight, alignment: .top)
         .onDisappear { hud.hoveredControl = nil }
-    }
-
-    private func pillRow(_ viewModel: HUDPresentation) -> some View {
-        HStack(spacing: HUDGlassStyle.stopButtonGap) {
-            mainPill(viewModel)
-            if viewModel.showsStopButton {
-                HUDStopButton(onHover: { setHover(.stop, $0) }, action: model.stop)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-            }
-        }
-        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: viewModel.showsStopButton)
     }
 
     private func mainPill(_ viewModel: HUDPresentation) -> some View {
@@ -278,7 +299,7 @@ struct HUDView: View {
                     endSessionControl
                 }
             } else {
-                Button(model.canStart ? "Start Execute" : "Open Settings", action: model.canStart ? start : type)
+                Button(model.canStart ? "Start" : "Open Settings", action: model.canStart ? start : type)
                     .buttonStyle(PillButtonStyle(kind: .primary))
                     .help(model.canStart ? "SkySteer clicks and types without asking. Esc takes over." : "Finish setting up SkySteer.")
             }
@@ -468,9 +489,6 @@ struct HUDView: View {
                 .buttonStyle(PillButtonStyle(kind: .primary))
         case .answer:
             Button(action.title, action: type)
-                .buttonStyle(PillButtonStyle(kind: .primary))
-        case .showAnswer:
-            Button(action.title, action: showAnswer)
                 .buttonStyle(PillButtonStyle(kind: .primary))
         case .openSettings:
             Button(action.title, action: type)

@@ -25,6 +25,7 @@ import XCTest
         let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
         await model.startExecute()
+        model.dismissNotice()
         let first = try draw(model, "1-ready")
         let typing = try draw(model, "2-typing", typing: "Click File in the menu bar.")
         try draw(model, "2b-typing-empty", typing: "")
@@ -48,6 +49,7 @@ import XCTest
         let backend = FakeBackend(grants: .executeAndTalk)
         let model = await connectedModel(backend)
         await model.startExecute()
+        XCTAssertTrue(model.talking, "Execute starts unmuted by default")
         model.submitTask("Export this report as a PDF.")
         let states: [(String, LabEvent)] = [
             ("running", LabEvent(.instruction, run: 1, note: "Export this report as a PDF.")),
@@ -55,7 +57,8 @@ import XCTest
             ("blocked", LabEvent(.rejected, run: 1, reason: .ownWindow)),
             ("paused", LabEvent(.stopped, run: 1, reason: .takeoverClick)),
             ("failed", LabEvent(.failed, run: 2, reason: .listeningLost)),
-            ("done", LabEvent(.finished, run: 3, note: "Saved Report.pdf.")),
+            ("done", LabEvent(.finished, run: 3, note: "Done")),
+            ("done-detail", LabEvent(.finished, run: 3, note: "Saved Report.pdf.")),
             ("unverified", LabEvent(.finishedUnverified, run: 4, note: "Everything was sent, but the screen does not show whether it worked.")),
             ("asking", LabEvent(.asked, run: 5, note: "¿Cuál de los dos informes?")),
             ("stopped", LabEvent(.stopped, run: 6, reason: .cancelledByUser)),

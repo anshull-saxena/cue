@@ -241,11 +241,6 @@ final class BubblePanel: NSPanel {
             .store(in: &watches)
     }
 
-    func reopen() {
-        closedRun = nil
-        update(hud: model.hud, live: model.mode == .live)
-    }
-
     private func copy() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(bubble.text, forType: .string)

@@ -63,8 +63,17 @@ import SkySteerCore
             XCTAssertTrue(backend.liveRequests.isEmpty)
         }
         let asked = await press()
-        XCTAssertEqual(asked, [])
+        XCTAssertEqual(asked, [.microphone], "starts unmuted by default, asking for the microphone once")
         XCTAssertTrue(model.hasLive)
+        XCTAssertFalse(model.talking)
+        XCTAssertTrue(model.notice?.contains("Microphone") == true)
+
+        model.endSession()
+        backend.grants[.microphone] = true
+        let askedOnceAllowed = await press()
+        XCTAssertEqual(askedOnceAllowed, [])
+        XCTAssertTrue(model.hasLive)
+        XCTAssertTrue(model.talking, "starts unmuted once the microphone is allowed")
         XCTAssertNil(model.notice, "a session that has started has nothing to explain")
     }
 
@@ -129,11 +138,12 @@ import SkySteerCore
         let model = await connectedModel(backend)
         XCTAssertEqual(backend.primedModels, [model.draft.model])
         await model.startExecute()
+        XCTAssertTrue(model.talking)
         model.primeForTask()
-        await model.toggleTalk()
         XCTAssertEqual(backend.primedModels, Array(repeating: model.draft.model, count: 3))
-        XCTAssertEqual(backend.runs[0].connects, 2, "for typing and for hands-free")
+        XCTAssertEqual(backend.runs[0].connects, 2, "for hands-free on start and for typing")
         await model.toggleTalk()
+        XCTAssertFalse(model.talking)
         model.draft.model = "another-model"
         model.primeForTask()
         model.endSession()

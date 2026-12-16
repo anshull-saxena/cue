@@ -6,7 +6,6 @@ enum HUDControl: Equatable {
     case type
     case microphone
     case endSession
-    case stop
 }
 
 /// Visual tone for the lower status bubble's indicator dot and label.
@@ -22,7 +21,6 @@ enum HUDTone: Equatable {
 enum HUDBubbleAction: Equatable {
     case continueTask
     case answer
-    case showAnswer
     case openSettings
     case dismissNotice
 
@@ -30,7 +28,6 @@ enum HUDBubbleAction: Equatable {
         switch self {
         case .continueTask: return "Continue"
         case .answer: return "Answer"
-        case .showAnswer: return "Show Answer"
         case .openSettings: return "Open Settings"
         case .dismissNotice: return "Dismiss"
         }
@@ -53,7 +50,6 @@ enum HUDActivityKind: Equatable {
 struct HUDPresentation: Equatable {
     let vikiMood: VikiMood
     let activity: HUDActivityKind
-    let showsStopButton: Bool
     let showsLiveControls: Bool
     let microphoneActive: Bool
     let microphoneHolding: Bool
@@ -68,28 +64,37 @@ struct HUDPresentation: Equatable {
         talking: Bool,
         holding: Bool,
         talkPending: Bool,
+        voiceActivity: AppModel.VoiceActivity = .idle,
         isRecording: Bool,
         notice: String?,
         talkHint: String?,
         talkKeyName: String,
         typing: Bool,
         answerOpen: Bool,
+        doneDismissed: Bool = false,
         canContinue: Bool,
-        canStop: Bool,
         hovered: HUDControl?
     ) -> HUDPresentation {
         let isLive = mode == .live
         let micActive = talking || holding
+        let isTaskBusy = [.planning, .checking, .blocked].contains(hud.phase)
+        let activeVoice: AppModel.VoiceActivity = (isLive && !starting && !isTaskBusy) ? voiceActivity : .idle
 
         let mood: VikiMood
         if starting {
             mood = .starting
+        } else if activeVoice == .transcribing {
+            mood = .thinking
+        } else if activeVoice == .speaking {
+            mood = .listening
         } else {
             switch hud.phase {
             case .planning, .checking, .blocked:
                 mood = .thinking
-            case .asking, .answered:
+            case .asking:
                 mood = .speaking
+            case .answered:
+                mood = answerOpen ? .speaking : .listening
             case .ready, .listening, .paused, .stopped, .failed, .done, .noAction, .unverified:
                 mood = .listening
             }
@@ -100,10 +105,10 @@ struct HUDPresentation: Equatable {
             activity = .loadingDots(tone: .accent)
         } else if hud.phase == .blocked {
             activity = .loadingDots(tone: .warning)
-        } else if hud.phase == .planning || hud.phase == .checking {
+        } else if hud.phase == .planning || hud.phase == .checking || activeVoice == .transcribing {
             activity = .loadingDots(tone: .accent)
         } else {
-            activity = .voiceBars(listening: micActive, holding: holding)
+            activity = .voiceBars(listening: micActive || activeVoice == .speaking, holding: holding)
         }
 
         let bubble: HUDBubbleContent?
@@ -117,10 +122,12 @@ struct HUDPresentation: Equatable {
                 talking: talking,
                 holding: holding,
                 talkPending: talkPending,
+                activeVoice: activeVoice,
                 notice: notice,
                 talkHint: talkHint,
                 talkKeyName: talkKeyName,
                 answerOpen: answerOpen,
+                doneDismissed: doneDismissed,
                 canContinue: canContinue,
                 hovered: hovered
             )
@@ -129,7 +136,6 @@ struct HUDPresentation: Equatable {
         return HUDPresentation(
             vikiMood: mood,
             activity: activity,
-            showsStopButton: canStop,
             showsLiveControls: isLive,
             microphoneActive: micActive,
             microphoneHolding: holding,
@@ -159,8 +165,6 @@ struct HUDPresentation: Equatable {
             return "Type a task"
         case .endSession:
             return "End Execute session"
-        case .stop:
-            return "Stop task"
         }
     }
 
@@ -171,10 +175,12 @@ struct HUDPresentation: Equatable {
         talking: Bool,
         holding: Bool,
         talkPending: Bool,
+        activeVoice: AppModel.VoiceActivity,
         notice: String?,
         talkHint: String?,
         talkKeyName: String,
         answerOpen: Bool,
+        doneDismissed: Bool,
         canContinue: Bool,
         hovered: HUDControl?
     ) -> HUDBubbleContent? {
@@ -184,6 +190,21 @@ struct HUDPresentation: Equatable {
 
         let extraNotice = notice.flatMap { value in
             value == hud.detail ? nil : value
+        }
+
+        if activeVoice == .speaking {
+            if let hovered {
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+            }
+            let detail = holding ? "Holding \(talkKeyName)…" : (hud.phase == .asking ? hud.detail : extraNotice)
+            return .status(label: "Listening", detail: detail, tone: holding ? .warning : .accent, action: nil)
+        }
+
+        if activeVoice == .transcribing {
+            if let hovered {
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+            }
+            return .status(label: "Transcribing", detail: extraNotice, tone: .accent, action: nil)
         }
 
         switch hud.phase {
@@ -248,14 +269,33 @@ struct HUDPresentation: Equatable {
             if let hovered {
                 return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
             }
-            return .status(label: "Done", detail: hud.detail ?? extraNotice ?? talkHint, tone: .success, action: nil)
+            if doneDismissed {
+                if let extraNotice {
+                    return .status(label: "Notice", detail: extraNotice, tone: .accent, action: .dismissNotice)
+                }
+                if let talkHint {
+                    return .status(label: "No words heard", detail: talkHint, tone: .warning, action: nil)
+                }
+                return nil
+            }
+            let doneDetail = hud.detail.flatMap { value -> String? in
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bare = trimmed.trimmingCharacters(in: .punctuationCharacters)
+                return bare.isEmpty || bare.caseInsensitiveCompare("done") == .orderedSame ? nil : trimmed
+            }
+            return .status(label: "Done", detail: doneDetail ?? extraNotice ?? talkHint, tone: .success, action: nil)
 
         case .answered:
-            if !answerOpen {
-                return .status(label: "Answer", detail: extraNotice, tone: .success, action: .showAnswer)
-            }
             if let hovered {
                 return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+            }
+            if !answerOpen {
+                if let extraNotice {
+                    return .status(label: "Notice", detail: extraNotice, tone: .accent, action: .dismissNotice)
+                }
+                if let talkHint {
+                    return .status(label: "No words heard", detail: talkHint, tone: .warning, action: nil)
+                }
             }
             return nil
 
