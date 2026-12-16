@@ -48,7 +48,7 @@ final class MacTests: XCTestCase {
         XCTAssertEqual(String(decoding: output.prefix(count), as: UTF16.self), text)
     }
 
-    func testEscapeAndOtherKeysTakeOverButNotHeldOnesOrOurOwn() throws {
+    func testOnlyEscapeTakesOverAndNotWhenHeldOrOurOwn() throws {
         func reason(_ key: CGKeyCode, repeats: Bool = false, marker: Int64 = 0) throws -> Rejection? {
             let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
             event.setIntegerValueField(.keyboardEventAutorepeat, value: repeats ? 1 : 0)
@@ -56,22 +56,23 @@ final class MacTests: XCTestCase {
             return TakeoverDetector.reason(type: .keyDown, event: event, marker: 55)
         }
         XCTAssertEqual(try reason(53), .takeoverEscape)
-        XCTAssertEqual(try reason(0), .takeoverKey, "typing in an app is taking over too")
+        XCTAssertNil(try reason(0), "typing in another app leaves the task running")
+        XCTAssertNil(try reason(49), "nor does Space, which plays and pauses media apps")
         XCTAssertNil(try reason(53, repeats: true))
         XCTAssertNil(try reason(0, repeats: true))
         XCTAssertNil(try reason(0, marker: 55), "what SkySteer types itself is not the user")
         XCTAssertNil(try reason(53, marker: 55))
     }
 
-    func testMovingNeverTakesOverAndOtherMouseInputSaysWhatItWas() throws {
+    func testNoMouseInputTakesOver() throws {
         let event = try XCTUnwrap(CGEvent(source: nil))
         func reason(_ type: CGEventType) -> Rejection? { TakeoverDetector.reason(type: type, event: event, marker: 55) }
         XCTAssertNil(reason(.mouseMoved))
-        XCTAssertEqual(reason(.leftMouseDown), .takeoverClick)
-        XCTAssertEqual(reason(.rightMouseDown), .takeoverClick)
-        XCTAssertEqual(reason(.leftMouseDragged), .takeoverDrag)
-        XCTAssertEqual(reason(.scrollWheel), .takeoverScroll)
-        for type in [CGEventType.leftMouseDown, .leftMouseDragged, .scrollWheel] { XCTAssertTrue(reason(type)?.isPause == true) }
+        XCTAssertNil(reason(.leftMouseDown), "clicking in another app leaves the task running")
+        XCTAssertNil(reason(.rightMouseDown))
+        XCTAssertNil(reason(.otherMouseDown))
+        XCTAssertNil(reason(.leftMouseDragged), "dragging in another app leaves the task running")
+        XCTAssertNil(reason(.scrollWheel), "nor does scrolling")
         event.setIntegerValueField(.eventSourceUserData, value: 55)
         for type in [CGEventType.leftMouseDown, .leftMouseDragged, .scrollWheel] { XCTAssertNil(reason(type)) }
     }

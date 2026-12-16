@@ -59,6 +59,29 @@ import SkySteerCore
         XCTAssertTrue(sink.actions.isEmpty)
     }
 
+    func testAFieldThatCannotBeReadWakesItsAppAndIsStillRefused() async throws {
+        desktop.focused = LiveTarget()
+        let refused = try await perform("type hello")
+        XCTAssertEqual(refused, .unknownTarget, "waking the app changes nothing about this try")
+        XCTAssertEqual(desktop.woken, [42], "the app in front is asked to show its tree, whatever it is built with")
+        XCTAssertTrue(sink.actions.isEmpty)
+    }
+
+    func testAClickThatLeavesTheFieldUnreadableWakesTheAppWhileWaiting() async throws {
+        let search = field("Search")
+        desktop.targets = [search]
+        try await perform("click 100 60")
+        desktop.focused = LiveTarget()
+        _ = try await perform("type hello")
+        XCTAssertTrue(desktop.woken.contains(42))
+        // Once the tree is up, the same field takes the text.
+        desktop.woken = []
+        desktop.focused = search
+        let typed = try await perform("type hello")
+        XCTAssertNil(typed)
+        XCTAssertEqual(desktop.woken, [], "a readable field wakes nothing")
+    }
+
     func testPopupAboveNormalWindowsThatOpenedSinceTheFrameIsRefused() async throws {
         let before = desktop.windowList
         desktop.windowList.insert(popup(layer: 8), at: 0)

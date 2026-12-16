@@ -51,6 +51,12 @@ public final class LiveGate: @unchecked Sendable {
         lock.withLock { ticket < max(lastStop, lastDiscard) ? nil : step(held: false, stop: true) }
     }
 
+    /// The sound that held `ticket` had no words. Lets go of the hold, unless anything newer has happened since. Not a
+    /// stop: what ran before the sound goes on from a new picture. Nil when something newer decides instead.
+    public func release(holding ticket: Int) -> Int? {
+        lock.withLock { epoch == ticket && speaking && !closed ? step(held: false, stop: false) : nil }
+    }
+
     /// Nothing is sent through this gate ever again. The session has lost the screen or is over.
     public func close() {
         lock.withLock {
@@ -154,6 +160,8 @@ public final class LiveGate: @unchecked Sendable {
     func focus() -> LiveTarget
     /// Only the identity of the focused element, cheap enough to ask between pieces of typed text.
     func focusedElement() -> ElementRef?
+    /// The focused field of this app could not be read: asks it to show its accessibility tree in the way VoiceOver does.
+    func wakeAccessibility(pid: Int32)
     func display() -> CGRect
     func frontApp() -> (pid: Int32, bundleID: String?)?
     func bundleID(pid: Int32) -> String?
@@ -168,6 +176,11 @@ public final class LiveGate: @unchecked Sendable {
     /// Throws a refusal when the app is missing, blocked or did not come to the front. `commit` runs the
     /// launch itself only while the command is still valid.
     func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws
+}
+
+public extension LiveDesktop {
+    /// A desktop without accessibility trees to wake, such as a test's, has nothing to do here.
+    func wakeAccessibility(pid: Int32) {}
 }
 
 public enum Outcome: Equatable, Sendable {
@@ -440,6 +453,8 @@ struct StepContext {
         guard let last = lastClick, last.turn == turn else { return }
         while nowMs() < deadline {
             let focus = desktop.focus()
+            // An app that hides its tree builds it a moment after being asked, while this still waits.
+            if !focus.isKnown, let pid = desktop.frontApp()?.pid { desktop.wakeAccessibility(pid: pid) }
             if focus.isKnown, desktop.frontApp()?.pid == last.pid ?? focus.pid {
                 if focusDoubt(step, focus: focus, turn: turn) == nil { return }
             }
@@ -570,6 +585,8 @@ struct StepContext {
                 throw Self.refuse("focus_changed", "keyboard focus is in another app; look at the new image", .focusChanged)
             }
             if !focus.isKnown, LiveKeys.edits(step.command) {
+                // So that the next try, after the model clicks the field again, can read it.
+                desktop.wakeAccessibility(pid: front.pid)
                 throw Self.refuse("unknown_target", "SkySteer cannot read the focused field; click a text field first", .unknownTarget)
             }
             // Typing right after a click must land in what that click focused, not some other field or app.
@@ -746,6 +763,7 @@ struct StepContext {
     public func target(at point: CGPoint) -> LiveTarget { LiveAccessibility.target(at: point) }
     public func focus() -> LiveTarget { LiveAccessibility.focus() }
     public func focusedElement() -> ElementRef? { LiveAccessibility.focusedElement() }
+    public func wakeAccessibility(pid: Int32) { LiveAccessibility.voiceOver.expose(pid) }
     public func display() -> CGRect { CGDisplayBounds(CGMainDisplayID()) }
     public func frontApp() -> (pid: Int32, bundleID: String?)? {
         NSWorkspace.shared.frontmostApplication.map { ($0.processIdentifier, $0.bundleIdentifier) }

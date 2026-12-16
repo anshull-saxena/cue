@@ -34,6 +34,12 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         halt(.speechLost) { hearing ? ticket.flatMap(gate.stop(losing:)) : nil }
     }
 
+    /// Sound without words. What it held goes on, unless a stop, newer words or a closed microphone came first.
+    func heardNothing(ticket: Int?) {
+        let released = lock.withLock { hearing ? ticket.flatMap(gate.release(holding:)) : nil }
+        if let released { main { $0.resumeAfterNoise(ticket: released) } }
+    }
+
     /// The user takes over, or the monitor is lost. While nothing is said or runs there is nothing to take over.
     func stop(_ reason: String) {
         let rejection = Rejection(rawValue: reason) ?? .cancelled

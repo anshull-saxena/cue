@@ -272,6 +272,17 @@ public struct Sent: Sendable {
         running?.cancel()
     }
 
+    /// Sound without words held the task, and the gate has let go of it with `ticket`. The task goes on from a new picture
+    /// and from what it has really done, as after new words; whatever was cancelled for the sound is not sent again.
+    public func resumeAfterNoise(ticket: Int) {
+        guard gate.isCurrent(ticket) else { return }
+        speaking = false
+        guard taskOpen, !stopRequested else { return }
+        taskLog?.write("speech_released")
+        (run, heardAt) = (ticket, ticket)
+        emit(LabEvent(.preparing, run: run))
+    }
+
     /// Ends the open task without asking the model. Takeover, lost monitoring and stop all land here.
     /// `advance` is false when the caller already moved the gate, so words said since then survive. It passes the
     /// `ticket` of its stop: from another thread the stop can get here after newer words, which it must leave alone.
