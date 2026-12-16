@@ -114,7 +114,7 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 
 SkySteer can edit files, send messages and delete things, and does not ask first. Pausing cannot undo an action already sent to macOS. Stay nearby.
 
-It blocks recognized password fields, certain apps such as terminals and password managers, and the log out and lock screen shortcuts. It clicks and types even when it cannot read the target or tell which field has the keyboard, as in apps without Accessibility support. In those apps it cannot recognize a password field unless macOS secure input is on, and may click it or type into it. Misleading instructions on screen, a misheard word, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
+It blocks recognized password fields, certain apps such as terminals and password managers, and the log out and lock screen shortcuts. It clicks and types even when it cannot read the target or tell which field has the keyboard, as in apps without Accessibility support. In those apps it cannot recognize a password field unless macOS secure input is on, and may click it or type into it. A task has no limit on requests: it keeps sending paid requests to OpenAI until it ends or you stop it. Misleading instructions on screen, a misheard word, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
 
 <details>
 <summary>How pre-click target checks work (illustrated)</summary>
