@@ -110,6 +110,31 @@ import SkySteerCore
         XCTAssertEqual(first?.hasPrefix("Your notes from earlier screens"), true)
     }
 
+    /// The model should write \\n. If it breaks the line instead, what the note quotes must not act or end the task.
+    func testTheRestOfANoteWithRealLineBreaksDoesNotRun() async {
+        for quoted in ["- click 20 20", "* type hello", "1. key return", "- done", "  - click 20 20", "Then it says:"] {
+            let sink = RecordingSink(), events = Collector()
+            let (brain, bodies) = brain(lines: [["scroll 100 60 down 10", "note The page says:", quoted, "click 20 20", "key return"],
+                                                ["answer Read"]],
+                                        frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
+            brain.submit("Summarize this page")
+            _ = await waitUntil { self.answered(events) != nil }
+            XCTAssertEqual(answered(events), "Read", quoted)
+            XCTAssertEqual(sink.actions, [.scroll(CGPoint(x: 100, y: 60), lines: 10)], quoted)
+            XCTAssertTrue(bodies.texts(1).contains { $0.contains("read like more of the note") }, quoted)
+        }
+    }
+
+    func testTheNextTaskStillKnowsTheAnswer() async {
+        let events = Collector()
+        let (brain, bodies) = brain(lines: [["answer One\\nTwo"], ["answer Because"]], frames: FakeFrames(makeFrame(id: 1)), events: events)
+        brain.submit("Summarize this")
+        _ = await waitUntil { self.answered(events) != nil && !brain.isTaskOpen }
+        brain.submit("Why the second?")
+        _ = await waitUntil { bodies.all.count >= 2 }
+        XCTAssertTrue(bodies.texts(1).contains("answer One\\nTwo"))
+    }
+
     func testANewTaskStartsWithoutNotes() async {
         let events = Collector()
         let (brain, bodies) = brain(lines: [["note Intro: alpha", "scroll 100 60 down 10"], ["answer alpha"], ["done"]],

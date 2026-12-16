@@ -238,6 +238,12 @@ extension Step {
         return CommandSpec.all.first { $0.name == name }?.name
     }
 
+    /// Prose or an item of a list. After a note this is more of the note, written with real line breaks.
+    static func readsAsText(_ line: String) -> Bool {
+        let line = line.trimmingCharacters(in: .whitespaces)
+        return knownName(in: line) == nil || listMarker.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+    }
+
     private static let multiline: Set<String> = ["note", "notes_rewrite", "answer"]
 
     private static let listMarker = try! NSRegularExpression(pattern: #"^(?:[-*\u2022]|\d{1,2}[.)])\s+"#)

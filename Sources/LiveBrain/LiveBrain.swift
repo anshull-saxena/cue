@@ -672,7 +672,7 @@ public struct Sent: Sendable {
         defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
-        var lineCount = 0, skipped = 0, refused = false, invalid: String?
+        var lineCount = 0, skipped = 0, refused = false, noted = false, invalid: String?
         var lost: Error?
         do { for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, so the rest of it must not run, whether or not it
@@ -687,6 +687,16 @@ public struct Sent: Sendable {
             if commands == options.maxCommandsPerTurn { results.append("only \(commands) commands run per turn"); break }
             said.append(line)
             lineCount += 1
+            // A note may quote the screen, so a page could otherwise have its own lines run.
+            if noted, Step.readsAsText(line) {
+                let known = Step.knownName(in: line), reason = CommandError.notACommand
+                log?.write("line_rejected", ["name": known ?? "other", "reason": reason, "line": lineCount, "utterance": utterance])
+                recorder?.record("line_rejected", task: taskCount,
+                                 Self.recordedRejected(request: turn, line: lineCount, text: line, reason: reason, name: known))
+                results.append("note: a line after it read like more of the note, so nothing from there on was kept or run; "
+                    + "write line breaks in a note as \\n")
+                break
+            }
             let step: Step
             do { step = try Step(line: line) } catch let error as CommandError {
                 // Only the fixed command name and reason code are logged, never the line itself.
@@ -713,6 +723,7 @@ public struct Sent: Sendable {
                                                               "result": isCancelled ? "cancelled" : "ignored"])
             case .note(let text), .rewriteNotes(let text):
                 commands += 1
+                noted = true
                 let kept: Bool
                 if case .note = step.command {
                     let result = ledger.note(text)
