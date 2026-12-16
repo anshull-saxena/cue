@@ -142,6 +142,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     /// Closes every microphone taken away so far, in order.
     private var closing: Task<Void, Never>?
     private var closed = false
+    /// Typed words that are still waiting for the keyboard to be back with the user's app.
+    private var sending = 0
 
     typealias MakeVoice = @MainActor (any SpeechTarget, String, @escaping @Sendable (VoiceStatus) -> Void) -> VoiceInput
 
@@ -200,8 +202,10 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         // The first look has to see the app the user means, with the keyboard back in it.
         let start = nowMs()
         let focus = Task { await brain.waitForFocus(sentAt: start, ticket: ticket) }
+        sending += 1
         Task {
             let ready = await focus.value
+            sending -= 1
             let sent = Sent(at: sentAt, waitMs: nowMs() - sentAt, focusReady: ready)
             guard !closed else { return brain.logDropped(sent, .cancelled) }
             guard let next = brain.gate.advance(from: ticket, accept: true) else {
@@ -217,7 +221,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     func stop() { end(.cancelled) }
     func pauseForTyping() { if brain.isTaskOpen { end(.typing) } }
-    func continueTask() { if !closed { brain.continueTask() } }
+    /// Words just sent go on with the paused task themselves.
+    func continueTask() { if !closed, sending == 0 { brain.continueTask() } }
 
     private func end(_ reason: Rejection) {
         bridge.note(reason)

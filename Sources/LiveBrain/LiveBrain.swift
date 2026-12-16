@@ -20,6 +20,8 @@ public struct Sent: Sendable {
         var final = true, heard = true
         let at: Double
         var sent: Sent?
+        /// The user's Continue, which brings no words.
+        var isContinue: Bool { text.isEmpty }
     }
 
     /// Filled in by the reader before it ends the stream.
@@ -82,7 +84,8 @@ public struct Sent: Sendable {
     private var verifying = false, looks = 0
     /// When the last real input ended. Only a picture known to be newer can show what it did.
     private var lastInputAt: Double?
-    /// A task that ended before it was finished, kept so that it can go on with what it has already done.
+    /// A task that ended before it was finished, kept so that it can go on with what it has already done. It stays the
+    /// truth until a request has used it, also when newer words have opened a task that is still waiting to begin.
     private var interrupted: (ledger: Ledger, reason: String)?
     /// The part of the screen the model asked to see closely, for the next request.
     private var closeUp: CGRect?
@@ -135,17 +138,20 @@ public struct Sent: Sendable {
 
     /// The user gives control back. The task goes on from a new picture and from what it has really done; nothing that was
     /// queued before is sent, and the instruction is not given again as if it were new. What was said during the pause is
-    /// void too, also when its transcript arrives later.
+    /// void too, whether its transcript arrives later or is already waiting here. Typed words are not: sending them has
+    /// taken the task up again.
     public func continueTask() {
         if interrupted == nil, !taskOpen, !gate.isWorking {
             return onEvent(LabEvent(.stopped, run: gate.ticket, reason: .noInstruction, note: Rejection.noInstruction.text))
         }
-        // Right after a pause the old loop may still be winding up; it then starts this by itself.
-        guard interrupted != nil, !taskOpen || stopRequested, let ticket = gate.replaceSpeech(held: false) else { return }
+        guard interrupted != nil, !pending.contains(where: { $0.sent != nil || $0.isContinue }),
+              let ticket = gate.replaceSpeech(held: false) else { return }
         log?.write("task_continued")
         (run, heardAt, speaking, emptyReplies) = (ticket, ticket, false, 0)
-        pending.append(Words(utterance: ticket, text: "", at: nowMs()))
+        (unfinished, halfHeard, pending) = (nil, false, [Words(utterance: ticket, text: "", at: nowMs())])
         emit(LabEvent(.preparing, run: run))
+        // An open task has used none of this yet: it is the old one winding up, which starts this by itself, or one that
+        // speech has opened, which takes this up instead.
         if !taskOpen {
             openTask()
             wake.continuation.yield()
@@ -313,7 +319,7 @@ public struct Sent: Sendable {
         if advance { gate.advance(stop: true) }
         // Words that came in after an earlier stop and have no task yet.
         if stopRequested { pending.forEach { logDropped($0.sent, reason) } }
-        let waiting = pending.filter { $0.final && !$0.text.isEmpty }
+        let waiting = pending.filter { $0.final && !$0.isContinue }
         (unfinished, pending, speaking) = (nil, [], gate.isSpeaking)
         guard taskOpen, !stopRequested else {
             // Without the monitor no later task can act either, so this is worth saying even when idle.
@@ -324,8 +330,8 @@ public struct Sent: Sendable {
             return
         }
         taskLog?.write("task_stopped", ["reason": reason.rawValue])
-        // Words no request has used yet still belong to the interrupted task.
-        waiting.forEach { ledger.told($0.utterance, $0.text) }
+        // Words no request has used yet still belong to the task, but speech does not join one that was already paused.
+        waiting.filter { interrupted == nil || $0.sent != nil }.forEach { ledger.told($0.utterance, $0.text) }
         keep(reason.isPause || reason == .listeningLost ? reason.text : nil)
         stopRequested = true
         replan("stop")
@@ -574,7 +580,7 @@ public struct Sent: Sendable {
                 + "Never repeat what was sent unless the image shows that it is needed."])
         }
         for (index, words) in pending.enumerated() {
-            let continues = words.text.isEmpty
+            let continues = words.isContinue
             if !words.final, half == nil { half = (words.utterance, history.count) }
             else if words.final, half?.utterance == words.utterance { half = nil }
             verifying = false

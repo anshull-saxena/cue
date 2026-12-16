@@ -277,6 +277,177 @@ import SkySteerCore
         }
     }
 
+    /// Speech of the pause that has already reached the brain, but no request yet.
+    private enum Queued: CaseIterable { case partial, final, firstOfTwo, both }
+
+    /// Pauses "Export it" and brings speech to the brain, while the old task is still ending or once it is gone.
+    /// Returns the tickets whose end may still arrive.
+    private func pausedWithQueued(_ queued: Queued, ending: Bool) async throws -> [Int] {
+        start()
+        model.script = [["click 20 20", "wait 3000"], ["wait 150", "click 100 60"], ["done"]]
+        brain.submit("Export it")
+        await until { self.events.kinds.filter { $0 == .command }.count == 2 }
+        bridge.stop(Rejection.takeoverClick.rawValue)
+        deliver()
+        if !ending { await until { !self.brain.isTaskOpen } }
+        // From here to the return the main thread does nothing else, so the old task cannot end in between.
+        let first = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        var open = [first]
+        switch queued {
+        case .partial: open = [try XCTUnwrap(bridge.prepare("Delete the", ticket: first))]
+        case .final: XCTAssertTrue(bridge.submit("Delete the report", stillSpeaking: false, ticket: first))
+        case .firstOfTwo, .both:
+            let second = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+            XCTAssertTrue(bridge.submit("Delete the report", stillSpeaking: true, ticket: first))
+            if queued == .both { XCTAssertTrue(bridge.submit("Delete the rest", stillSpeaking: false, ticket: second)) }
+            open = [second]
+        }
+        deliver()
+        XCTAssertTrue(brain.isTaskOpen, "the words, or the old task, hold it open")
+        return open
+    }
+
+    func testContinueGoesBeforeSpeechThatIsAlreadyQueued() async throws {
+        for ending in [true, false] {
+            for queued in Queued.allCases {
+                for late in ["none", "final", "empty", "failed"] {
+                    let name = "\(queued), ending: \(ending), late: \(late)"
+                    let open = try await pausedWithQueued(queued, ending: ending)
+                    brain.continueTask()
+                    brain.continueTask()
+                    XCTAssertFalse(brain.isAwaitingSpeech, name)
+                    for ticket in open {
+                        switch late {
+                        case "final": XCTAssertFalse(bridge.submit("Delete the lot", stillSpeaking: false, ticket: ticket), name)
+                        case "empty": bridge.stop("Speech without recognizable words.", ticket: ticket)
+                        case "failed": bridge.stop("Voice input failed.", ticket: ticket)
+                        default: break
+                        }
+                    }
+                    deliver()
+                    await until { self.model.calls >= 2 }
+                    XCTAssertTrue(model.lastInput.contains("Instruction: Export it"), name)
+                    XCTAssertTrue(model.lastInput.contains("Sent to the Mac: #1 click."), name)
+                    await until { self.events.kinds.contains(.finished) && !self.brain.isTaskOpen }
+                    XCTAssertFalse(model.lastInput.contains("Delete"), name)
+                    XCTAssertEqual(model.lastInput.components(separatedBy: "gives control back").count, 2, "once: \(name)")
+                    XCTAssertEqual(sink.actions.count, 2, name)
+                    await pause(30)
+                    XCTAssertEqual(model.calls, 3, name)
+                    XCTAssertEqual(events.kinds.filter { $0 == .stopped }.count, 1, name)
+                    XCTAssertFalse(brain.canContinue, name)
+                }
+            }
+        }
+    }
+
+    func testSpeechAfterContinueStillCountsWhateverWasQueuedBefore() async throws {
+        for ending in [true, false] {
+            for queued in Queued.allCases {
+                let name = "\(queued), ending: \(ending)"
+                _ = try await pausedWithQueued(queued, ending: ending)
+                brain.continueTask()
+                let one = try XCTUnwrap(bridge.holdForSpeech(ticket: nil)), two = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+                XCTAssertTrue(bridge.submit("As a PDF", stillSpeaking: true, ticket: one), name)
+                deliver()
+                XCTAssertTrue(bridge.submit("in colour", stillSpeaking: false, ticket: two), name)
+                deliver()
+                await until { self.events.kinds.contains(.finished) }
+                let input = model.lastInput
+                XCTAssertFalse(input.contains("Delete"), name)
+                let order = ["Export it", "gives control back", "New words from the user: As a PDF", "New words from the user: in colour"]
+                    .map { input.range(of: $0)?.lowerBound }
+                XCTAssertFalse(order.contains(nil), "\(name): \(input)")
+                XCTAssertEqual(order.compactMap { $0 }, order.compactMap { $0 }.sorted(), name)
+            }
+        }
+    }
+
+    /// Without Continue, whole sentences said during a pause go to the model in order, as before.
+    func testSentencesDuringAPauseAreUsedInOrderWithoutContinue() async throws {
+        for ending in [true, false] {
+            let open = try await pausedWithQueued(.firstOfTwo, ending: ending)
+            await pause()
+            XCTAssertEqual(model.calls, 1, "waits for the second")
+            XCTAssertTrue(bridge.submit("Then open Notes", stillSpeaking: false, ticket: open[0]))
+            deliver()
+            await until { self.model.calls == 2 }
+            let ticket = brain.gate.ticket
+            brain.continueTask()
+            XCTAssertEqual(brain.gate.ticket, ticket, "they have begun, so there is nothing to continue")
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertTrue(model.lastInput.contains("was interrupted"))
+            XCTAssertTrue(model.lastInput.contains("New words from the user: Delete the report\nNew words from the user: Then open Notes"), model.lastInput)
+            XCTAssertFalse(model.lastInput.contains("gives control back"))
+        }
+    }
+
+    /// A queued sentence that no request has used does not become part of the paused task by a second pause.
+    func testAnUnusedSentenceIsNotKeptAsPartOfThePausedTask() async throws {
+        for lose in ["empty", "click", "escape"] {
+            for ending in [true, false] {
+                let open = try await pausedWithQueued(.firstOfTwo, ending: ending)
+                switch lose {
+                case "empty": bridge.stop("Speech without recognizable words.", ticket: open[0])
+                case "click": bridge.stop(Rejection.takeoverClick.rawValue)
+                default: bridge.stop(Rejection.takeoverEscape.rawValue)
+                }
+                deliver()
+                if lose == "click" { brain.stopTask(.takeoverClick) }
+                await until { !self.brain.isTaskOpen }
+                XCTAssertEqual(model.calls, 1)
+                XCTAssertTrue(brain.canContinue, lose)
+                brain.continueTask()
+                await until { self.events.kinds.contains(.finished) }
+                XCTAssertTrue(model.lastInput.contains("Instruction: Export it"), lose)
+                XCTAssertFalse(model.lastInput.contains("Delete"), "\(lose), ending: \(ending)")
+            }
+        }
+    }
+
+    func testStopAfterQueuedSpeechRunsNothing() async throws {
+        for ending in [true, false] {
+            for queued in Queued.allCases {
+                let open = try await pausedWithQueued(queued, ending: ending)
+                brain.stopTask(.cancelled)
+                brain.continueTask()
+                open.forEach { _ = bridge.submit("Delete the lot", stillSpeaking: false, ticket: $0) }
+                deliver()
+                await until { !self.brain.isTaskOpen }
+                await pause()
+                XCTAssertEqual(model.calls, 1, "\(queued) \(ending)")
+                XCTAssertFalse(brain.canContinue)
+            }
+        }
+    }
+
+    /// Typed words already take the paused task up again. Continue right after Send neither drops nor repeats them.
+    func testContinueRightAfterSendKeepsTheTypedWords() async throws {
+        for arrived in [false, true] {
+            for ending in [true, false] {
+                for queued in [Queued.partial, .firstOfTwo] {
+                    let open = try await pausedWithQueued(queued, ending: ending)
+                    let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil)
+                    run.submit("As a PDF")
+                    if arrived {
+                        // Off the main queue's own pace: until the words are with the brain, but not yet used.
+                        let ticket = brain.gate.ticket
+                        while brain.gate.ticket == ticket { await Task.yield() }
+                    }
+                    run.continueTask()
+                    open.forEach { XCTAssertFalse(bridge.submit("Delete the lot", stillSpeaking: false, ticket: $0)) }
+                    deliver()
+                    await until { self.events.kinds.contains(.finished) && !self.brain.isTaskOpen }
+                    XCTAssertTrue(model.lastInput.contains("New words from the user: As a PDF"), model.lastInput)
+                    XCTAssertFalse(model.lastInput.contains("gives control back"))
+                    XCTAssertFalse(model.lastInput.contains("Delete"))
+                    XCTAssertEqual(model.calls, 3)
+                    await run.shutdown()
+                }
+            }
+        }
+    }
+
     func testNewWordsAfterContinueStillCorrectTheTask() async throws {
         let old = try await pausedWhileSpeaking()
         brain.continueTask()

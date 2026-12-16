@@ -37,7 +37,7 @@ flowchart TD
 - The task model decides what words mean. `cancel_current_task` ends the work, is bound to the newest words, and is ignored when anything newer has happened. Clicking a Cancel button is ordinary work.
 - Local control needs no model: the start of speech holds input at once, and Esc, Stop and input in another app end or pause a task.
 - A plan may start on a steady partial transcript. Input waits for the final one. Lost or empty transcripts pause the task instead of letting old input go on. A sentence that lost its end is taken out of the context together with its plan; without a complete instruction the user is asked to give it again.
-- Words are open to takeover from the moment `LiveGate` takes them, before the main thread hears of them. **Continue** and typed words void everything said before, in the same step that voids old input.
+- Words are open to takeover from the moment `LiveGate` takes them, before the main thread hears of them. **Continue** and typed words void everything said before, in the same step that voids old input. That includes speech already queued in `LiveBrain`: until a request has used a paused task, the paused task is what Continue goes on with.
 
 ### Interruptions and results
 
