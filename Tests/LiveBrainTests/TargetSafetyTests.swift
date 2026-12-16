@@ -94,6 +94,7 @@ import SkySteerCore
         let capsule = WindowStamp(id: 3, pid: getpid(), bounds: CGRect(x: 562, y: 38, width: 380, height: 120), isOwn: true, layer: 25)
         let ghost = WindowStamp(id: 4, pid: getpid(), bounds: screen, isOwn: true, layer: 25)
         let alert = WindowStamp(id: 5, pid: 90, bounds: CGRect(x: 600, y: 450, width: 300, height: 200), isOwn: false, layer: 8)
+        let tooltip = WindowStamp(id: 6, pid: 90, bounds: CGRect(x: 690, y: 90, width: 50, height: 20), isOwn: false, layer: 30)
         desktop.displayRect = screen
         let image = LiveFrame(id: 1, jpeg: Data(), geometry: LiveGeometry(display: screen, pixels: screen.size), capturedAt: 1)
         executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: FakeFrames(image))
@@ -114,11 +115,27 @@ import SkySteerCore
         XCTAssertEqual(raised, .ownWindow, "it came to the front after the model looked")
         let floating = try await click(700, 100, seen: behind, now: behind)
         XCTAssertEqual(floating, .ownWindow)
+        let overlaid = try await click(700, 100, seen: behind, now: [tooltip] + behind)
+        XCTAssertEqual(overlaid, .ownWindow, "also below something else")
         let popup = try await click(710, 529, seen: behind, now: [alert] + behind)
         XCTAssertEqual(popup, .windowChanged)
         desktop.targets = [known("", pid: getpid())]
         let accessibility = try await click(710, 529, seen: behind, now: behind)
         XCTAssertEqual(accessibility, .ownWindow, "Accessibility still has a say")
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    /// The picture never shows the capsule, so the model may well aim at what a tall one covered.
+    func testWhatTheCapsuleCoveredCanBeClickedOnceItHasShrunk() async throws {
+        let app = desktop.windowList, capsule = popup(layer: 25, pid: getpid())
+        let clicked = try await perform("click 100 60", windows: [capsule] + app)
+        XCTAssertNil(clicked)
+        desktop.windowList = [popup(layer: 8)] + app
+        let opened = try await perform("click 100 60", windows: [capsule] + app)
+        XCTAssertEqual(opened, .windowChanged, "another app's window was not there")
+        desktop.windowList = [capsule] + app
+        let covered = try await perform("click 100 60", windows: [capsule] + app)
+        XCTAssertEqual(covered, .ownWindow)
         XCTAssertEqual(sink.actions.count, 1)
     }
 

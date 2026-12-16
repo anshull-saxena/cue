@@ -26,7 +26,7 @@ flowchart TD
 
 - `LiveBrain` reads complete action lines as they stream from the OpenAI Responses API. Turns within one task share a WebSocket and send only what is new, falling back to HTTPS when the WebSocket path is unavailable.
 - SkySteer can begin checking one parsed action against the latest local ScreenCaptureKit frame while the model is still streaming the next line.
-- Before clicking, SkySteer compares the window at the target coordinates and the pixels around the proposed click with what the model saw. If the window changed or enough pixels differ, it drops the click and the rest of that response so the next turn can re-read the screen.
+- Before clicking, SkySteer compares the window at the target coordinates and the pixels around the proposed click with what the model saw. If the window changed or enough pixels differ, it drops the click and the rest of that response so the next turn can re-read the screen. SkySteer's own windows are not in the picture, so they are left out of what the model saw; one that covers the target now still refuses the click.
 - A target or focused field that Accessibility cannot read is refused. Nobody is asked to approve it.
 - Stop, takeover, speech, new words, and the end of a session advance the ticket of `LiveGate`, which voids every older post, including late callbacks, and releases a held mouse button.
 

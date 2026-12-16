@@ -452,18 +452,20 @@ struct StepContext {
     private func guardPoint(_ step: Step, _ context: StepContext) throws -> Double {
         let started = nowMs()
         let now = desktop.windows()
+        // The picture leaves out SkySteer's own windows, so the model saw what was below them.
+        let seen = context.windows.filter { !$0.isOwn }
         var worst = 0.0
         for (x, y) in step.coordinates {
             guard let point = context.frame.geometry.point(x, y) else { continue }
             // Compares whatever is really in front, at any layer, and the normal window below it.
             let hit = WindowList.hit(at: point, in: now)
-            if hit.front?.isOwn != true, hit != WindowList.hit(at: point, in: context.windows) {
+            if hit.top?.isOwn != true, hit != WindowList.hit(at: point, in: seen) {
                 onGuard(nowMs() - started)
                 throw Refusal(code: "window_changed", message: "another window is now at the target; look at the new image",
                               reason: .windowChanged)
             }
             let verdict = quick.check(seen: context.frame, latest: frames.latest, pixel: CGPoint(x: x, y: y),
-                                      windowThen: WindowList.top(at: point, in: context.windows),
+                                      windowThen: WindowList.top(at: point, in: seen),
                                       windowNow: hit.top)
             switch verdict {
             case .clear(let fraction): worst = max(worst, fraction)
