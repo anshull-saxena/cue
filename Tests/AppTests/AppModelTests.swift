@@ -65,7 +65,7 @@ import SkySteerCore
         let asked = await press()
         XCTAssertEqual(asked, [])
         XCTAssertTrue(model.hasLive)
-        XCTAssertEqual(model.notice, AppModel.readyNotice)
+        XCTAssertNil(model.notice, "a session that has started has nothing to explain")
     }
 
     func testAPermissionTakenAwayEndsExecuteForGood() async {

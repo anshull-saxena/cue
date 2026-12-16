@@ -30,7 +30,8 @@ import XCTest
         try draw(model, "3-planning")
         model.receive(LabEvent(.finishedWithoutAction, run: 1, note: "No action was taken. The model replied: “Already open”"),
                       generation: model.generation)
-        XCTAssertLessThanOrEqual(try draw(model, "4-no-action"), first, "no taller between tasks than at the start")
+        XCTAssertGreaterThan(try draw(model, "4-no-action"), first)
+        XCTAssertLessThan(first, 50, "one row while nothing runs")
     }
 
     /// Every other state a real task passes through, with the longest fixed reasons.
@@ -68,6 +69,14 @@ import XCTest
         key(.voice(.listening))
         await drainMain()
         try draw(model, "execute-unheard")
+        key(.needsMicrophone)
+        await drainMain()
+        XCTAssertNotNil(model.notice)
+        try draw(model, "execute-notice")
+        model.dismissNotice()
+        XCTAssertNil(model.notice)
+        model.receive(LabEvent(.answered, run: 7, note: String(repeating: "A long answer. ", count: 20)), generation: model.generation)
+        try draw(model, "execute-answered")
     }
 
     func testReturnSendsAndEscapeClosesTheField() async throws {

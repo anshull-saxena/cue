@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Opening the task field or turning on hands-free connects to OpenAI again if the connection was lost, as holding the talk key already did, so the first action after Send does not wait for it. Trace logs record when and why a connection closed as `socket_closed`.
 - Sound without words, such as music or a cough, no longer pauses a running task. It goes on from a new picture. Words that were heard and then lost still pause it.
 - Setup reads from top to bottom: allow Mac access, connect OpenAI, choose the speed, start. A finished step folds to one line, **Execute Speed** is always in view, and what Execute does stands in one short paragraph above **Start Execute**.
+- The capsule is one row while nothing runs: the state, the microphone with the talk key as a keycap, **Type a Task** and **End Session**. A second row appears only with something to say or a task to stop. Advice about moving the mouse shows only when SkySteer has not seen any input.
 - Takeover pauses only on `Esc`. Mouse movement, clicks, drags, scrolls and other key presses leave the task running. The listener must see one user input event before the first task.
 - Targets and fields that Accessibility cannot read are refused. A spoken sentence is planned on only once it is complete.
 - Changes on the screen no longer cancel a request that is under way. Keys are checked right before they are sent, as clicks were, so a dialog that opens between typing and Return does not get the Return.

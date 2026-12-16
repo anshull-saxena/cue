@@ -52,11 +52,11 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 
 1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key that has not been checked yet.
 2. Paste your key, choose **Check Model**, and wait for **Connected**.
-3. Read the lines above **Start Execute** and choose **Start Execute**. The floating capsule shows **EXECUTE**. Move the mouse or press a key once, so SkySteer knows it can notice you.
-4. Bring a blank TextEdit document to the front on your main display and choose **Type a Task**.
+3. Read the lines above **Start Execute** and choose **Start Execute**. The floating capsule shows **Ready**. Move the mouse or press a key once, so SkySteer knows it can notice you.
+4. Bring a blank TextEdit document to the front on your main display and choose the keyboard button, **Type a Task**, on the capsule.
 5. Enter `Type hello in the document.` and press **Send**.
 
-Choose **End Session** to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again.
+Choose **End Session**, the power button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again.
 
 <details>
 <summary>Build with an AI coding agent (build only, no launch or key access)</summary>

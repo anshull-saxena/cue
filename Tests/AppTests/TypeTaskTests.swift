@@ -92,7 +92,6 @@ import SkySteerCore
         let model = await connectedModel(backend)
         await model.startExecute()
         let controller = makeController(model)
-        XCTAssertEqual(model.notice, AppModel.readyNotice)
         for task in ["Click File", "Click Edit"] {
             controller.typeTask()
             controller.state.text = task
@@ -101,7 +100,6 @@ import SkySteerCore
             XCTAssertFalse(panel.hasKeyboard)
             XCTAssertFalse(panel.allowsKey)
             XCTAssertTrue(panel.shown, "the capsule stays for Stop")
-            XCTAssertNil(model.notice, "advice for the first task is gone")
         }
         XCTAssertEqual(backend.runs[0].submits, ["Click File", "Click Edit"])
     }

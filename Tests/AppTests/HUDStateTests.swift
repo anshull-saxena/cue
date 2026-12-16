@@ -56,7 +56,7 @@ final class HUDStateTests: XCTestCase {
         var hud = HUDState()
         hud.apply(LabEvent(.command, run: 3, turn: 1, verb: "click"))
         hud.apply(LabEvent(.stopped, run: 3, reason: .takeoverClick))
-        XCTAssertEqual(hud.title, "Paused · You’re in Control")
+        XCTAssertEqual(hud.title, "Paused")
         XCTAssertTrue(hud.isResumable)
         XCTAssertFalse(hud.isActive)
 
