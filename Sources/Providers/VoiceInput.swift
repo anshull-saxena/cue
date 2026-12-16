@@ -15,9 +15,8 @@ public enum VoiceEvent: Sendable, Equatable {
     /// A stable partial was handed to `prepare` at a confirmed pause; carries the ticket kept for the final.
     case prepared(ticket: Int?)
     case final(String, accepted: Bool)
-    case stopWord
     case empty
-    /// A fragment arrived for a discarded sentence, or after stop; it was ignored.
+    /// A fragment or final arrived for an already-settled or unknown sentence; it was ignored.
     case droppedLate
     case failed(ProviderError)
     case closed
@@ -31,19 +30,21 @@ public protocol SpeechTarget: AnyObject, Sendable {
     func holdForSpeech(ticket: Int?) -> Int?
     @discardableResult func prepare(_ text: String, ticket: Int?) -> Int?
     @discardableResult func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool
-    func stop(_ reason: String)
+    /// Words that began with `ticket` were lost. Whatever runs must not go on by itself, unless something newer has
+    /// already replaced them.
+    func stop(_ reason: String, ticket: Int?)
 }
 
 public struct VoiceOptions: Sendable {
     public var model = "gpt-live-transcribe"
     public var endpoint = OpenAITranscriptionSocket.endpoint
-    public var prompt: String? = "Short spoken instructions for operating a Mac, in English."
+    /// Optional transcription prompt; omitted by default so language detection stays unbiased.
+    public var prompt: String? = nil
     /// A partial that stays unchanged this long may be used to start planning (once per sentence).
     public var steadyFor: TimeInterval = 0.1
     /// A short pause inside a sentence, before it is committed, after which a steady partial may be
     /// prepared. If the sentence goes on, the plan is voided at once and may be prepared again.
     public var prepareAfterQuiet: TimeInterval = 0.25
-    public var minPrepareCharacters = 4
     /// After a confirmed pause, hand a stable partial to `SpeechTarget.prepare`, which may execute at once,
     /// instead of waiting for the final transcript. The final still follows with the same ticket.
     public var prepareAtPause = true
@@ -65,8 +66,8 @@ public struct VoiceOptions: Sendable {
     static let bytesPerSecond = 48_000.0
 }
 
-/// Real-time voice input: local energy VAD, streaming transcription over WebSocket, local
-/// stop words, stable-partial planning and ordered finals tied to the target's tickets.
+/// Real-time voice input: local energy VAD, streaming transcription over WebSocket,
+/// stable-partial planning and ordered finals tied to the target's tickets.
 public final class VoiceInput: Sendable {
     private let controller: VoiceController
 
@@ -162,7 +163,6 @@ actor VoiceEngine {
         var changedAt: TimeInterval
         /// The partial the target started on. Nil once the speaker went on.
         var prepared: String?
-        var discarded = false
         var result: Outcome?
         var audioBytes = 0
     }
@@ -267,13 +267,10 @@ actor VoiceEngine {
             if Double(utterances[i].audioBytes) >= options.minCommit * VoiceOptions.bytesPerSecond {
                 commitOpen()
             } else {
-                let discarded = utterances[i].discarded
-                utterances.remove(at: i)
-                if !discarded {
-                    onEvent(.empty)
-                    // Actions were held for this speech; with nothing heard, stop in a safe state.
-                    target.stop("No speech was heard.")
-                }
+                let ticket = utterances.remove(at: i).ticket
+                onEvent(.empty)
+                // Actions were held for this speech; with nothing heard, stop in a safe state.
+                target.stop("No speech was heard.", ticket: ticket)
             }
         }
         if !utterances.isEmpty { setStatus(.transcribing) }
@@ -289,10 +286,10 @@ actor VoiceEngine {
 
     private func fail(_ error: ProviderError) {
         guard !isOver else { return }
-        let held = utterances.contains { !$0.discarded }
+        let held = utterances.last
         shutdown()
-        // Something the user said may be lost, and it may have been "stop".
-        if held { target.stop("Voice input failed.") }
+        // Something the user said may be lost, and it may have been a correction or a stop.
+        if let held { target.stop("Voice input failed.", ticket: held.ticket) }
         onEvent(.failed(error))
         setStatus(.failed)
         onEvent(.closed)
@@ -364,7 +361,7 @@ actor VoiceEngine {
 
     private func speechStarted() {
         guard openIndex == nil else { return }
-        let bargeIn = lastAccepted || utterances.contains { !$0.discarded }
+        let bargeIn = lastAccepted || !utterances.isEmpty
         lastAccepted = false
         // Hold first, without waiting for the network.
         let ticket = target.holdForSpeech(ticket: nil)
@@ -377,7 +374,7 @@ actor VoiceEngine {
     /// The newest sentence continues after its first words were prepared. Those words are no longer the
     /// instruction, so their plan is voided now instead of when the final arrives.
     private func speechWentOn() {
-        guard let i = utterances.indices.last, utterances[i].prepared != nil, !utterances[i].discarded else { return }
+        guard let i = utterances.indices.last, utterances[i].prepared != nil else { return }
         utterances[i].prepared = nil
         if let ticket = target.holdForSpeech(ticket: utterances[i].ticket) { utterances[i].ticket = ticket }
     }
@@ -411,14 +408,12 @@ actor VoiceEngine {
     /// on. The returned ticket is kept for its final, which confirms the plan when it says the same thing and
     /// corrects it otherwise.
     private func prepareAtPause() {
-        guard options.prepareAtPause, let u = utterances.first, u.result == nil, u.prepared == nil,
-              !u.discarded else { return }
+        guard options.prepareAtPause, let u = utterances.first, u.result == nil, u.prepared == nil else { return }
         let shortPause = continuous && utterances.count == 1 && !u.committed && vad.speaking
             && vad.quietFor >= options.prepareAfterQuiet
         guard u.committed || shortPause else { return }
         let text = u.partial.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count >= options.minPrepareCharacters, clock() - u.changedAt >= options.steadyFor,
-              !StopWords.matches(text) else { return }
+        guard !text.isEmpty, clock() - u.changedAt >= options.steadyFor else { return }
         utterances[0].prepared = text
         if let ticket = target.prepare(text, ticket: u.ticket) { utterances[0].ticket = ticket }
         onEvent(.prepared(ticket: utterances[0].ticket))
@@ -452,10 +447,8 @@ actor VoiceEngine {
             if let id = event.item_id { _ = index(for: id, committedOnly: true) }
         case prefix + "delta":
             guard let id = event.item_id, let i = index(for: id) else { return onEvent(.droppedLate) }
-            guard !utterances[i].discarded else { return onEvent(.droppedLate) }
             utterances[i].partial += event.delta ?? ""
             utterances[i].changedAt = clock()
-            if StopWords.matches(utterances[i].partial) { return stopWordHeard() }
             if i == utterances.indices.last {
                 if let earlier = utterances[i].prepared, !Transcript.isSame(earlier, utterances[i].partial) { speechWentOn() }
                 onEvent(.partial(utterances[i].partial))
@@ -505,12 +498,6 @@ actor VoiceEngine {
         fail(code.contains("invalid_api_key") ? .unauthorized : .invalidResponse("The transcription service reported an error."))
     }
 
-    private func stopWordHeard() {
-        target.stop("Stop word heard.")
-        for i in utterances.indices { utterances[i].discarded = true }
-        onEvent(.stopWord)
-    }
-
     // MARK: Ordering
 
     /// Delivers finished sentences strictly in spoken order. A sentence whose final never comes
@@ -533,10 +520,8 @@ actor VoiceEngine {
     }
 
     private func deliver(_ u: Utterance, _ outcome: Outcome) {
-        if u.discarded { return onEvent(.droppedLate) }
         switch outcome {
         case .text(let text):
-            if StopWords.matches(text) { return stopWordHeard() }
             let stillSpeaking = continuous && openIndex != nil
             // The ticket was taken right after this sentence's hold (or returned by its preparation).
             // The session deduplicates a same-ticket final and replans only on a real change; a stop or
@@ -548,11 +533,11 @@ actor VoiceEngine {
             onEvent(.empty)
             // Also when a partial was prepared: without a final nobody knows what was really said. A newer
             // sentence has already voided this one and goes on by itself.
-            if !utterances.contains(where: { !$0.discarded }) { target.stop("Speech without recognizable words.") }
+            if utterances.isEmpty { target.stop("Speech without recognizable words.", ticket: u.ticket) }
         case .failed:
             // The lost words may have been a correction or a stop, so nothing prepared from them goes on.
             onEvent(.failed(.invalidResponse("A sentence could not be transcribed.")))
-            target.stop("A sentence could not be transcribed.")
+            target.stop("A sentence could not be transcribed.", ticket: u.ticket)
         }
     }
 

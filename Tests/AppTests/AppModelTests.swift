@@ -31,7 +31,7 @@ import SkySteerCore
         let model = await connectedModel(backend)
         XCTAssertEqual(model.vision, .passed)
 
-        await model.startRehearsal()
+        await model.startExecute()
         XCTAssertTrue(backend.liveRequests.isEmpty)
         XCTAssertEqual(model.mode, .idle)
         XCTAssertTrue(model.notice?.contains("Screen Recording") == true)
@@ -42,57 +42,64 @@ import SkySteerCore
         XCTAssertFalse(model.wasRefused(.screen))
     }
 
-    func testDeniedAccessibilityKeepsRehearsal() async {
-        let backend = FakeBackend(grants: [.screen: true, .accessibility: false, .inputMonitoring: true])
+    func testStartAsksForOneMissingPermissionPerPressAndNamesIt() async {
+        let backend = FakeBackend()
         let model = await connectedModel(backend)
-        await model.startRehearsal()
-        XCTAssertEqual(model.mode, .live)
-        XCTAssertEqual(backend.liveRequests.map(\.execute), [false])
-
-        model.executeArmed = true
-        await model.confirmExecute()
-        XCTAssertFalse(model.execute)
-        XCTAssertFalse(model.executeArmed)
-        XCTAssertEqual(backend.liveRequests.count, 1, "The rehearsal session keeps running")
-        XCTAssertTrue(model.hasLive)
-        XCTAssertTrue(model.notice?.contains("rehearsal") == true)
-    }
-
-    func testExecuteAsksForOneMissingPermissionPerPressAndNamesIt() async {
-        let backend = FakeBackend(grants: [.screen: true])
-        let model = await connectedModel(backend)
-        await model.startRehearsal()
         func press() async -> [Permission] {
             let before = backend.permissionCalls.count
-            model.executeArmed = true
-            await model.confirmExecute()
+            await model.startExecute()
             return backend.permissionCalls.dropFirst(before).filter(\.1).map(\.0)
         }
-        var asked = await press()
-        XCTAssertEqual(asked, [.accessibility])
-        XCTAssertEqual(model.notice, AppModel.executeNeeds(.accessibility))
+        for permission in Permission.required {
+            let asked = await press()
+            XCTAssertEqual(asked, [permission])
+            XCTAssertEqual(model.notice, AppModel.executeNeeds(permission))
+            XCTAssertFalse(model.hasLive)
+            // Back from System Settings: shown at once, but starting stays the user's press.
+            backend.grants[permission] = true
+            await model.refreshPermissions()
+            XCTAssertTrue(model.notice?.hasPrefix("\(permission.title) is on.") == true)
+            XCTAssertEqual(model.mode, .idle)
+            XCTAssertTrue(backend.liveRequests.isEmpty)
+        }
+        let asked = await press()
+        XCTAssertEqual(asked, [])
+        XCTAssertTrue(model.hasLive)
+        XCTAssertEqual(model.notice, AppModel.readyNotice)
+    }
 
-        // Back from System Settings: shown at once, but Execute stays a choice.
-        backend.grants[.accessibility] = true
-        await model.refreshPermissions()
-        XCTAssertEqual(model.permissions[.accessibility], true)
-        XCTAssertTrue(model.notice?.hasPrefix("Accessibility is on.") == true)
-        XCTAssertFalse(model.execute)
-        XCTAssertFalse(model.executeArmed)
+    func testAPermissionTakenAwayEndsExecuteForGood() async {
+        for permission in Permission.required {
+            let backend = FakeBackend(grants: .execute)
+            let model = await connectedModel(backend)
+            await model.startExecute()
+            backend.grants[permission] = false
+            await model.refreshPermissions()
+            XCTAssertEqual(model.mode, .idle, "\(permission)")
+            XCTAssertEqual(model.notice, "\(permission.title) was turned off, so Execute ended.")
+            backend.grants[permission] = true
+            await model.refreshPermissions()
+            XCTAssertEqual(model.mode, .idle)
+            XCTAssertEqual(backend.liveRequests.count, 1, "only the user starts it again")
+        }
+    }
 
-        asked = await press()
-        XCTAssertEqual(asked, [.inputMonitoring])
-        XCTAssertEqual(model.notice, AppModel.executeNeeds(.inputMonitoring))
-        XCTAssertFalse(model.execute)
-
-        backend.grants[.inputMonitoring] = true
-        asked = await press()
-        XCTAssertFalse(asked.contains(.accessibility) || asked.contains(.inputMonitoring))
-        XCTAssertTrue(model.execute)
+    func testStartWhileRunningChangesNothing() async {
+        let backend = FakeBackend(grants: .execute)
+        let model = await connectedModel(backend)
+        XCTAssertTrue(model.canStart)
+        await model.startExecute()
+        XCTAssertFalse(model.canStart)
+        let again = await model.startExecute()
+        XCTAssertFalse(again)
+        XCTAssertEqual(backend.liveRequests.count, 1)
+        model.captureStopped(generation: model.generation)
+        XCTAssertTrue(model.canStart)
+        XCTAssertFalse(model.canContinue)
     }
 
     func testRefreshingPermissionsNeverPromptsAndSeesRevokedOnes() async {
-        let backend = FakeBackend(grants: [.screen: true, .microphone: true])
+        let backend = FakeBackend(grants: .executeAndTalk)
         let model = AppModel(backend: backend)
         await model.refreshPermissions()
         backend.grants[.microphone] = false
@@ -103,9 +110,9 @@ import SkySteerCore
     }
 
     func testDeniedMicrophoneKeepsTyping() async {
-        let backend = FakeBackend(grants: [.screen: true, .microphone: false])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         await model.toggleTalk()
 
         XCTAssertFalse(model.talking)
@@ -118,10 +125,10 @@ import SkySteerCore
     }
 
     func testPrimingFollowsVerificationAndLiveInputOnly() async {
-        let backend = FakeBackend(grants: [.screen: true, .microphone: true])
+        let backend = FakeBackend(grants: .executeAndTalk)
         let model = await connectedModel(backend)
         XCTAssertEqual(backend.primedModels, [model.draft.model])
-        await model.startRehearsal()
+        await model.startExecute()
         model.primeForTask()
         await model.toggleTalk()
         XCTAssertEqual(backend.primedModels, Array(repeating: model.draft.model, count: 3))
@@ -134,66 +141,51 @@ import SkySteerCore
     }
 
     func testFailedVisionCheckKeepsRealControlOff() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         backend.visionError = ProviderError.unauthorized
         let model = await connectedModel(backend)
         XCTAssertEqual(model.vision, .failed("The provider rejected the API key (401)."))
         XCTAssertTrue(backend.primedModels.isEmpty)
 
-        await model.startRehearsal()
+        await model.startExecute()
         XCTAssertTrue(backend.liveRequests.isEmpty)
     }
 
     func testChangingModelVoidsVisionCheck() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
         XCTAssertEqual(model.vision, .passed)
         model.draft.model = "gpt-other-vision"
         XCTAssertEqual(model.vision, .unchecked)
     }
 
-    func testExecuteSwitchStartsFreshSessionAndAsksForFirstInput() async {
-        let backend = FakeBackend(grants: [.screen: true, .accessibility: true, .inputMonitoring: true])
+    /// Every word the user types is the model's to understand; none is picked out here.
+    func testTypedWordsAreNeverInterpretedLocally() async {
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
-        model.executeArmed = true
-        await model.confirmExecute()
-        await drainMain()
-
-        XCTAssertTrue(model.execute)
-        XCTAssertEqual(backend.liveRequests.map(\.execute), [false, true])
-        XCTAssertEqual(backend.runs[0].shutdowns, 1)
-        XCTAssertEqual(model.notice, AppModel.executeReadyNotice)
-
-        await model.turnOffExecute()
-        await drainMain()
-        XCTAssertFalse(model.execute)
-        XCTAssertEqual(backend.runs[1].shutdowns, 1)
+        await model.startExecute()
+        let words = ["Stop now.", "停", "¡Detente!", "para Juan escribe hola", "取消订单"]
+        words.forEach { model.submitTask($0) }
+        XCTAssertEqual(backend.runs[0].submits, words)
+        XCTAssertEqual(backend.runs[0].stops, 0)
     }
 
-    func testStopWordsStopInsteadOfSubmitting() async {
-        let backend = FakeBackend(grants: [.screen: true])
+    func testContinueNeverSubmitsTheOldTaskAgain() async {
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
-        model.submitTask("Stop now.")
-        await drainMain()
-        XCTAssertTrue(backend.runs[0].submits.isEmpty)
-        XCTAssertEqual(backend.runs[0].stops.count, 1)
-        XCTAssertEqual(model.hud.phase, .stopped)
-    }
-
-    func testResumeReplansLastTaskOnlyAfterPause() async {
-        let backend = FakeBackend(grants: [.screen: true])
-        let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         model.submitTask("Export this report as a PDF.")
         model.receive(LabEvent(.instruction, run: 1), generation: model.generation)
-        XCTAssertFalse(model.canResume)
+        XCTAssertFalse(model.canContinue)
+        model.receive(LabEvent(.stopped, run: 1, reason: .takeoverClick), generation: model.generation)
+        model.continueTask()
+        XCTAssertEqual(backend.runs[0].continues, 1)
+        XCTAssertEqual(backend.runs[0].submits, ["Export this report as a PDF."])
 
-        model.receive(LabEvent(.stopped, run: 1, reason: .takeover), generation: model.generation)
-        XCTAssertTrue(model.canResume)
-        model.resume()
-        await drainMain()
-        XCTAssertEqual(backend.runs[0].submits, ["Export this report as a PDF.", "Export this report as a PDF."])
+        model.receive(LabEvent(.instruction, run: 2), generation: model.generation)
+        model.stop()
+        XCTAssertFalse(model.canContinue, "a stopped task is over")
+        model.continueTask()
+        XCTAssertEqual(backend.runs[0].continues, 1)
     }
 }

@@ -13,13 +13,11 @@ enum SkySteerMain {
     }
 }
 
-/// Menu bar item, capsule, approval panel and the few ordinary windows.
+/// Menu bar item, capsule and the few ordinary windows.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let model: AppModel
     private var statusItem: NSStatusItem?
     var hud: HUDPanelController?
-    private var confirm: ConfirmPanelController?
-    private var ghost: GhostOverlayController?
     private var windows: [String: NSWindow] = [:]
     private var items: [Item: NSMenuItem] = [:]
     private let activate: () -> Void
@@ -52,21 +50,17 @@ enum SkySteerMain {
         item.menu = makeMenu()
         statusItem = item
         hud = HUDPanelController(model: model, connect: { [weak self] in self?.showConnect() })
-        confirm = ConfirmPanelController(broker: model.confirms)
-        ghost = GhostOverlayController(model: model)
         showConnect()
     }
 
     /// Opening the app from Finder while it runs. The visible-windows flag also counts the capsule, so it is ignored.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // An open question is already on screen and keeps the keyboard.
-        guard model.confirms.current == nil else { return false }
         guard model.canTakeTask else {
             showConnect()
             return false
         }
         // The next task is what a connected user came for. While one runs or Talk is on, nothing may take the keyboard.
-        if !model.isRunning { hud?.typeTask() }
+        if !model.isBusy { hud?.typeTask() }
         return false
     }
 
@@ -102,7 +96,7 @@ enum SkySteerMain {
         add(.type, "Type a Task", "t", #selector(typeTask))
         add(.talk, "Talk", "", #selector(talk))
         add(.stop, "Stop", ".", #selector(stop))
-        add(.resume, "Resume", "", #selector(resume))
+        add(.resume, "Continue", "", #selector(resume))
         menu.addItem(.separator())
         add(.history, "Task History…", "", #selector(showHistory))
         add(.settings, "Settings…", ",", #selector(settings))
@@ -112,11 +106,9 @@ enum SkySteerMain {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        items[.type]?.isEnabled = model.confirms.current == nil
-        items[.history]?.isEnabled = model.confirms.current == nil
         items[.talk]?.title = model.talking ? "Stop Talking" : model.talkPending ? "Cancel Talk" : "Talk"
-        items[.stop]?.isEnabled = model.isRunning
-        items[.resume]?.isEnabled = model.canResume
+        items[.stop]?.isEnabled = model.hud.isActive
+        items[.resume]?.isEnabled = model.canContinue
     }
 
     @objc private func typeTask() { hud?.typeTask() }
@@ -127,7 +119,7 @@ enum SkySteerMain {
     }
 
     @objc private func stop() { model.stop() }
-    @objc private func resume() { model.resume() }
+    @objc private func resume() { model.continueTask() }
     @objc private func settings() { showConnect() }
 
     @objc private func quit() {
@@ -142,23 +134,22 @@ enum SkySteerMain {
              ConnectView(model: model, start: { [weak self] in Task { await self?.startFromSetup() } }))
     }
 
-    /// Setup gets out of the way of the target once a rehearsal runs, and stays to say why when it does not.
+    /// Setup gets out of the way of the target once Execute runs, and stays to say why when it does not.
     func startFromSetup() async {
-        guard await model.startRehearsal() else { return }
+        guard await model.startExecute() else { return }
         windows["connect"]?.close()
     }
 
-    /// What the local logs say about recent tasks. An open question keeps the keyboard.
+    /// What the local logs say about recent tasks.
     @objc func showHistory() {
-        guard model.confirms.current == nil else { return }
         history.reload()
         show("history", title: "Task History",
-             TraceHistoryView(history: history, confirms: model.confirms, export: { [weak self] in self?.export($0) }))
+             TraceHistoryView(history: history, export: { [weak self] in self?.export($0) }))
     }
 
     /// Saves one task where the user says, and only then. Nothing is sent anywhere.
     private func export(_ task: TraceTask) {
-        guard model.confirms.current == nil, let window = windows["history"] else { return }
+        guard let window = windows["history"] else { return }
         history.problem = nil
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "skysteer-trace.json"

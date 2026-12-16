@@ -8,7 +8,7 @@ import SkySteerCore
 public struct ElementRef: Hashable, @unchecked Sendable {
     public let pid: Int32
     public let role: String
-    private let object: AnyObject
+    fileprivate let object: AnyObject
 
     public init(pid: Int32, role: String, object: AnyObject) { (self.pid, self.role, self.object) = (pid, role, object) }
 
@@ -173,34 +173,8 @@ public struct QuickGuard: Sendable {
     }
 }
 
-public enum LiveRisk {
-    private static let words = [
-        "send", "submit", "buy", "purchase", "order", "pay", "checkout", "check out", "charge", "transfer", "withdraw",
-        "delete", "remove", "trash", "erase", "empty", "discard", "post", "publish", "share", "upload", "install",
-        "uninstall", "restart", "shut down", "shutdown", "authorize", "approve", "grant", "allow", "sign in", "sign out",
-        "log in", "log out", "subscribe", "unsubscribe", "invite", "accept", "agree", "overwrite", "replace", "reset",
-    ]
-    private static let pattern = try! NSRegularExpression(
-        pattern: "\\b(" + words.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")\\b",
-        options: .caseInsensitive)
-    private static let chatApps: Set = [
-        "com.apple.mobilesms", "com.tinyspeck.slackmacgap", "ru.keepcoder.telegram", "com.hnc.discord",
-        "net.whatsapp.whatsapp", "com.microsoft.teams2",
-    ]
-
-    public static func label(_ text: String) -> Bool {
-        text.count < 80 && pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
-    }
-
-    /// Return submits forms and sends messages, also where the app or web page gives no hint of it.
-    public static func pressesReturn(_ command: LiveCommand) -> Bool {
-        switch command {
-        case .type(let text): return text.contains { $0.isNewline }
-        case .key(let chord): return chord.key == "return"
-        default: return false
-        }
-    }
-
+/// What a key or text does to the keyboard focus and to the field that has it.
+enum LiveKeys {
     /// Keys that leave the keyboard in the same field.
     static func keepsFocus(_ chord: KeyChord) -> Bool {
         if chord.modifiers.contains(.cmd) { return ["a", "c", "v", "x", "z", "delete", "left", "right", "up", "down"].contains(chord.key) }
@@ -215,32 +189,6 @@ public enum LiveRisk {
             if chord.modifiers.contains(.cmd) { return ["v", "x", "z", "delete", "return"].contains(chord.key) }
             return !["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "escape"].contains(chord.key)
         default: return false
-        }
-    }
-
-    /// Nil when no approval is needed, otherwise the reason shown in the approval panel.
-    public static func confirmationReason(_ step: Step, target: LiveTarget, frontApp: String?) -> String? {
-        if case .drag = step.command { return "Releasing a drag may move or drop an item." }
-        if step.confirm { return "The model marked this as sending, buying or deleting something." }
-        let app = frontApp?.lowercased() ?? ""
-        if app == "com.apple.systempreferences" || app == "com.apple.systemsettings" {
-            if case .click = step.command { return "This may change system settings." }
-        }
-        switch step.command {
-        case .click:
-            return label(target.label) ? "The target looks like it sends, pays, deletes or installs something." : nil
-        case .type, .key:
-            if case .key(let chord) = step.command, chord.modifiers.contains(.cmd),
-               ["return", "delete"].contains(chord.key) { return "This shortcut may send or delete." }
-            let returnLike: Bool
-            if case .key(let chord) = step.command { returnLike = pressesReturn(step.command) || chord.key == "space" }
-            else { returnLike = pressesReturn(step.command) }
-            guard returnLike else { return nil }
-            if label(target.label) { return "Return would press \"\(target.label.prefix(40))\"." }
-            if chatApps.contains(app) { return "Return sends the message in this app." }
-            return nil
-        default:
-            return nil
         }
     }
 }
@@ -309,14 +257,23 @@ public enum LiveAccessibility {
         AXIsProcessTrusted() ? element(system, kAXFocusedUIElementAttribute).map(ref) : nil
     }
 
+    /// Text of one field, whichever field has the keyboard by now. Never of a password field.
+    static func text(of field: ElementRef) -> String? {
+        guard AXIsProcessTrusted(), CFGetTypeID(field.object as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
+        let element = field.object as! AXUIElement
+        guard value(element, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
+              let length = value(element, kAXNumberOfCharactersAttribute) as? Int, length <= 20_000 else { return nil }
+        return value(element, kAXValueAttribute) as? String
+    }
+
     /// The focused field, plus the button Return would press in the focused window.
     public static func focus() -> LiveTarget {
         var target = (AXIsProcessTrusted() ? element(system, kAXFocusedUIElementAttribute).map(describe) : nil) ?? LiveTarget()
         if IsSecureEventInputEnabled() { target.isPassword = true }
-        if !LiveRisk.label(target.label), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        if target.label.isEmpty, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
            let window = element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
            let button = element(window, kAXDefaultButtonAttribute) {
-            // Return presses this button, so its name decides whether Return needs approval.
+            // Return presses this button, so another one in its place is another target.
             target.label = describe(button).label
         }
         return target

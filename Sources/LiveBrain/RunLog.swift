@@ -68,13 +68,15 @@ public final class LiveRunLog: @unchecked Sendable {
     /// `frame` is the one the model had; `current` the newest in memory when the command started.
     /// `position` counts earlier commands of the same response, whose own effects also change the screen.
     /// `stale` says the screen changed somewhere, not that the command was refused.
+    /// `dry_run` tells this from a preview in the log of an older version, where it could be true.
     /// `posted` is the real input that went out, also when the command was refused halfway.
     func command(_ step: Step, _ outcome: Outcome, on frame: LiveFrame, current: LiveFrame?, position: Int, readyAt: Double,
-                 dryRun: Bool, utterance: Int, partialAt: Double? = nil, guardMs: Double? = nil,
+                 action: Int?, state: ActionRecord.State, utterance: Int, partialAt: Double? = nil, guardMs: Double? = nil,
                  posted: (first: Double, count: Int)? = nil, wokeEarly: Bool = false) {
         let cells = current?.changedCells(since: frame) ?? 0, stale = current?.differsMaterially(from: frame) ?? false
         var fields: [String: Any] = ["name": step.name, "frame_ms": frame.capturedAt, "position": position, "stale": stale,
-                                     "changed_cells": cells, "utterance": utterance, "ready_ms": readyAt, "dry_run": dryRun]
+                                     "changed_cells": cells, "utterance": utterance, "ready_ms": readyAt, "dry_run": false]
+        if let action { fields.merge(["action": action, "state": state.rawValue]) { $1 } }
         if case .type(let text) = step.command { fields["text_length"] = text.count }
         if case .wait = step.command { fields["woke_early"] = wokeEarly }
         fields["patch_changed"] = outcome.changed
@@ -82,8 +84,8 @@ public final class LiveRunLog: @unchecked Sendable {
         fields["posted_ms"] = posted?.first
         fields["posts"] = posted?.count
         switch outcome {
-        case .executed(let started, let finished, let confirmed, _):
-            fields.merge(["started_ms": started, "confirmed": confirmed]) { $1 }
+        case .executed(let started, let finished, _):
+            fields["started_ms"] = started
             fields["partial_ms"] = partialAt
             write("command_executed", at: finished, fields)
         case .refused(let code, _, _, _):

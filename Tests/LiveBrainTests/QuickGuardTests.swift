@@ -101,7 +101,16 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(try Step(line: "key Cmd+Shift+Z").command, .key(KeyChord("cmd+shift+z")!))
         XCTAssertEqual(try Step(line: "key alt+left").command, .key(KeyChord("opt+left")!))
         XCTAssertEqual(try Step(line: "scroll 10 20 down 99").command, .scroll(x: 10, y: 20, .down, amount: 30))
-        XCTAssertTrue(try Step(line: "confirm click 1 2").confirm)
+        XCTAssertThrowsError(try Step(line: "confirm click 1 2"), "there is no such mark any more")
+        XCTAssertEqual(try Step(line: "cancel_current_task").command, .cancelCurrentTask)
+        XCTAssertEqual(try Step(line: "ask_user ¿Cuál de las dos?").command, .askUser("¿Cuál de las dos?"))
+        XCTAssertEqual(try Step(line: "finish unverified the mail may be queued").command, .finish(.unverified, "the mail may be queued"))
+        XCTAssertEqual(try Step(line: "finish stuck").command, .finish(.stuck, ""))
+        XCTAssertEqual(try Step(line: "inspect").command, .inspect(nil))
+        XCTAssertEqual(try Step(line: "inspect 10, 20, 300, 40").command, .inspect(CGRect(x: 10, y: 20, width: 300, height: 40)))
+        XCTAssertThrowsError(try Step(line: "inspect 10 20"))
+        XCTAssertEqual(try Step(line: "hold 1 2").command, .hold(x: 1, y: 2))
+        XCTAssertEqual(try Step(line: "list_apps").command, .listApps)
         XCTAssertEqual(try Step(line: "done Exported the PDF").command, .done)
     }
 
@@ -112,8 +121,16 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(try Step(line: "type Total (1, 2). ").command, .type("Total (1, 2). "))
     }
 
+    func testTypedTextStaysAsTheUserSaidItInAnyLanguage() throws {
+        for text in ["¿Qué pasó, señor Núñez?", "你好，世界。", "請幫我寫信。", "Olá 👋 naïve", "取消", "stop"] {
+            XCTAssertEqual(try Step(line: "type " + text).command, .type(text))
+            XCTAssertEqual(Executor.pieces(of: text).joined(), text)
+        }
+        XCTAssertEqual(try Step(line: "open_app 备忘录").command, .openApp("备忘录"))
+    }
+
     func testRejectsBadLines() {
-        XCTAssertThrowsError(try Step(line: "move 1 2"))
+        XCTAssertThrowsError(try Step(line: "jump 1 2"))
         XCTAssertThrowsError(try Step(line: "click 1 2 3 4"))
         XCTAssertThrowsError(try Step(line: "key cmd+f13"))
         XCTAssertThrowsError(try Step(line: "click one two"))
@@ -136,7 +153,9 @@ final class CommandTests: XCTestCase {
     func testPromptKeepsTheLivePacing() {
         XCTAssertTrue(LivePrompt.instructions.contains("At most 6 lines"))
         XCTAssertTrue(LivePrompt.instructions.contains("Each line runs as soon as it is complete"))
-        XCTAssertFalse(LivePrompt.instructions.contains("move <x>"))
+        XCTAssertFalse(LivePrompt.instructions.contains("confirm"), "no command waits for approval")
+        XCTAssertEqual(LivePrompt.instructions.components(separatedBy: "cancel_current_task").count, 2, "declared once")
+        XCTAssertFalse(LivePrompt.instructions.contains("\\\\"), "a line break in type is one backslash and n")
     }
 }
 
@@ -160,23 +179,22 @@ final class RequestShapeTests: XCTestCase {
         XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/responses")
     }
 
-    func testOnlyRealExecuteUsesTheChosenSpeed() throws {
-        func body(_ speed: ExecuteSpeed, execute: Bool) throws -> [String: Any] {
-            let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", apiKey: "k", executeSpeed: speed), execute: execute)
+    func testTasksUseTheChosenSpeed() throws {
+        func body(_ speed: ExecuteSpeed) throws -> [String: Any] {
+            let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", apiKey: "k", executeSpeed: speed))
             return LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1), speakerStillTalking: false)
         }
         func effort(_ body: [String: Any]) -> String? { (body["reasoning"] as? [String: String])?["effort"] }
-        var quick = try body(.quick, execute: true), standard = try body(.standard, execute: true)
+        var quick = try body(.quick), standard = try body(.standard)
         XCTAssertEqual(effort(quick), "none")
         XCTAssertEqual(effort(standard), "low")
-        XCTAssertEqual(effort(try body(.quick, execute: false)), "low", "a rehearsal")
         quick["reasoning"] = nil
         standard["reasoning"] = nil
         XCTAssertEqual(quick as NSDictionary, standard as NSDictionary, "picture, tier and instructions are the same")
     }
 
     func testWarmUpIsTheSameAtEitherSpeed() throws {
-        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick), execute: true)
+        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick))
         XCTAssertEqual(options.effort, "none")
         let data = try XCTUnwrap(LiveBrain.primeRequest(options: options, key: "k").httpBody)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

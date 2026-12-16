@@ -45,7 +45,6 @@ import SkySteerCore
     }
 
     private final class Times: InputSink, @unchecked Sendable {
-        let isDryRun = false
         private let lock = NSLock()
         private var list: [Double] = []
         var all: [Double] { lock.withLock { list } }
@@ -57,7 +56,7 @@ import SkySteerCore
     private func start(_ replies: [[String]]) -> LiveBrain {
         let (screen, requests, events) = (screen, requests, events)
         let brain = LiveBrain(options: options, key: "k", frames: screen, desktop: FakeDesktop(), sink: sink, log: nil,
-                              confirm: { _ in false }, onEvent: { events.add($0) }, reader: { _, _, first, line in
+                              onEvent: { events.add($0) }, reader: { _, _, first, line in
             let call = requests.add(Request(at: nowMs(), frame: screen.latest!.id, checked: screen.checkedAt))
             first()
             for text in call <= replies.count ? replies[call - 1] : ["done"] { line(text) }
@@ -68,7 +67,7 @@ import SkySteerCore
     }
 
     private func finish(_ brain: LiveBrain, line: UInt = #line) async {
-        let ok = await waitUntil { self.events.kinds().contains(.finished) && !brain.isTaskOpen }
+        let ok = await waitUntil { self.events.saidDone() && !brain.isTaskOpen }
         XCTAssertTrue(ok, line: line)
     }
 
@@ -116,11 +115,11 @@ import SkySteerCore
     func testTakeoverDuringAWaitAsksNothingMore() async {
         let brain = start([["wait 300", "click 100 60"], ["click 100 60"]])
         _ = await waitUntil { self.events.kinds().contains(.command) }
-        brain.stopTask(.takeover)
+        brain.stopTask(.takeoverClick)
         try? await Task.sleep(nanoseconds: 450_000_000)
         XCTAssertEqual(requests.all.count, 1)
         XCTAssertTrue(sink.all.isEmpty)
-        XCTAssertEqual(events.events.last?.reason, .takeover)
+        XCTAssertEqual(events.events.last?.reason, .takeoverClick)
     }
 
     // MARK: A click whose result is already there
@@ -148,7 +147,7 @@ import SkySteerCore
 
     /// The capture as the brain sees it: what a click does is drawn 20 ms later, then every check says nothing moved.
     private final class Reacting: LiveFrameSource, InputSink, @unchecked Sendable {
-        let isDryRun = false, changes: Bool
+        let changes: Bool
         private let lock = NSLock()
         private var clicked: [Double] = []
         init(changes: Bool) { self.changes = changes }
@@ -165,14 +164,14 @@ import SkySteerCore
     private func gap(changes: Bool, _ lines: [String]) async -> Double {
         let screen = Reacting(changes: changes), requests = Requests(), events = Collector()
         let brain = LiveBrain(options: options, key: "k", frames: screen, desktop: FakeDesktop(), sink: screen, log: nil,
-                              confirm: { _ in false }, onEvent: { events.add($0) }, reader: { _, _, first, line in
+                              onEvent: { events.add($0) }, reader: { _, _, first, line in
             let call = requests.add(Request(at: nowMs(), frame: screen.latest!.id, checked: 0))
             first()
             for text in call == 1 ? lines : ["done"] { line(text) }
         })
         brain.start()
         brain.submit("Open it")
-        _ = await waitUntil { events.kinds().contains(.finished) }
+        _ = await waitUntil { events.saidDone() }
         XCTAssertEqual(requests.all.count, 2)
         XCTAssertEqual(screen.clicks.count, lines.filter { $0.hasPrefix("click") }.count, "no click is repeated")
         return requests.all[1].at - screen.clicks.last!

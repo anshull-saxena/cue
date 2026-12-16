@@ -27,7 +27,7 @@ import SkySteerCore
         server.reply = reply
         let (server, events, https) = (server!, events, https)
         let brain = LiveBrain(options: options, key: "k", frames: frames, desktop: desktop, sink: sink, log: try LiveRunLog(folder: folder),
-                              confirm: { _ in false }, onEvent: { events.add($0) }, reader: { _, _, first, line in
+                              onEvent: { events.add($0) }, reader: { _, _, first, line in
             _ = https.next()
             first()
             line("done")
@@ -40,7 +40,7 @@ import SkySteerCore
         let before = events.events.count
         brain.submit(text)
         let ok = await waitUntil(5) {
-            self.events.events.dropFirst(before).contains { [.finished, .failed, .stopped].contains($0.kind) } && !brain.isTaskOpen
+            self.events.events.dropFirst(before).contains { [.finished, .finishedWithoutAction, .failed, .stopped].contains($0.kind) } && !brain.isTaskOpen
         }
         XCTAssertTrue(ok, line: line)
     }
@@ -69,7 +69,7 @@ import SkySteerCore
 
         XCTAssertEqual(second.body["previous_response_id"] as? String, "resp-1")
         XCTAssertEqual(second.lane, first.lane)
-        XCTAssertEqual(second.text, "Results:\nclick: ok\nkey: ok")
+        XCTAssertEqual(second.text, "Results:\n#1 click: sent\n#2 key: sent")
         XCTAssertEqual(second.pictures, 1)
         XCTAssertNotNil(second.body["instructions"], "they do not carry over")
         XCTAssertEqual(server.opened, 1)
@@ -89,7 +89,7 @@ import SkySteerCore
     }
 
     func testQuickExecuteChangesOnlyTheEffortAndKeepsTheChain() async throws {
-        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick), execute: true)
+        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick))
         let brain = try start(options: options) { request, _ in request.answer(request.number == 1 ? ["click 100 60"] : ["done"]) }
         await run(brain, "Open the report")
         XCTAssertEqual(server.requests.map { ($0.body["reasoning"] as? [String: String])?["effort"] }, ["none", "none"])
@@ -146,7 +146,7 @@ import SkySteerCore
         try? await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertTrue(sink.actions.isEmpty)
         server.requests[0].end()
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
         XCTAssertEqual(server.requests[1].body["previous_response_id"] as? String, "resp-1")
     }
@@ -247,7 +247,7 @@ import SkySteerCore
 
     func testACorrectionAbandonsTheOldReplyAndItsLateLines() async throws {
         let brain = try start { request, _ in
-            guard request.number == 1 else { return request.answer(["click 40 20", "done"]) }
+            guard request.number == 1 else { return request.answer([request.number == 2 ? "click 40 20" : "done"]) }
             request.begin()
             request.say("click 100 60\n")
         }
@@ -257,12 +257,12 @@ import SkySteerCore
         _ = await waitUntil { self.server.requests.count == 2 }
         server.requests[0].say("click 100 60\nclick 100 60\n")
         server.requests[0].end()
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1), .click(CGPoint(x: 40, y: 20), count: 1)])
         let second = server.requests[1]
         XCTAssertNil(second.body["previous_response_id"])
         XCTAssertNotEqual(second.lane, server.requests[0].lane, "the old reply would hold up its own lane")
-        XCTAssertTrue(second.text.contains("click: ok") && second.text.contains("No, the other one"))
+        XCTAssertTrue(second.text.contains("click: sent") && second.text.contains("No, the other one"))
         XCTAssertEqual(server.opened, 1)
     }
 
@@ -275,7 +275,7 @@ import SkySteerCore
         _ = await waitUntil { self.sink.actions.count == 1 }
         let ticket = brain.gate.advance(stop: true)
         server.requests[0].say("click 100 60\n")
-        brain.stopTask(.takeover, advance: false, ticket: ticket)
+        brain.stopTask(.takeoverClick, advance: false, ticket: ticket)
         server.requests[0].say("click 100 60\n")
         server.requests[0].end()
         try? await Task.sleep(nanoseconds: 250_000_000)
@@ -291,7 +291,7 @@ import SkySteerCore
         brain.submit("Open the report")
         _ = await waitUntil { self.server.requests.count == 1 }
         frames.latest = makeFrame(id: 2, signature: Self.changed)
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(server.requests.count, 2)
         XCTAssertNil(server.requests[1].body["previous_response_id"])
         XCTAssertEqual(try logged("stream_cancelled").map { $0.word("reason") }, ["screen"])
@@ -307,7 +307,7 @@ import SkySteerCore
         brain.submit("No, the other one")
         _ = await waitUntil { self.events.kinds().filter { $0 == .request }.count == 2 }
         XCTAssertLessThan(nowMs() - corrected, 200)
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertFalse(server.sentOnMainThread)
     }
 
@@ -324,7 +324,7 @@ import SkySteerCore
         await run(brain, "Open the report")
         XCTAssertEqual(server.requests.count, 3)
         XCTAssertNil(server.requests[2].body["previous_response_id"])
-        XCTAssertTrue(server.requests[2].text.contains("Instruction: Open the report") && server.requests[2].text.contains("click: ok"))
+        XCTAssertTrue(server.requests[2].text.contains("Instruction: Open the report") && server.requests[2].text.contains("click: sent"))
         XCTAssertEqual(sink.actions.count, 1)
         XCTAssertEqual(server.opened, 1)
         XCTAssertEqual(try logged("request_retried").map { $0.word("reason") }, ["chain_missing"])
@@ -337,7 +337,7 @@ import SkySteerCore
         await run(brain, "Open the report")
         XCTAssertEqual(server.opened, 2)
         XCTAssertNil(server.requests[2].body["previous_response_id"], "the new connection knows nothing")
-        XCTAssertTrue(server.requests[2].text.contains("click: ok"))
+        XCTAssertTrue(server.requests[2].text.contains("click: sent"))
         XCTAssertEqual(sink.actions.count, 1)
         XCTAssertEqual(https.count, 0)
     }
@@ -356,7 +356,7 @@ import SkySteerCore
         XCTAssertEqual(server.requests.count, 1)
         XCTAssertEqual(https.count, 0)
         await run(brain, "Go on")
-        XCTAssertTrue(server.requests[1].text.contains("click: ok"))
+        XCTAssertTrue(server.requests[1].text.contains("click: sent"))
         XCTAssertNil(server.requests[1].body["previous_response_id"])
         XCTAssertEqual(sink.actions.count, 1)
     }
@@ -366,7 +366,7 @@ import SkySteerCore
         let brain = try start { request, _ in request.answer(["done"]) }
         await run(brain, "Open the report")
         XCTAssertEqual(https.count, 1)
-        XCTAssertEqual(events.events.last?.kind, .finished)
+        XCTAssertEqual(events.events.last?.kind, .finishedWithoutAction)
         XCTAssertEqual(try logged("transport_fallback").map { $0.word("reason") }, ["handshake"])
         // The next task gives the socket another chance.
         server.refuses = false

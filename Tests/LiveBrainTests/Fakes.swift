@@ -16,7 +16,6 @@ final class FakeFrames: LiveFrameSource, @unchecked Sendable {
 
 /// A real-input sink whose takeover monitor can be lost.
 final class MonitoredSink: PreparedInputSink, @unchecked Sendable {
-    let isDryRun = false
     var listening = true
     func checkListening() throws { if !listening { throw Rejection.listeningLost } }
     func prepare(_ action: InputAction) throws -> @Sendable () throws -> Void { try checkListening(); return {} }
@@ -24,11 +23,9 @@ final class MonitoredSink: PreparedInputSink, @unchecked Sendable {
 }
 
 final class RecordingSink: InputSink, @unchecked Sendable {
-    let isDryRun: Bool
     private let lock = NSLock()
     private var recorded: [InputAction] = []
     var failWith: Rejection?
-    init(dryRun: Bool = false) { isDryRun = dryRun }
     var actions: [InputAction] { lock.withLock { recorded } }
     func perform(_ action: InputAction) throws {
         if let failWith { throw failWith }
@@ -38,6 +35,7 @@ final class RecordingSink: InputSink, @unchecked Sendable {
 
 @MainActor final class FakeDesktop: LiveDesktop {
     var targets: [LiveTarget] = []
+    private let plain = known("Open")
     lazy var focused = known("", role: "AXTextField")
     var displayRect = CGRect(x: 0, y: 0, width: 200, height: 120)
     var front: (pid: Int32, bundleID: String?)? = (42, "com.example.editor")
@@ -46,7 +44,7 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     var secureInput = false
     var opened: [String] = []
 
-    func target(at point: CGPoint) -> LiveTarget { targets.isEmpty ? known("Open") : targets.removeFirst() }
+    func target(at point: CGPoint) -> LiveTarget { targets.isEmpty ? plain : targets.removeFirst() }
     /// Called on every focus query, so a test can move the keyboard at a chosen moment.
     var onFocus: (() -> Void)?
     func focus() -> LiveTarget { onFocus?(); return focused }
@@ -56,10 +54,15 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     func bundleID(pid: Int32) -> String? { bundles[pid] }
     func windows() -> [WindowStamp] { windowList }
     var ownsKeyboard = false
+    /// What each field holds, for checking typed text.
+    var texts: [ElementRef: String] = [:]
+    func text(of field: ElementRef) -> String? { texts[field] }
+    var running = ["Editor", "Notes"]
+    func apps() -> [String] { running }
     var beforeOpening: (() -> Void)?
-    func openApp(_ name: String, dryRun: Bool, commit: (() -> Void) throws -> Void) async throws {
+    func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws {
         beforeOpening?()
-        if !dryRun { try commit { opened.append(name) } }
+        try commit { opened.append(name) }
     }
 }
 
@@ -95,6 +98,8 @@ final class Collector: @unchecked Sendable {
     func add(_ event: LabEvent) { lock.withLock { items.append(event) } }
     var events: [LabEvent] { lock.withLock { items } }
     func kinds() -> [LabEvent.Kind] { events.map(\.kind) }
+    /// The model called a task done, with or without having done something.
+    func saidDone() -> Bool { kinds().contains { [.finished, .finishedWithoutAction].contains($0) } }
 }
 
 final class Counter: @unchecked Sendable {

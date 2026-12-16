@@ -57,7 +57,7 @@ final class FocusReturnTests: XCTestCase {
     private func wait(_ desktop: FakeDesktop, _ frames: LiveFrameSource = FakeFrames(makeFrame(id: 1)),
                       during: (LiveBrain) -> Void = { _ in }) async -> (ready: Bool, ms: Double) {
         let brain = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: RecordingSink(), log: nil,
-                              confirm: { _ in false }, onEvent: { _ in }, reader: { _, _, _, _ in })
+                              onEvent: { _ in }, reader: { _, _, _, _ in })
         let start = nowMs(), ticket = brain.holdForTyping()
         let wait = Task { await brain.waitForFocus(sentAt: start, ticket: ticket) }
         await Task.yield()

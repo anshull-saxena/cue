@@ -6,8 +6,7 @@ import SkySteerCore
 /// The live pacing: lines run as they arrive, at most six per turn, a refusal drops the rest and looks again.
 @MainActor final class LoopTests: XCTestCase {
     private func brain(lines: [[String]], frames: FakeFrames, sink: any InputSink, events: Collector,
-                       log: LiveRunLog? = nil, desktop: FakeDesktop? = nil, confirm: @escaping @Sendable () async -> Bool = { false },
-                       beforeLines: (@Sendable (Int) -> Void)? = nil) -> (LiveBrain, Counter) {
+                       log: LiveRunLog? = nil, desktop: FakeDesktop? = nil, beforeLines: (@Sendable (Int) -> Void)? = nil) -> (LiveBrain, Counter) {
         let calls = Counter()
         let reader: LiveReader = { _, log, first, onLine in
             let call = calls.next()
@@ -17,19 +16,19 @@ import SkySteerCore
             for line in call <= lines.count ? lines[call - 1] : ["done"] { onLine(line) }
         }
         let brain = LiveBrain(options: LiveOptions(), key: "sk-test-secret", frames: frames, desktop: desktop ?? FakeDesktop(), sink: sink,
-                              log: log, confirm: { _ in await confirm() }, onEvent: { events.add($0) }, reader: reader)
+                              log: log, onEvent: { events.add($0) }, reader: reader)
         brain.start()
         return (brain, calls)
     }
 
     func testRunsLinesAndFinishes() async {
         let sink = RecordingSink(), events = Collector()
-        let (brain, calls) = self.brain(lines: [["click 100 60", "click 20 20", "done Opened"]], frames: FakeFrames(makeFrame(id: 1)),
+        let (brain, calls) = self.brain(lines: [["click 100 60", "click 20 20", "done"], ["done Opened"]], frames: FakeFrames(makeFrame(id: 1)),
                                         sink: sink, events: events)
         brain.submit("Open the File menu")
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
-        XCTAssertEqual(calls.count, 1, "Commands run from one response without waiting for another frame")
+        XCTAssertEqual(calls.count, 2, "Commands run from one response; only the end is checked on another picture")
         XCTAssertEqual(sink.actions.count, 2)
         let kinds = events.kinds()
         XCTAssertEqual(kinds.first, .instruction)
@@ -45,7 +44,7 @@ import SkySteerCore
         let eight = (0..<8).map { "click \(10 + $0 * 10) 20" }
         let (brain, calls) = self.brain(lines: [eight, ["done"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
         brain.submit("Click everything")
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
         XCTAssertEqual(sink.actions.count, 6)
         XCTAssertEqual(calls.count, 2)
@@ -54,15 +53,15 @@ import SkySteerCore
     func testStaleRefusalDropsRestOfTurnAndLooksAgain() async {
         let sink = RecordingSink(), events = Collector()
         let frames = FakeFrames(makeFrame(id: 1))
-        let (brain, calls) = self.brain(lines: [["click 100 60", "click 20 20"], ["click 20 20", "done"]], frames: frames,
+        let (brain, calls) = self.brain(lines: [["click 100 60", "click 20 20"], ["click 20 20"]], frames: frames,
                                         sink: sink, events: events, beforeLines: { call in
             // A popup lands on the target while the first response streams in.
             if call == 1 { frames.latest = makeFrame(id: 2, mark: CGRect(x: 80, y: 50, width: 40, height: 20)) }
         })
         brain.submit("Export the PDF")
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
-        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.count, 3)
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "Only the replanned click ran")
         let rejected = events.events.filter { $0.kind == .rejected }
         XCTAssertEqual(rejected.map(\.reason), [.staleTarget])
@@ -75,13 +74,13 @@ import SkySteerCore
                                     sink: sink, events: events)
         brain.submit("Wait then click")
         _ = await waitUntil { events.kinds().contains(.command) }
-        brain.stopTask(.takeover)
+        brain.stopTask(.takeoverClick)
         brain.stopTask(.cancelled)
         try? await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertTrue(sink.actions.isEmpty)
         let terminal = events.events.filter { [.stopped, .finished, .failed].contains($0.kind) }
         XCTAssertEqual(terminal.count, 1)
-        XCTAssertEqual(terminal.first?.reason, .takeover)
+        XCTAssertEqual(terminal.first?.reason, .takeoverClick)
     }
 
     func testNewWordsReplanAndAdvanceTheRun() async {
@@ -92,7 +91,7 @@ import SkySteerCore
         let first = brain.run
         brain.submit("No, export the report instead")
         XCTAssertGreaterThan(brain.run, first)
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
         XCTAssertEqual(events.events.last?.run, brain.run)
     }
@@ -105,46 +104,11 @@ import SkySteerCore
             brain.submit("Open the File menu")
             let failed = await waitUntil { events.kinds().contains(.failed) }
             XCTAssertTrue(failed)
-            XCTAssertFalse(events.kinds().contains(.finished), "\(reply)")
+            XCTAssertFalse(events.saidDone(), "\(reply)")
             XCTAssertEqual(events.events.last?.reason, .invalid)
             XCTAssertEqual(calls.count, LiveBrain.maxEmptyReplies)
             XCTAssertTrue(sink.actions.isEmpty)
         }
-    }
-
-    func testDenyEndsTheTaskKeepsEarlierStepsAndSendsNothingMore() async {
-        let sink = RecordingSink(), events = Collector()
-        let (brain, calls) = self.brain(lines: [["click 20 20", "click 40 20", "click 60 20", "confirm click 100 60", "click 10 10", "done"]],
-                                        frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
-        brain.submit("Fill in the form and submit it")
-        let closed = await waitUntil { events.kinds().contains(.stopped) && !brain.isTaskOpen }
-        XCTAssertTrue(closed)
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        XCTAssertEqual(calls.count, 1, "the model is not asked again")
-        XCTAssertEqual(sink.actions.count, 3, "earlier steps stay, later lines never run")
-        let ends = events.events.filter { [.stopped, .finished, .failed].contains($0.kind) }
-        XCTAssertEqual(ends.map(\.reason), [.declined])
-
-        brain.submit("Open the File menu")
-        let finished = await waitUntil { events.kinds().contains(.finished) }
-        XCTAssertTrue(finished, "a new task is not affected")
-        XCTAssertEqual(calls.count, 2)
-    }
-
-    func testNewWordsBeforeTheDenyAreNotStoppedByIt() async {
-        final class Box: @unchecked Sendable { weak var brain: LiveBrain? }
-        let sink = RecordingSink(), events = Collector(), box = Box()
-        let (brain, _) = self.brain(lines: [["confirm click 100 60"], ["click 20 20", "done"]], frames: FakeFrames(makeFrame(id: 1)),
-                                    sink: sink, events: events, confirm: {
-            await MainActor.run { box.brain?.submit("Click the other one instead") }
-            return false
-        })
-        box.brain = brain
-        brain.submit("Submit the form")
-        let finished = await waitUntil { events.kinds().contains(.finished) }
-        XCTAssertTrue(finished)
-        XCTAssertFalse(events.kinds().contains(.stopped))
-        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)])
     }
 
     func testDoneAfterOnlyRefusalsFailsWithTheReason() async {
@@ -155,7 +119,7 @@ import SkySteerCore
         brain.submit("Click the blue target")
         let failed = await waitUntil { events.kinds().contains(.failed) }
         XCTAssertTrue(failed)
-        XCTAssertFalse(events.kinds().contains(.finished))
+        XCTAssertFalse(events.saidDone())
         XCTAssertEqual(events.events.last?.reason, .ownWindow)
         XCTAssertTrue(sink.actions.isEmpty)
     }
@@ -165,7 +129,7 @@ import SkySteerCore
             let events = Collector()
             let (brain, _) = self.brain(lines: lines, frames: FakeFrames(makeFrame(id: 1)), sink: RecordingSink(), events: events)
             brain.submit("Open the File menu")
-            let finished = await waitUntil { events.kinds().contains(.finished) }
+            let finished = await waitUntil { events.saidDone() }
             XCTAssertTrue(finished)
         }
     }
@@ -177,7 +141,7 @@ import SkySteerCore
         let (brain, _) = self.brain(lines: [["The secret plan"], ["click one two"], ["click 20 20", "done"]], frames: FakeFrames(makeFrame(id: 1)),
                                     sink: RecordingSink(), events: events, log: log)
         brain.submit("Open the File menu")
-        _ = await waitUntil { events.kinds().contains(.finished) }
+        _ = await waitUntil { events.saidDone() }
         let text = try String(contentsOfFile: log.path, encoding: .utf8)
         for reason in ["not_a_command", "text_only", "bad_number", #""name":"click""#] { XCTAssertTrue(text.contains(reason), reason) }
         XCTAssertFalse(text.contains("secret plan"))
@@ -191,12 +155,12 @@ import SkySteerCore
             }
         }
         let sink = RecordingSink(), events = Collector()
-        let (brain, calls) = self.brain(lines: [["scroll 100 60 left", "click 20 20"], ["scroll 100 60 down 3", "done"]],
+        let (brain, calls) = self.brain(lines: [["scroll 100 60 left", "click 20 20"], ["scroll 100 60 down 3"]],
                                         frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
         brain.submit("Scroll the table")
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
-        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.count, 3)
         XCTAssertEqual(sink.actions, [.scroll(CGPoint(x: 100, y: 60), lines: 3)])
     }
 
@@ -207,7 +171,7 @@ import SkySteerCore
         for (line, code) in cases {
             XCTAssertThrowsError(try Step(line: line), line) { XCTAssertEqual(($0 as? CommandError)?.code, code, line) }
         }
-        XCTAssertEqual(Step.knownName(in: "- confirm click a b"), "click")
+        XCTAssertEqual(Step.knownName(in: "- click a b"), "click")
         XCTAssertNil(Step.knownName(in: "Sure, I will"))
     }
 
@@ -227,9 +191,9 @@ import SkySteerCore
             try? await Task.sleep(nanoseconds: 100_000_000)
             XCTAssertEqual(calls.count, 0, "no request, and nothing is sent again by itself")
             brain.submit("Open the File menu")
-            let finished = await waitUntil { events.kinds().contains(.finished) }
+            let finished = await waitUntil { events.saidDone() }
             XCTAssertTrue(finished)
-            XCTAssertEqual(calls.count, 1)
+            XCTAssertEqual(calls.count, 2)
         }
     }
 
@@ -250,7 +214,7 @@ import SkySteerCore
 
     func testWaitEndsWhenTheScreenChangesAndDropsTheOldPlan() async {
         let sink = RecordingSink(), events = Collector(), frames = FakeFrames(makeFrame(id: 1, signature: Self.calm))
-        let (brain, calls) = self.brain(lines: [["wait 5000", "click 100 60", "done"], ["click 20 20", "done"]], frames: frames,
+        let (brain, calls) = self.brain(lines: [["wait 5000", "click 100 60", "done"], ["click 20 20"]], frames: frames,
                                         sink: sink, events: events)
         let started = nowMs()
         brain.submit("Close the warning when it shows up")
@@ -258,16 +222,16 @@ import SkySteerCore
         try? await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(calls.count, 1)
         frames.latest = makeFrame(id: 2, signature: Self.signature(changedCells: 40))
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
         XCTAssertLessThan(nowMs() - started, 2000)
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "neither the old click nor the old done counted")
-        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.count, 3)
     }
 
     func testNewFramesWithoutARealChangeDoNotEndTheWait() async {
         let sink = RecordingSink(), events = Collector(), frames = FakeFrames(makeFrame(id: 1, signature: Self.calm))
-        let (brain, calls) = self.brain(lines: [["wait 300", "click 100 60", "done"]], frames: frames, sink: sink, events: events)
+        let (brain, calls) = self.brain(lines: [["wait 300", "click 100 60"]], frames: frames, sink: sink, events: events)
         let started = nowMs()
         brain.submit("Wait a moment, then click")
         // A caret or clock: few cells, in every new frame.
@@ -275,11 +239,11 @@ import SkySteerCore
             frames.latest = makeFrame(id: id, signature: Self.signature(changedCells: id % 2 * 3))
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
         XCTAssertGreaterThanOrEqual(nowMs() - started, 300)
         XCTAssertEqual(sink.actions.count, 1)
-        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(calls.count, 2)
     }
 
     func testAScreenThatNeverRestsDoesNotUseUpEveryTurn() async throws {
@@ -300,7 +264,7 @@ import SkySteerCore
                                     sink: RecordingSink(), events: events)
         brain.submit("Wait")
         _ = await waitUntil { events.kinds().contains(.command) }
-        brain.stopTask(.takeover)
+        brain.stopTask(.takeoverClick)
         let closed = await waitUntil(1) { !brain.isTaskOpen }
         XCTAssertTrue(closed)
     }
@@ -313,18 +277,18 @@ import SkySteerCore
         return utterance ?? ticket
     }
 
-    func testPartialActsEarlyWaitsForTheEndAndIsNotRedone() async {
+    func testPartialIsPlannedEarlyButActsOnlyOnceTheSentenceIsWhole() async {
         let sink = RecordingSink(), events = Collector()
         let (brain, calls) = self.brain(lines: [["click 100 60", "done"], ["done"]], frames: FakeFrames(makeFrame(id: 1)),
                                         sink: sink, events: events)
         _ = hear(brain, "Open the report", nil, final: false)
-        let acted = await waitUntil { sink.actions.count == 1 }
-        XCTAssertTrue(acted, "starts on the partial")
+        _ = await waitUntil { events.kinds().contains(.command) }
         try? await Task.sleep(nanoseconds: 80_000_000)
-        XCTAssertFalse(events.kinds().contains(.finished), "done means nothing while the sentence is open")
-        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(calls.count, 1, "planning has started")
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertFalse(events.saidDone(), "done means nothing while the sentence is open")
         brain.confirmSpeech()
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
         XCTAssertEqual(sink.actions.count, 1)
     }
@@ -337,7 +301,7 @@ import SkySteerCore
         try? await Task.sleep(nanoseconds: 80_000_000)
         XCTAssertFalse(events.kinds().contains(.rejected))
         _ = hear(brain, "Open the report", sentence, final: true)
-        let finished = await waitUntil { events.kinds().contains(.finished) }
+        let finished = await waitUntil { events.saidDone() }
         XCTAssertTrue(finished)
         XCTAssertEqual(sink.actions.count, 1)
     }
@@ -349,7 +313,7 @@ import SkySteerCore
         let late = brain.gate.ticket
         _ = await waitUntil { events.kinds().contains(.command) }
         brain.gate.advance(stop: true)
-        brain.stopTask(.takeover, advance: false)
+        brain.stopTask(.takeoverClick, advance: false)
         brain.hear(text: "Open the report now", utterance: sentence, final: true, ticket: late)
         brain.hearEarlier(text: "Open the report now", utterance: sentence, ticket: late)
         let closed = await waitUntil { !brain.isTaskOpen }
@@ -363,7 +327,7 @@ import SkySteerCore
         let events = Collector()
         let reader: LiveReader = { _, _, _, _ in throw CommandError(message: "HTTP 401 invalid key") }
         let brain = LiveBrain(options: LiveOptions(), key: "k", frames: FakeFrames(makeFrame(id: 1)), desktop: FakeDesktop(),
-                              sink: RecordingSink(), log: nil, confirm: { _ in false }, onEvent: { events.add($0) }, reader: reader)
+                              sink: RecordingSink(), log: nil, onEvent: { events.add($0) }, reader: reader)
         brain.start()
         brain.submit("Open the File menu")
         let failed = await waitUntil { events.kinds().contains(.failed) }
@@ -379,7 +343,7 @@ import SkySteerCore
         let (brain, _) = self.brain(lines: [["type secret words", "click 100 60", "done"]], frames: frames, sink: sink,
                                     events: events, log: log)
         brain.submit("Type the secret words")
-        _ = await waitUntil { events.kinds().contains(.finished) }
+        _ = await waitUntil { events.saidDone() }
         let text = try String(contentsOfFile: log.path, encoding: .utf8)
         XCTAssertFalse(text.contains("sk-test-secret"))
         XCTAssertFalse(text.contains("secret words"))

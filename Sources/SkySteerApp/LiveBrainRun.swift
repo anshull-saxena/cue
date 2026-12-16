@@ -23,7 +23,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         self.main = main
     }
 
-    /// Off while voice is being closed or replaced by typed words: nothing said then can act any more.
+    /// Off while voice is being closed: nothing said then can act any more.
     func setHearing(_ on: Bool) {
         lock.withLock {
             hearing = on
@@ -33,16 +33,22 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     var lastStop: Rejection { lock.withLock { stopReason } }
+    func note(_ reason: Rejection) { lock.withLock { stopReason = reason } }
 
     // MARK: Takeover
 
-    var takeoverTicket: Int { gate.ticket }
-    var isConfirming: Bool { gate.isConfirming }
+    /// Speech that could not be understood. Typed words or a stop since then have already replaced it.
+    func stop(_ reason: String, ticket: Int?) {
+        if let ticket, gate.isDiscarded(ticket) { return }
+        stop(reason)
+    }
 
-    /// Takeover, lost monitoring, stop words and failed speech all stop the task.
+    /// Takeover, lost monitoring and failed speech all stop the task. While nothing runs there is nothing to take over,
+    /// and the user's own clicks must not swallow the words they are saying.
     func stop(_ reason: String) {
+        let rejection = Rejection(rawValue: reason) ?? .speechLost
+        if rejection.isTakeover, !gate.isWorking { return }
         let ticket = gate.advance(stop: true)
-        let rejection = Rejection(rawValue: reason) ?? .cancelled
         lock.withLock {
             prepared = nil
             stopReason = rejection
@@ -119,7 +125,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 }
 
-/// A live session: local screen capture, the live brain, and in Execute the takeover monitor and real input.
+/// A live session: local screen capture, the live brain, the takeover monitor and real input.
 @MainActor final class LiveBrainRun: LiveRun {
     private let brain: LiveBrain
     private let bridge: LiveBridge
@@ -135,31 +141,26 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     typealias MakeVoice = @MainActor (any SpeechTarget, String, @escaping @Sendable (VoiceStatus) -> Void) -> VoiceInput
 
-    static func make(config: ProviderConfig, execute: Bool, callbacks: LiveCallbacks) async throws -> LiveBrainRun {
+    static func make(config: ProviderConfig, callbacks: LiveCallbacks) async throws -> LiveBrainRun {
         guard let key = config.apiKey, !key.isEmpty else { throw Rejection.unavailable }
         let screen = LiveScreen(onFailure: callbacks.onCaptureStopped)
         do { try await screen.start() } catch {
             await screen.stop()
             throw error
         }
-        let eventSink = execute ? EventSink() : nil
-        let sink: any InputSink = eventSink ?? GhostSink(onGhost: callbacks.onGhost)
-        let brain = LiveBrain(options: LiveOptions(config: config, execute: execute), key: key, frames: screen, desktop: SystemDesktop(),
-                              sink: sink, log: try? LiveRunLog(), confirm: callbacks.confirm, onEvent: callbacks.onEvent,
+        let sink = EventSink()
+        let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(),
+                              sink: sink, log: try? LiveRunLog(), onEvent: callbacks.onEvent,
                               connect: { try ResponsesSocket(apiKey: key) })
         let box = WeakBrain(brain)
         let bridge = LiveBridge(gate: brain.gate) { work in
             DispatchQueue.main.async { MainActor.assumeIsolated { if let brain = box.brain { work(brain) } } }
         }
-        var takeover: Takeover?
-        if let eventSink {
-            // No real input until the takeover monitor is listening and has seen the user.
-            let monitor = Takeover()
-            do { try monitor.start(target: bridge, sink: eventSink) } catch {
-                await screen.stop()
-                throw error
-            }
-            takeover = monitor
+        // No real input until the takeover monitor is listening and has seen the user.
+        let takeover = Takeover()
+        do { try takeover.start(target: bridge, sink: sink) } catch {
+            await screen.stop()
+            throw error
         }
         brain.start()
         WarmUp.run(config) { brain.prime() }
@@ -180,15 +181,13 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     func submit(_ text: String, sentAt: Double = nowMs()) {
         guard !closed else { return }
-        closeVoice()
+        // Talk stays as the user left it. What was said before is void by its ticket, also when its end arrives later.
         // Old actions stop here, and a stop or takeover from now on also drops these words.
         let ticket = brain.holdForTyping()
-        let closing = closing
         // The first look has to see the app the user means, with the keyboard back in it.
         let start = nowMs()
         let focus = Task { await brain.waitForFocus(sentAt: start, ticket: ticket) }
         Task {
-            await closing?.value
             let ready = await focus.value
             let sent = Sent(at: sentAt, waitMs: nowMs() - sentAt, focusReady: ready)
             guard !closed else { return brain.logDropped(sent, .cancelled) }
@@ -203,8 +202,13 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
     }
 
-    func stop(_ reason: String) {
-        brain.stopTask(.cancelled)
+    func stop() { end(.cancelled) }
+    func pauseForTyping() { if brain.isTaskOpen { end(.typing) } }
+    func continueTask() { if !closed { brain.continueTask() } }
+
+    private func end(_ reason: Rejection) {
+        bridge.note(reason)
+        brain.stopTask(reason)
     }
 
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
@@ -228,11 +232,11 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     /// Closing the microphone in the middle of a sentence loses its end, which may have been a correction,
-    /// so the task it would have changed stops too.
+    /// so the task it would have changed waits until the user goes on.
     func stopVoice() {
         let wasOpen = voice != nil
         closeVoice()
-        if wasOpen, brain.isAwaitingSpeech { brain.stopTask(.cancelled) }
+        if wasOpen, brain.isAwaitingSpeech { end(.speechLost) }
     }
 
     /// Nothing said counts from here on; the microphone itself closes right after.

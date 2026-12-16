@@ -40,18 +40,24 @@ final class VoiceInputTests: XCTestCase {
 
     private var submits: [RecordingTarget.Call] { target.calls.filter { if case .submit = $0 { return true } else { return false } } }
 
-    func testSessionUpdateDeclaresEnglishOnlyAndClientCommits() async throws {
+    func testSessionUpdateOmitsLanguageAndUsesClientCommits() async throws {
         let voice = makeVoice()
         try await voice.start(continuous: true)
         await waitUntil { !self.socket.sent.isEmpty }
-        let update = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(socket.sent[0].utf8)) as? [String: Any])
+        let raw = socket.sent[0]
+        XCTAssertFalse(raw.contains("\"languages\""))
+        XCTAssertFalse(raw.contains("\"language\""))
+        let update = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
         XCTAssertEqual(update["type"] as? String, "session.update")
         let session = update["session"] as? [String: Any]
         XCTAssertEqual(session?["type"] as? String, "transcription")
         let input = (session?["audio"] as? [String: Any])?["input"] as? [String: Any]
         let transcription = input?["transcription"] as? [String: Any]
         XCTAssertEqual(transcription?["model"] as? String, "gpt-live-transcribe")
-        XCTAssertEqual(transcription?["languages"] as? [String], ["en"])
+        XCTAssertNil(transcription?["languages"])
+        XCTAssertNil(transcription?["language"])
+        XCTAssertNil(transcription?["prompt"])
+        XCTAssertEqual(transcription?["delay"] as? String, "low")
         XCTAssertTrue(input?["turn_detection"] is NSNull)
         XCTAssertEqual((input?["format"] as? [String: Any])?["rate"] as? Int, 24_000)
         XCTAssertEqual(statuses.all, [.listening])
@@ -110,30 +116,78 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
-    func testStopWordStopsAtOnceAndDiscardsLateFragments() async throws {
+    func testCancelLikeUtterancesHoldAtSpeechStartAndSubmitUnchanged() async throws {
+        for phrase in ["Stop", "取消", "Para", "Cancela"] {
+            resetFakes()
+            let voice = makeVoice()
+            try await voice.start(continuous: true)
+            socket.push(Server.updated)
+            await waitUntil { self.events.all.contains(.connected) }
+            speak()
+            await waitUntil { self.target.calls == [.hold] }
+            socket.push(Server.delta("i1", phrase))
+            await waitUntil { self.events.all.contains(.partial(phrase)) }
+            clock.advance(0.1)
+            pause()
+            await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
+            await waitUntil { self.prepares == [phrase] }
+            let prepared = target.speechTicket
+            socket.push(Server.committed("i1"))
+            socket.push(Server.completed("i1", phrase))
+            await waitUntil { self.submits.count == 1 }
+            XCTAssertEqual(submits, [.submit(phrase, stillSpeaking: false, ticket: prepared)], phrase)
+            XCTAssertFalse(target.calls.contains(.stop), phrase)
+            await voice.abort()
+        }
+    }
+
+    func testParaContinuingToFullSentenceArrivesWhole() async throws {
         let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak()
-        await waitUntil { self.target.calls == [.hold] }
-        socket.push(Server.delta("i1", "Stop!"))
-        await waitUntil { self.target.calls.last == .stop }
-        XCTAssertTrue(events.all.contains(.stopWord))
+        try await prepareAtShortPause(voice, "Para")
+        let firstPreparedTicket = target.speechTicket
+        audio.feed(loud: true, seconds: 0.05)
+        await waitUntil { self.target.calls.last == .hold }
+        XCTAssertGreaterThan(target.speechTicket, firstPreparedTicket)
+        socket.push(Server.delta("i1", " Juan escribe hola"))
+        await waitUntil { self.events.all.contains(.partial("Para Juan escribe hola")) }
+        clock.advance(0.1)
         pause()
+        await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
+        await waitUntil { self.prepares == ["Para", "Para Juan escribe hola"] }
+        let finalTicket = target.speechTicket
         socket.push(Server.committed("i1"))
-        socket.push(Server.delta("i1", " the timer"))
-        socket.push(Server.completed("i1", "Stop the timer."))
-        await waitUntil { self.events.all.filter { $0 == .droppedLate }.count >= 2 }
-        clock.advance(1)
-        await tick(voice)
-        XCTAssertEqual(submits, [], "the rest of a stopped sentence never runs")
-        XCTAssertFalse(target.calls.contains { if case .prepare = $0 { return true } else { return false } })
-        XCTAssertTrue(StopWords.matches("  Cancel. "))
-        XCTAssertTrue(StopWords.matches("ABORT"))
-        XCTAssertTrue(StopWords.matches("stop now!"))
-        XCTAssertFalse(StopWords.matches("stop the music"))
-        XCTAssertFalse(StopWords.matches("unstoppable"))
+        socket.push(Server.completed("i1", "Para Juan escribe hola"))
+        await waitUntil { self.submits.count == 1 }
+        XCTAssertEqual(submits, [.submit("Para Juan escribe hola", stillSpeaking: false, ticket: finalTicket)])
+        XCTAssertFalse(target.calls.contains(.stop))
         await voice.abort()
+    }
+
+    func testMultilingualFinalsReachSubmitByteForByte() async throws {
+        let samples = [
+            "打开报告，导出第3页。",
+            "打開檔案，然後 save 3 次！",
+            "¿Listo para enviar el informe a José?",
+            "¡Abre el archivo café_2026!",
+            "Open 预算表 2026（终版）.",
+        ]
+        for expected in samples {
+            resetFakes()
+            let voice = makeVoice { $0.prepareAtPause = false }
+            try await voice.start(continuous: true)
+            socket.push(Server.updated)
+            speak(); pause()
+            await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
+            socket.push(Server.committed("m1"))
+            socket.push(Server.completed("m1", expected))
+            await waitUntil { self.submits.count == 1 }
+            guard case .submit(let actual, stillSpeaking: false, ticket: _) = submits[0] else {
+                return XCTFail("expected submit for \(expected)")
+            }
+            XCTAssertEqual(actual, expected)
+            XCTAssertEqual(Data(actual.utf8), Data(expected.utf8))
+            await voice.abort()
+        }
     }
 
     func testFinalsAreDeliveredInSpokenOrderWhateverTheArrivalOrder() async throws {
@@ -191,12 +245,20 @@ final class VoiceInputTests: XCTestCase {
     }
 
     func testRefusedHintsAreDroppedOnceThenErrorsFail() async throws {
-        let voice = makeVoice()
+        let voice = makeVoice { $0.prompt = "macOS" }
         try await voice.start(continuous: true)
+        await waitUntil { self.socket.sentTypes == ["session.update"] }
+        let first = socket.sent[0]
+        XCTAssertFalse(first.contains("\"languages\""))
+        XCTAssertFalse(first.contains("\"language\""))
+        XCTAssertTrue(first.contains("\"delay\":\"low\""))
+        XCTAssertTrue(first.contains("\"prompt\":\"macOS\""))
         socket.push(Server.error("unknown_parameter"))
         await waitUntil { self.socket.sentTypes.filter { $0 == "session.update" }.count == 2 }
         let retry = socket.sent.last ?? ""
-        XCTAssertTrue(retry.contains("\"languages\":[\"en\"]"))
+        XCTAssertTrue(retry.contains("\"model\":\"gpt-live-transcribe\""))
+        XCTAssertFalse(retry.contains("\"languages\""))
+        XCTAssertFalse(retry.contains("\"language\""))
         XCTAssertFalse(retry.contains("delay"))
         XCTAssertFalse(retry.contains("prompt"))
         socket.push(Server.error("unknown_parameter"))
@@ -320,18 +382,21 @@ final class VoiceInputTests: XCTestCase {
     }
 
     func testClosingPunctuationDoesNotHoldAPreparedPlan() async throws {
-        let voice = makeVoice()
-        try await prepareAtShortPause(voice, "Open the report")
-        socket.push(Server.delta("i1", "."))
-        await waitUntil { self.events.all.contains(.partial("Open the report.")) }
-        XCTAssertEqual(target.calls.filter { $0 == .hold }.count, 1)
-        await voice.abort()
+        for (base, closing) in [("Open the report", "."), ("打开报告", "。")] {
+            resetFakes()
+            let voice = makeVoice()
+            try await prepareAtShortPause(voice, base)
+            socket.push(Server.delta("i1", closing))
+            await waitUntil { self.events.all.contains(.partial(base + closing)) }
+            XCTAssertEqual(target.calls.filter { $0 == .hold }.count, 1, base + closing)
+            await voice.abort()
+        }
     }
 
     func testStopByTheUserIsNotUndoneBySpeakingOn() async throws {
         let voice = makeVoice()
         try await prepareAtShortPause(voice, "Open the report")
-        target.stop("takeover")
+        target.stop("takeover", ticket: nil)
         audio.feed(loud: true, seconds: 0.05)
         socket.push(Server.delta("i1", " now"))
         await waitUntil { self.events.all.contains(.partial("Open the report now")) }
@@ -373,12 +438,38 @@ final class VoiceInputTests: XCTestCase {
     }
 
     func testTranscriptComparisonKeepsDigitsSignsAndCase() {
-        XCTAssertTrue(Transcript.isSame("Open the report", "open  the report."))
-        for (a, b) in [("Type ALPHA-42", "Type ALPHA-43"), ("Type 1.5", "Type 15"), ("Type -3", "Type 3"), ("Type 50%", "Type 50"),
-                       ("Type alpha", "Type Alpha"), ("Type a@b.com", "Type ab.com"), ("Scroll down", "Scroll down twice")] {
+        for (a, b) in [
+            ("Open the report", "open  the report."),
+            ("Open the report", "Open the report,"),
+            ("Open the report", "Open the report…"),
+            ("打开报告", "打开报告。"),
+            ("打开报告", "打开报告，"),
+            ("打开报告", "打开报告、"),
+            ("打开报告", "打开报告……"),
+            ("Abre el informe", "abre  el informe."),
+            ("فتح التقرير", "فتح التقرير۔"),
+            ("रिपोर्ट खोलो", "रिपोर्ट खोलो।"),
+        ] {
+            XCTAssertTrue(Transcript.isSame(a, b), "\(a) / \(b)")
+        }
+        for (a, b) in [
+            ("¿Listo", "¿Listo?"),
+            ("Listo", "Listo!"),
+            ("打开报告", "打开报告？"),
+            ("打开报告", "打开报告！"),
+            ("فتح التقرير", "فتح التقرير؟"),
+            ("café", "cafe"),
+            ("Type ALPHA-42", "Type ALPHA-43"),
+            ("Type 1.5", "Type 15"),
+            ("Type -3", "Type 3"),
+            ("Type 50%", "Type 50"),
+            ("Type alpha", "Type Alpha"),
+            ("Type a@b.com", "Type ab.com"),
+            ("Scroll down", "Scroll down twice"),
+            ("打开第3页", "打开第4页"),
+        ] {
             XCTAssertFalse(Transcript.isSame(a, b), "\(a) / \(b)")
         }
-        XCTAssertFalse(StopWords.matches("cancel 3"))
     }
 
     func testEnergyVAD() {

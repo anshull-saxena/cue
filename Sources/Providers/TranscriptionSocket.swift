@@ -83,13 +83,13 @@ public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Se
 enum TranscriptionProtocol {
     static let eventPrefix = "conversation.item.input_audio_transcription."
 
-    /// English only, client-side commits (no server turn detection). `simplified` drops the optional
-    /// hints after the server rejected them once.
+    /// Automatic language detection, client-side commits (no server turn detection). `simplified` drops
+    /// the optional hints after the server rejected them once.
     static func sessionUpdate(model: String, prompt: String?, simplified: Bool) -> String {
-        var transcription: [String: Any] = ["model": model, "languages": ["en"]]
+        var transcription: [String: Any] = ["model": model]
         if !simplified {
             transcription["delay"] = "low"
-            if let prompt { transcription["prompt"] = prompt }
+            if let prompt, !prompt.isEmpty { transcription["prompt"] = prompt }
         }
         let input: [String: Any] = [
             "format": ["type": "audio/pcm", "rate": 24_000] as [String: Any],

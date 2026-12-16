@@ -26,9 +26,9 @@ import SkySteerCore
     }
 
     func testOpensTheFieldAndWarmsUpOnceWithoutSendingATask() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         let controller = makeController(model)
         let before = backend.primedModels.count
 
@@ -43,33 +43,34 @@ import SkySteerCore
         XCTAssertEqual(connects, 0)
     }
 
-    func testAnOpenQuestionKeepsTheKeyboard() async {
-        let backend = FakeBackend(grants: [.screen: true])
+    func testWritingDuringATaskPausesItAndSendingAddsToIt() async {
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
-        let controller = makeController(model)
-        let callbacks = backend.callbacks[0]
-        let answer = Task { await callbacks.confirm(ConfirmRequest(run: 1, turn: 1, reason: "Sends", summary: "Click Send")) }
-        while model.confirms.current == nil { await Task.yield() }
-        let primed = backend.primedModels.count
-
+        await model.startExecute()
+        let controller = makeController(model), run = backend.runs[0]
         controller.typeTask()
-        XCTAssertFalse(controller.state.typing)
-        XCTAssertFalse(panel.hasKeyboard)
-        XCTAssertEqual(backend.primedModels.count, primed)
-        XCTAssertEqual(model.confirms.pendingCount, 1)
-
-        model.confirms.cancelAll()
-        _ = await answer.value
+        XCTAssertEqual(run.pauses, 0, "nothing runs yet")
+        controller.cancelTyping()
+        model.receive(LabEvent(.instruction, run: 1, note: "Write a letter"), generation: model.generation)
         controller.typeTask()
-        XCTAssertTrue(controller.state.typing)
+        XCTAssertEqual(run.pauses, 1)
+        model.receive(LabEvent(.stopped, run: 1, reason: .typing), generation: model.generation)
+        XCTAssertEqual(model.hud.phase, .paused)
+        controller.cancelTyping()
+        XCTAssertEqual(run.continues, 0, "closing the field does not take control back")
+        XCTAssertTrue(model.canContinue)
+        controller.typeTask()
+        controller.state.text = "in Spanish"
+        controller.submit()
+        XCTAssertEqual(run.submits, ["in Spanish"])
+        XCTAssertEqual([run.stops, run.continues], [0, 0])
     }
 
     func testEndingTheSessionDiscardsTheDraftAndReleasesTheKeyboard() async {
         for end in [{ $0.endSession() }, { $0.forgetKey() }, { $0.draft.key = "other-key" }] as [@MainActor (AppModel) -> Void] {
-            let backend = FakeBackend(grants: [.screen: true])
+            let backend = FakeBackend(grants: .execute)
             let model = await connectedModel(backend)
-            await model.startRehearsal()
+            await model.startExecute()
             let controller = makeController(model)
             controller.typeTask()
             controller.state.text = "Reply to Sam"
@@ -86,11 +87,11 @@ import SkySteerCore
     }
 
     func testTwoTasksInARowEachGiveTheKeyboardBack() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         let controller = makeController(model)
-        XCTAssertEqual(model.notice, AppModel.rehearsalNotice)
+        XCTAssertEqual(model.notice, AppModel.readyNotice)
         for task in ["Click File", "Click Edit"] {
             controller.typeTask()
             controller.state.text = task
@@ -105,9 +106,9 @@ import SkySteerCore
     }
 
     func testClosingTheFieldKeepsTheDraftAndSendsNothing() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         let controller = makeController(model)
         controller.typeTask()
         controller.state.text = "Reply to"
@@ -119,9 +120,9 @@ import SkySteerCore
     }
 
     func testSwitchingWindowsKeepsTheDraft() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         let controller = makeController(model)
         controller.typeTask()
         controller.state.text = "Open No"

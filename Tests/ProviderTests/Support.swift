@@ -237,7 +237,7 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
         return acceptSubmits
     }
 
-    func stop(_ reason: String) {
+    func stop(_ reason: String, ticket lost: Int?) {
         lock.lock()
         defer { lock.unlock() }
         ticket += 1

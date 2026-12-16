@@ -8,6 +8,9 @@ import SkySteerCore
 enum Permission: String, CaseIterable, Identifiable {
     case screen, accessibility, inputMonitoring, microphone
 
+    /// What Execute cannot run without.
+    static let required: [Permission] = [.screen, .accessibility, .inputMonitoring]
+
     var id: String { rawValue }
 
     var access: Access {
@@ -31,49 +34,22 @@ enum Permission: String, CaseIterable, Identifiable {
     var purpose: String {
         switch self {
         case .screen: return "Lets SkySteer see your main display. Allow it first: macOS may reopen SkySteer, which clears the key."
-        case .accessibility: return "For Execute. Sends real clicks and keys and checks targets."
-        case .inputMonitoring: return "For Execute. Notices when you take over the mouse or keyboard."
-        case .microphone: return "For Talk. Typing always works."
+        case .accessibility: return "Sends clicks and keys and checks targets."
+        case .inputMonitoring: return "Notices when you take over the mouse or keyboard."
+        case .microphone: return "Optional, for Talk. Uploads what you say in English, Chinese or Spanish. Typing always works."
         }
     }
 }
 
-/// Where a rehearsal would have acted, in global Quartz points from the top left of the main display.
-struct GhostMark: Equatable, Sendable {
-    let point: CGPoint?
-    let verb: String
-
-    init?(_ action: InputAction) {
-        switch action {
-        case let .click(p, count): point = p; verb = count == 2 ? "double-click" : "click"
-        case let .rightClick(p): point = p; verb = "right-click"
-        case let .dragDown(p): point = p; verb = "start a drag"
-        case let .dragMove(p): point = p; verb = "drag"
-        case let .dragUp(p): point = p; verb = "drop"
-        case let .scroll(p, lines): point = p; verb = "scroll \(lines) lines"
-        case let .key(chord): point = nil; verb = "press \(chord)"
-        case .text: point = nil; verb = "type text"
-        }
-    }
-}
-
-/// Rehearsal sink: records where an action would land and sends nothing to macOS.
-final class GhostSink: InputSink {
-    let isDryRun = true
-    private let onGhost: @Sendable (GhostMark) -> Void
-
-    init(onGhost: @escaping @Sendable (GhostMark) -> Void) { self.onGhost = onGhost }
-
-    func perform(_ action: InputAction) throws {
-        if let mark = GhostMark(action) { onGhost(mark) }
-    }
-}
-
-/// One live connection: capture, session and, in Execute, the takeover monitor.
+/// One live connection: capture, session and the takeover monitor.
 @MainActor protocol LiveRun: AnyObject {
     /// `sentAt` is when the user pressed Send, before the keyboard went back to their app.
     func submit(_ text: String, sentAt: Double)
-    func stop(_ reason: String)
+    func stop()
+    /// The user is writing in the capsule: input stops, and the task waits with what it has done.
+    func pauseForTyping()
+    /// Goes on with an interrupted task from a new picture.
+    func continueTask()
     /// Replaces any earlier voice. Throws when it was closed or replaced before the microphone opened.
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws
     /// Takes effect before it returns, so a later start is never closed by an earlier stop.
@@ -84,13 +60,10 @@ final class GhostSink: InputSink {
 
 struct LiveRequest {
     let config: ProviderConfig
-    let execute: Bool
 }
 
 struct LiveCallbacks {
-    let confirm: @Sendable (ConfirmRequest) async -> Bool
     let onEvent: @Sendable (LabEvent) -> Void
-    let onGhost: @Sendable (GhostMark) -> Void
     let onCaptureStopped: @Sendable () -> Void
 }
 
@@ -144,6 +117,6 @@ enum WarmUp {
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
-        try await LiveBrainRun.make(config: request.config, execute: request.execute, callbacks: callbacks)
+        try await LiveBrainRun.make(config: request.config, callbacks: callbacks)
     }
 }

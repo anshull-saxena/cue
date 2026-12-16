@@ -70,14 +70,13 @@ import XCTest
     func testLayoutFitsItsWindow() async throws {
         let history = TraceModel(folder: folder)
         await history.reload().value
-        let confirms = ConfirmBroker(frontApp: { nil })
         for (size, name) in [(CGSize(width: 460, height: 620), "narrow"), (CGSize(width: 540, height: 620), "usual")] {
-            let view = NSHostingView(rootView: TraceHistoryView(history: history, confirms: confirms, export: { _ in },
+            let view = NSHostingView(rootView: TraceHistoryView(history: history, export: { _ in },
                                                                 open: Set(history.tasks.map(\.id)))
                 .background(Color(nsColor: .windowBackgroundColor)))
             view.frame = CGRect(origin: .zero, size: size)
             view.layoutSubtreeIfNeeded()
-            let host = NSHostingController(rootView: TraceHistoryView(history: history, confirms: confirms, export: { _ in }))
+            let host = NSHostingController(rootView: TraceHistoryView(history: history, export: { _ in }))
             XCTAssertLessThanOrEqual(host.sizeThatFits(in: size).width, size.width, name)
             let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -86,7 +85,7 @@ import XCTest
             }
         }
         for task in history.tasks {
-            let row = NSHostingView(rootView: TraceRow(task: task, isOpen: true, canExport: true, toggle: {}, export: {}).frame(width: 460))
+            let row = NSHostingView(rootView: TraceRow(task: task, isOpen: true, toggle: {}, export: {}).frame(width: 460))
             XCTAssertEqual(row.fittingSize.width, 460)
             XCTAssertGreaterThan(row.fittingSize.height, 60)
         }

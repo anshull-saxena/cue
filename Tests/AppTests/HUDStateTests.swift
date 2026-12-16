@@ -17,10 +17,6 @@ final class HUDStateTests: XCTestCase {
         XCTAssertEqual(hud.phase, .planning)
         hud.apply(LabEvent(.command, run: 1, turn: 1, verb: "click"))
         XCTAssertEqual(hud.phase, .checking)
-        hud.apply(LabEvent(.confirmAsked, run: 1, turn: 1))
-        XCTAssertEqual(hud.title, "Needs Approval")
-        hud.apply(LabEvent(.confirmed, run: 1, turn: 1))
-        XCTAssertEqual(hud.phase, .checking)
         hud.apply(LabEvent(.posted, run: 1, turn: 1, verb: "click"))
         XCTAssertEqual(hud.phase, .planning)
         hud.apply(LabEvent(.finished, run: 1, note: "The File menu is open."))
@@ -42,8 +38,8 @@ final class HUDStateTests: XCTestCase {
     func testTakeoverStaysPausedUntilNewRun() {
         var hud = HUDState()
         hud.apply(LabEvent(.command, run: 3, turn: 1, verb: "click"))
-        hud.apply(LabEvent(.stopped, run: 3, reason: .takeover))
-        XCTAssertEqual(hud.title, "Paused · You're Driving")
+        hud.apply(LabEvent(.stopped, run: 3, reason: .takeoverClick))
+        XCTAssertEqual(hud.title, "Paused · You’re in Control")
         XCTAssertTrue(hud.isResumable)
         XCTAssertFalse(hud.isActive)
 
@@ -91,32 +87,39 @@ final class HUDStateTests: XCTestCase {
 
         hud.apply(LabEvent(.stopped, run: 3, reason: .cancelled))
         XCTAssertEqual(hud.phase, .stopped)
-        XCTAssertTrue(hud.isResumable)
-    }
-
-    func testRehearsalAndTakeoverRejection() {
-        var hud = HUDState()
-        hud.apply(LabEvent(.dryRun, run: 1, turn: 1, verb: "click"))
-        XCTAssertEqual(hud.title, "Preview")
-        XCTAssertTrue(hud.detail?.hasPrefix("Would click.") == true)
-        hud.apply(LabEvent(.rejected, run: 1, turn: 1, reason: .takeover))
-        XCTAssertEqual(hud.phase, .paused)
-    }
-
-    func testAPreviewIsNeverShownAsDone() {
-        var hud = HUDState()
-        hud.apply(LabEvent(.dryRun, run: 1, turn: 1, verb: "type", note: "Would type 5 characters."))
-        let detail = hud.detail
-        XCTAssertFalse(hud.isActive)
-        // Talk goes on listening between the preview and the end of the run.
-        hud.voice(listening: true)
-        hud.apply(LabEvent(.finished, run: 1, note: "Would type 5 characters."))
-        XCTAssertEqual(hud.phase, .preview)
-        XCTAssertEqual(hud.detail, detail)
         XCTAssertFalse(hud.isResumable)
-        hud.apply(LabEvent(.instruction, run: 2, note: "Open Notes"))
-        hud.apply(LabEvent(.finished, run: 2, note: "Already open"))
-        XCTAssertEqual(hud.phase, .done)
+    }
+
+    func testEachWayToTakeOverSaysWhatItWas() {
+        var details: Set<String> = []
+        for (index, reason) in Rejection.allCases.filter(\.isPause).enumerated() {
+            var hud = HUDState()
+            hud.apply(LabEvent(index % 2 == 0 ? .stopped : .rejected, run: 1, reason: reason))
+            XCTAssertEqual(hud.phase, .paused)
+            XCTAssertTrue(hud.isResumable)
+            details.insert(hud.detail ?? "")
+        }
+        XCTAssertEqual(details.count, 7)
+    }
+
+    func testNothingUncertainIsShownAsDone() {
+        for (kind, phase) in [(LabEvent.Kind.finishedWithoutAction, HUDState.Phase.noAction), (.finishedUnverified, .unverified), (.asked, .asking)] {
+            var hud = HUDState()
+            hud.apply(LabEvent(.instruction, run: 1))
+            hud.apply(LabEvent(kind, run: 1, note: "Why"))
+            XCTAssertEqual(hud.phase, phase)
+            XCTAssertNotEqual(hud.title, "Done")
+            XCTAssertEqual(hud.detail, "Why")
+            XCTAssertFalse(hud.isActive)
+            XCTAssertEqual(hud.isResumable, phase == .unverified)
+            hud.voice(listening: true)
+            XCTAssertEqual(hud.phase, phase, "Talk going on does not hide it")
+            hud.apply(LabEvent(.instruction, run: 2))
+            XCTAssertEqual(hud.phase, .planning)
+        }
+        var hud = HUDState()
+        hud.apply(LabEvent(.failed, run: 1, reason: .stuck, note: "No such button"))
+        XCTAssertEqual(hud.detail, "No such button")
     }
 
     func testVoiceListeningOnlyWhileIdleOrPlanning() {
@@ -125,17 +128,10 @@ final class HUDStateTests: XCTestCase {
         XCTAssertEqual(hud.phase, .listening)
         hud.voice(listening: false)
         XCTAssertEqual(hud.phase, .ready)
-        hud.apply(LabEvent(.confirmAsked, run: 1))
-        hud.voice(listening: true)
-        XCTAssertEqual(hud.phase, .needsApproval)
     }
 
     func testEveryRejectionHasEnglishText() {
-        let all: [Rejection] = [.staleTarget, .windowChanged, .focusChanged, .streamStalled, .displayChanged,
-                                .outOfBounds, .ownWindow, .secureField, .blockedApp, .blockedKey, .declined, .invalid,
-                                .superseded, .inputFailed, .partialInput, .unknownTarget, .unavailable, .modelFailed,
-                                .maxTurns, .noProgress, .timeout, .cancelled, .takeover, .listeningLost]
-        for reason in all { XCTAssertFalse(reason.userText.isEmpty) }
+        for reason in Rejection.allCases { XCTAssertFalse(reason.userText.isEmpty) }
     }
 }
 
@@ -200,24 +196,6 @@ final class ProviderDraftTests: XCTestCase {
         draft.model = " "
         XCTAssertTrue(draft.config(environment: [:]) == .failure(.missingModel))
     }
-
-    func testGhostMarksCoverPointerActions() {
-        XCTAssertEqual(GhostMark(.click(CGPoint(x: 5, y: 6), count: 2))?.verb, "double-click")
-        XCTAssertEqual(GhostMark(.rightClick(CGPoint(x: 1, y: 1)))?.point, CGPoint(x: 1, y: 1))
-        XCTAssertNil(GhostMark(.text("hello"))?.point)
-    }
-
-    func testGhostSinkSendsNothingAndReportsPoint() throws {
-        let box = MarkBox()
-        let sink = GhostSink { box.mark = $0 }
-        XCTAssertTrue(sink.isDryRun)
-        try sink.perform(.click(CGPoint(x: 42, y: 24), count: 1))
-        XCTAssertEqual(box.mark?.point, CGPoint(x: 42, y: 24))
-    }
-}
-
-final class MarkBox: @unchecked Sendable {
-    var mark: GhostMark?
 }
 
 extension Result where Success == ProviderConfig, Failure == SetupProblem {

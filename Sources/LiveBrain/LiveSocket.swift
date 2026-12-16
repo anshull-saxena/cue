@@ -9,17 +9,20 @@ struct LiveRequest: @unchecked Sendable {
     let speakerStillTalking: Bool
     /// The reply this request goes on from, when nothing happened that the model does not know of.
     let chain: LiveSocket.Chain?
+    /// What is in front and has the keyboard, in fixed technical names.
+    var focus = ""
+    var detail: FrameDetail?
 
     /// The whole context over HTTPS.
     func http(key: String) throws -> URLRequest {
         try LiveAPI.request(options: options, key: key, body: LiveAPI.body(options: options, history: history, words: nil, frame: frame,
-                                                                           speakerStillTalking: speakerStillTalking))
+                                                                           speakerStillTalking: speakerStillTalking, focus: focus, detail: detail))
     }
 
     /// One `response.create`. With a chain it carries only what is new since that reply.
     func message(chain: LiveSocket.Chain?, lane: String) throws -> Data {
         var body = LiveAPI.body(options: options, history: chain.map { Array(history[$0.from...]) } ?? history, words: nil, frame: frame,
-                                speakerStillTalking: speakerStillTalking)
+                                speakerStillTalking: speakerStillTalking, focus: focus, detail: detail)
         body["stream"] = nil
         body["type"] = "response.create"
         body["stream_id"] = lane
@@ -59,7 +62,7 @@ final class LiveSocket: @unchecked Sendable {
     private struct Retry: Error { let reason: String, dropsLink: Bool }
     private struct Lost: Error {}
     private struct Silence: Error {}
-    private struct Event: @unchecked Sendable { let fields: [String: Any] }
+    private struct Event: @unchecked Sendable { let fields: [String: Any], step: LiveSteering.Step, revision: Int }
     private typealias Inbox = AsyncThrowingStream<Event, Error>.Continuation
 
     /// One connection. Everything in it is guarded by the lock of its owner.
@@ -68,12 +71,14 @@ final class LiveSocket: @unchecked Sendable {
         let number: Int, channel: any ResponsesChannel, madeAt = nowMs()
         var state = State.opening, usedAt = nowMs(), requests = 0
         var lanes = 0, free: [String] = [], inboxes: [String: Inbox] = [:]
+        var steerings: [String: LiveSteering] = [:]
         init(number: Int, channel: any ResponsesChannel) { (self.number, self.channel) = (number, channel) }
     }
 
     private let connect: @Sendable () throws -> any ResponsesChannel
     private let timeouts: Timeouts
     private let log: LiveRunLog?
+    private let steers: Bool
     private let lock = NSLock()
     private var link: Link?, count = 0, closed = false
     /// The last handshake failed, so the next one gets little time before HTTPS takes over.
@@ -81,9 +86,13 @@ final class LiveSocket: @unchecked Sendable {
     /// Why this server does not answer on the socket at all. Nothing more is tried on it in this session.
     private var unusable: String?
 
-    init(timeouts: Timeouts = Timeouts(), log: LiveRunLog? = nil, connect: @escaping @Sendable () throws -> any ResponsesChannel) {
-        (self.timeouts, self.log, self.connect) = (timeouts, log, connect)
+    init(timeouts: Timeouts = Timeouts(), log: LiveRunLog? = nil, steers: Bool = false,
+         connect: @escaping @Sendable () throws -> any ResponsesChannel) {
+        (self.timeouts, self.log, self.steers, self.connect) = (timeouts, log, steers, connect)
     }
+
+    /// For one `respond`. Nil unless this socket was made for the experiment.
+    func steering() -> LiveSteering? { steers ? LiveSteering() : nil }
 
     deinit { link?.channel.close() }
 
@@ -145,7 +154,7 @@ final class LiveSocket: @unchecked Sendable {
             if link.state == .opening { handshakeFailed = true }
             link.state = .closed
             if self.link === link { self.link = nil }
-            defer { link.inboxes = [:] }
+            defer { (link.inboxes, link.steerings) = ([:], [:]) }
             return Array(link.inboxes.values)
         }
         link.channel.close()
@@ -155,25 +164,38 @@ final class LiveSocket: @unchecked Sendable {
     private func route(_ text: String, _ link: Link) {
         guard let fields = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               let type = fields["type"] as? String else { return }
-        let isLast = ["response.completed", "response.failed", "response.incomplete", "error"].contains(type)
-        let targets = lock.withLock { () -> [Inbox] in
+        let isLast = LiveSteering.lastEvents.contains(type), steered = (fields["steer"] as? [String: Any])?["previous_response_id"] as? String
+        var lane = fields["stream_id"] as? String
+        let (open, steerings) = lock.withLock { () -> ([String], [String: LiveSteering]) in
             link.usedAt = nowMs()
-            guard let lane = fields["stream_id"] as? String else {
-                // An error about the connection itself, or a server that names no lanes while only one is in use.
-                return type == "error" || link.lanes - link.free.count == 1 ? Array(link.inboxes.values) : []
-            }
-            // Nothing follows on this lane, so also an abandoned one can be used again.
-            if isLast, !link.free.contains(lane) { link.free.append(lane) }
-            return link.inboxes[lane].map { [$0] } ?? []
+            // An error about the connection itself, or a server that names no lanes while only one is in use.
+            let isForAll = type == "error" || link.lanes - link.free.count == 1
+            return (isForAll ? Array(link.inboxes.keys) : [], link.steerings)
         }
-        targets.forEach { $0.yield(Event(fields: fields)) }
+        // A refused steer names no lane when the server does not know the reply it was for.
+        if lane == nil, let steered { lane = steerings.first { $0.value.isTarget(steered) }?.key }
+        for target in lane.map({ [$0] }) ?? open {
+            let taken = steerings[target]?.take(fields) ?? LiveSteering.Taken(endsLane: isLast)
+            let inbox = lock.withLock { () -> Inbox? in
+                // Nothing follows on this lane, so also an abandoned one can be used again.
+                if lane != nil, taken.endsLane, !link.free.contains(target) {
+                    link.free.append(target)
+                    link.steerings[target] = nil
+                }
+                return link.inboxes[target]
+            }
+            if taken.step != .late { inbox?.yield(Event(fields: fields, step: taken.step, revision: taken.revision)) }
+        }
     }
 
     // MARK: Requests
 
     /// Sends one request and hands over each complete line as it arrives. Returns what the next request may go on from.
     /// Sends again only while nothing of a reply has come in, and at most once for each reason.
-    func respond(_ request: LiveRequest, log: LiveRunLog?, onFirst: () -> Void, onLine: (String) -> Void) async throws -> Chain? {
+    /// With `steering`, corrections can go into the running reply. Once one was sent, nothing is sent again.
+    func respond(_ request: LiveRequest, steering: LiveSteering? = nil, log: LiveRunLog?, onFirst: () -> Void,
+                 onLine: (String) -> Void) async throws -> Chain? {
+        defer { steering?.end() }
         var tried: Set<String> = [], chain = request.chain
         while true {
             let began = nowMs()
@@ -184,7 +206,8 @@ final class LiveSocket: @unchecked Sendable {
                 continue
             }
             do {
-                return try await exchange(request, chain, lane, link, connectMs: nowMs() - began, log: log, onFirst: onFirst, onLine: onLine)
+                return try await exchange(request, chain, lane, link, steering, connectMs: nowMs() - began, log: log,
+                                          onFirst: onFirst, onLine: onLine)
             } catch let retry as Retry {
                 if retry.dropsLink { lose(link) }
                 guard tried.insert(retry.reason).inserted else { throw Unavailable(reason: retry.reason) }
@@ -237,18 +260,21 @@ final class LiveSocket: @unchecked Sendable {
         var state: (last: Double, any: Bool) { lock.withLock { (last, any) } }
     }
 
-    private func exchange(_ request: LiveRequest, _ chain: Chain?, _ lane: String, _ link: Link, connectMs: Double, log: LiveRunLog?,
-                          onFirst: () -> Void, onLine: (String) -> Void) async throws -> Chain? {
+    private func exchange(_ request: LiveRequest, _ chain: Chain?, _ lane: String, _ link: Link, _ steering: LiveSteering?,
+                          connectMs: Double, log: LiveRunLog?, onFirst: () -> Void, onLine: (String) -> Void) async throws -> Chain? {
         let encoding = nowMs()
         let message = try request.message(chain: chain, lane: lane)
         let encoded = nowMs()
         let (events, inbox) = AsyncThrowingStream<Event, Error>.makeStream()
+        steering?.begin { [weak self] text in
+            Task.detached { do { try await link.channel.send(text) } catch { self?.lose(link) } }
+        }
         let reused: Bool? = lock.withLock {
             guard link.state == .open, !Task.isCancelled else {
                 link.free.append(lane)
                 return nil
             }
-            link.inboxes[lane] = inbox
+            (link.inboxes[lane], link.steerings[lane]) = (inbox, steering)
             (link.requests, link.usedAt) = (link.requests + 1, encoded)
             return link.requests > 1
         }
@@ -257,7 +283,13 @@ final class LiveSocket: @unchecked Sendable {
             throw Retry(reason: "connection_lost", dropsLink: true)
         }
         // From here on nothing that comes in late on this lane reaches anyone.
-        defer { lock.withLock { link.inboxes[lane] = nil } }
+        defer {
+            let isFollowed = steering?.release() ?? false
+            lock.withLock {
+                link.inboxes[lane] = nil
+                if !isFollowed, link.steerings[lane] === steering { link.steerings[lane] = nil }
+            }
+        }
         log?.write("request_sent", ["transport": "ws", "reused": reused, "chained": chain != nil, "connect_ms": connectMs,
                                     "encode_ms": encoded - encoding, "body_bytes": message.count, "effort": request.options.effort])
         // Sending cannot be cancelled, so it must not hold up a correction.
@@ -277,15 +309,32 @@ final class LiveSocket: @unchecked Sendable {
         }
         defer { watchdog.cancel() }
 
-        var reply = LiveReply()
+        var reply = LiveReply(), isFirst = true
         do {
             for try await event in events {
                 clock.touch()
                 try Task.checkCancellation()
-                if !reply.hasOutput, let problem = Self.problem(event.fields, request.options) {
+                switch event.step {
+                case .commits: reply = LiveReply()
+                case .refused(let code): throw LiveSteering.Refused(code: code)
+                case .unknown: throw LiveSteering.Unknown()
+                case .waits, .late: continue
+                case .goesOn:
+                    // Not even read: the rest of a steered reply may break off anywhere.
+                    let isLast = LiveSteering.lastEvents.contains(event.fields["type"] as? String ?? "")
+                    if !isLast, steering?.isBehind(event.revision) == true { continue }
+                }
+                if !reply.hasOutput, event.revision == 0, let problem = Self.problem(event.fields, request.options) {
                     throw (problem as? Unavailable).map { giveUp($0.reason) } ?? problem
                 }
-                guard try reply.take(event.fields, log: log, onFirst: onFirst, onLine: onLine) else { continue }
+                let isWhole = try reply.take(event.fields, log: log, onFirst: {
+                    if isFirst { onFirst() }
+                    isFirst = false
+                }, onLine: { line in
+                    if let steering { steering.hand(event.revision) { onLine(line) } } else { onLine(line) }
+                })
+                guard isWhole else { continue }
+                try steering?.finish()
                 let pictures = (chain?.pictures ?? 0) + 1
                 guard let id = reply.id, pictures < Self.maxPictures else { return nil }
                 return Chain(responseID: id, lane: lane, link: link.number, pictures: pictures, lines: reply.lines)
@@ -293,10 +342,12 @@ final class LiveSocket: @unchecked Sendable {
         } catch is Lost {
             try Task.checkCancellation()
             if lock.withLock({ closed }) { throw CancellationError() }
-            throw reply.hasOutput ? ProviderError.streamEnded : Retry(reason: "connection_lost", dropsLink: true)
+            let isSteered = try steering?.cutOff() ?? false
+            throw reply.hasOutput || isSteered ? ProviderError.streamEnded : Retry(reason: "connection_lost", dropsLink: true)
         } catch is Silence {
             lose(link)
-            throw reply.hasOutput ? ProviderError.timeout : giveUp("no_answer")
+            let isSteered = try steering?.cutOff() ?? false
+            throw reply.hasOutput || isSteered ? ProviderError.timeout : giveUp("no_answer")
         }
         try Task.checkCancellation()
         throw ProviderError.streamEnded

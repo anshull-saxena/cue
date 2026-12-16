@@ -1,50 +1,27 @@
-import CoreGraphics
+import ApplicationServices
 import Foundation
 import SkySteerCore
 
-struct TakeoverDetector {
-    private var escape: TimeInterval?
-    private var run: Int?
-
-    mutating func shouldPause(type: CGEventType, event: CGEvent, marker: Int64, now: TimeInterval,
-                              ticket: Int, confirming: Bool, ownClick: Bool) -> Bool {
-        guard event.getIntegerValueField(.eventSourceUserData) != marker else { return false }
-        if run != ticket {
-            run = ticket
-            escape = nil
-        }
+enum TakeoverDetector {
+    /// How the user took over, or nil when this event leaves the task running. Moving the mouse never pauses.
+    /// The answer names only the kind of input: no position, no key.
+    static func reason(type: CGEventType, event: CGEvent, marker: Int64) -> Rejection? {
+        guard event.getIntegerValueField(.eventSourceUserData) != marker else { return nil }
         switch type {
         case .keyDown:
-            guard event.getIntegerValueField(.keyboardEventKeycode) == 53,
-                  event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return false }
-            // Single Esc pauses immediately during a task; while an approval panel is open,
-            // single Esc still lets Deny handle it and a second Esc within 0.6 s triggers takeover.
-            if !confirming {
-                escape = nil
-                return true
-            }
-            if let escape, now - escape <= 0.6 {
-                self.escape = nil
-                return true
-            }
-            escape = now
-        case .mouseMoved:
-            return false
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            return !(confirming && ownClick)
-        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel:
-            return true
-        default: break
+            guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
+            return event.getIntegerValueField(.keyboardEventKeycode) == 53 ? .takeoverEscape : .takeoverKey
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: return .takeoverClick
+        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return .takeoverDrag
+        case .scrollWheel: return .takeoverScroll
+        default: return nil
         }
-        return false
     }
 }
 
-/// What the takeover monitor watches over. It reads the run ticket and approval state on every
-/// event and calls `stop` with a `Rejection` raw value when the user takes over or monitoring is lost.
+/// What the takeover monitor watches over. It calls `stop` with a `Rejection` raw value when the user takes over
+/// or monitoring is lost.
 public protocol TakeoverTarget: AnyObject, Sendable {
-    var takeoverTicket: Int { get }
-    var isConfirming: Bool { get }
     func stop(_ reason: String)
 }
 
@@ -75,11 +52,12 @@ public final class Takeover: @unchecked Sendable {
 
     deinit { stop() }
 
-    /// Detector state belongs only to the tap thread. A listener is never reused.
+    /// A listener is never reused.
     private final class Listener: @unchecked Sendable {
         private let session: any TakeoverTarget
         private let sink: EventSink
-        private var detector = TakeoverDetector()
+        /// The button went down on one of SkySteer's own windows. Read and written on the tap thread only.
+        private var ownGesture = false
         private let lifecycle = NSLock()
         private var closed = false
         private var port: CFMachPort?
@@ -129,7 +107,9 @@ public final class Takeover: @unchecked Sendable {
                 }
                 while CFMachPortIsValid(tap) {
                     CFRunLoopRunInMode(.defaultMode, 0.25, false)
-                    if CFMachPortIsValid(tap) && (!CGEvent.tapIsEnabled(tap: tap) || !CGPreflightListenEventAccess()) {
+                    // A permission taken away ends this monitor for good: giving it back must not bring Execute back.
+                    if CFMachPortIsValid(tap) && (!CGEvent.tapIsEnabled(tap: tap) || !CGPreflightListenEventAccess()
+                                                  || !AXIsProcessTrusted() || !CGPreflightPostEventAccess()) {
                         invalidate()
                     }
                 }
@@ -147,7 +127,22 @@ public final class Takeover: @unchecked Sendable {
             session.stop(Rejection.listeningLost.rawValue)
         }
 
-        // Approval panels live above the ordinary windows of other apps.
+        /// Using SkySteer itself is not taking over another app; its buttons say what they do to the task.
+        private func isOwn(_ type: CGEventType, _ event: CGEvent) -> Bool {
+            let isForUs = event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid())
+            switch type {
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                ownGesture = isForUs || Self.isOverOwnWindow(event.location)
+                return ownGesture
+            case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return ownGesture
+            case .scrollWheel: return isForUs
+            // Esc pauses wherever it is pressed.
+            case .keyDown: return isForUs && event.getIntegerValueField(.keyboardEventKeycode) != 53
+            default: return false
+            }
+        }
+
+        /// The capsule lives above the ordinary windows of other apps.
         private static func isOverOwnWindow(_ point: CGPoint) -> Bool {
             let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                      kCGNullWindowID) as? [[String: Any]] ?? []
@@ -170,14 +165,7 @@ public final class Takeover: @unchecked Sendable {
             }
             guard event.getIntegerValueField(.eventSourceUserData) != sink.marker else { return }
             sink.observedInput(port)
-            let confirming = session.isConfirming
-            let ownClick = confirming && (type == .leftMouseDown || type == .rightMouseDown) &&
-                (event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) ||
-                 Self.isOverOwnWindow(event.location))
-            if detector.shouldPause(type: type, event: event, marker: sink.marker, now: labNow(),
-                                    ticket: session.takeoverTicket, confirming: confirming, ownClick: ownClick) {
-                session.stop(Rejection.takeover.rawValue)
-            }
+            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !isOwn(type, event) { session.stop(reason.rawValue) }
         }
     }
 }

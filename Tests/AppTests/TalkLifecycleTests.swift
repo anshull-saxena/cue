@@ -6,11 +6,11 @@ import SkySteerCore
 
 /// Each press of Talk has its own microphone. What an older one still delivers never reaches a newer one.
 @MainActor final class TalkLifecycleTests: XCTestCase {
-    private let grants: [Permission: Bool] = [.screen: true, .microphone: true]
+    private let grants: [Permission: Bool] = .executeAndTalk
 
-    private func rehearsing(_ backend: FakeBackend) async -> AppModel {
+    private func executing(_ backend: FakeBackend) async -> AppModel {
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         return model
     }
 
@@ -18,7 +18,7 @@ import SkySteerCore
 
     func testLateStatusOfAnOldMicrophoneDoesNotTouchTheNewOne() async {
         for late in [VoiceStatus.off, .failed, .transcribing] {
-            let backend = FakeBackend(grants: grants), model = await rehearsing(backend), run = backend.runs[0]
+            let backend = FakeBackend(grants: grants), model = await executing(backend), run = backend.runs[0]
             await model.toggleTalk()
             await model.toggleTalk()
             await model.toggleTalk()
@@ -38,7 +38,7 @@ import SkySteerCore
     }
 
     func testAnOldStartThatFailsLateDoesNotTouchTheNewOne() async {
-        let backend = FakeBackend(grants: grants), model = await rehearsing(backend), run = backend.runs[0]
+        let backend = FakeBackend(grants: grants), model = await executing(backend), run = backend.runs[0]
         run.holdVoice = true
         let first = Task { await model.toggleTalk() }
         while run.heldVoices.count < 1 { await Task.yield() }
@@ -61,11 +61,11 @@ import SkySteerCore
 
     func testNothingThatReplacesTalkLetsAWaitingPermissionOpenIt() async {
         let changes: [(String, @MainActor (AppModel) async -> Void)] = [
-            ("press again", { await $0.toggleTalk() }), ("stop", { $0.stop() }),
-            ("type", { $0.submitTask("Open Notes.") }), ("end", { $0.endSession() }), ("forget", { $0.forgetKey() }),
+            ("press again", { await $0.toggleTalk() }),
+            ("end", { $0.endSession() }), ("forget", { $0.forgetKey() }),
         ]
         for (name, change) in changes {
-            let backend = FakeBackend(grants: grants), model = await rehearsing(backend)
+            let backend = FakeBackend(grants: grants), model = await executing(backend)
             backend.holdPermission = .microphone
             let talk = Task { await model.toggleTalk() }
             while !backend.isHoldingPermission { await Task.yield() }
@@ -80,24 +80,21 @@ import SkySteerCore
         }
     }
 
-    func testTypingEndsTalkAtOnceWithoutStoppingTheNewTask() async {
-        let backend = FakeBackend(grants: grants), model = await rehearsing(backend), run = backend.runs[0]
+    func testTypingLeavesTalkOnAndAStopToo() async {
+        let backend = FakeBackend(grants: grants), model = await executing(backend), run = backend.runs[0]
         await model.toggleTalk()
         model.submitTask("Open Notes.")
-        XCTAssertFalse(model.talking)
-        XCTAssertEqual(run.submits, ["Open Notes."])
-        XCTAssertEqual(run.voiceStops, 0, "the run closes it, so half a sentence cannot stop the typed task")
-        await model.toggleTalk()
-        run.statuses[0](.off)
-        await drainMain()
+        model.stop()
         XCTAssertTrue(model.talking)
+        XCTAssertEqual(run.submits, ["Open Notes."])
+        XCTAssertEqual([run.voiceStarts, run.voiceStops], [1, 0], "neither closed nor opened again")
     }
 
     // MARK: Real session, scripted microphone
 
     private func makeRun(_ room: Room, _ model: ScriptedModel = ScriptedModel(), events: EventList = EventList()) -> LiveBrainRun {
         let brain = LiveBrain(options: LiveOptions(), key: "k", frames: StillScreen(), desktop: PlainDesktop(), sink: ListSink(), log: nil,
-                              confirm: { _ in false }, onEvent: { events.add($0) },
+                              onEvent: { events.add($0) },
                               reader: { request, _, first, line in try await model.reply(to: request, first: first, line: line) })
         brain.start()
         let bridge = LiveBridge(gate: brain.gate) { work in DispatchQueue.main.async { MainActor.assumeIsolated { work(brain) } } }
@@ -116,7 +113,7 @@ import SkySteerCore
         let room = Room(), backend = FakeBackend(grants: grants)
         let run = makeRun(room)
         backend.makeRun = { run }
-        let model = await rehearsing(backend)
+        let model = await executing(backend)
         await model.toggleTalk()
         for _ in 0..<3 {
             await model.toggleTalk()
@@ -137,7 +134,7 @@ import SkySteerCore
 
     func testAStartWaitingForTheOldMicrophoneStaysClosedAfterACloseOrTypedWords() async throws {
         let closes: [(String, @MainActor (LiveBrainRun) async -> Void)] = [
-            ("stop", { $0.stopVoice() }), ("type", { $0.submit("Open Notes") }), ("end", { await $0.shutdown() }),
+            ("stop", { $0.stopVoice() }), ("end", { await $0.shutdown() }),
         ]
         for (name, close) in closes {
             let room = Room(), run = makeRun(room)
@@ -154,14 +151,13 @@ import SkySteerCore
         }
     }
 
-    func testTalkRightAfterSendKeepsTheMicrophoneAndTheTypedTask() async throws {
+    func testATypedTaskKeepsTheMicrophoneOpen() async throws {
         let room = Room(), model = ScriptedModel(), events = EventList()
         let run = makeRun(room, model, events: events)
         try await run.startVoice(apiKey: "k") { _ in }
         run.submit("Open Notes")
-        try await run.startVoice(apiKey: "k") { _ in }
         await settle()
-        XCTAssertEqual(room.open, [2], "the typed task closes only the microphone it replaced")
+        XCTAssertEqual(room.open, [1], "the microphone the user opened stays open")
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertTrue(model.lastInput.contains("Instruction: Open Notes"))
         await run.shutdown()
@@ -171,7 +167,7 @@ import SkySteerCore
     func testSpeakingBeforeATypedTaskStartsDoesNotLoseIt() async throws {
         let events = EventList(), model = ScriptedModel()
         let brain = LiveBrain(options: LiveOptions(), key: "k", frames: StillScreen(), desktop: PlainDesktop(), sink: ListSink(), log: nil,
-                              confirm: { _ in false }, onEvent: { events.add($0) },
+                              onEvent: { events.add($0) },
                               reader: { request, _, first, line in try await model.reply(to: request, first: first, line: line) })
         brain.start()
         let bridge = LiveBridge(gate: brain.gate) { work in DispatchQueue.main.async { MainActor.assumeIsolated { work(brain) } } }

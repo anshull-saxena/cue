@@ -22,21 +22,19 @@ import XCTest
 
         backend.visionError = nil
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         try draw(model, "3-screen-refused")
 
-        let ready = await connectedModel(FakeBackend(grants: [.screen: true]))
+        let ready = await connectedModel(FakeBackend(grants: .execute))
         await ready.refreshPermissions()
         try draw(ready, "3b-ready-to-start")
 
-        backend.grants[.screen] = true
+        backend.grants = .execute
         await model.refreshPermissions()
-        await model.startRehearsal()
-        try draw(model, "4-running")
-
-        model.executeArmed = true
-        await model.confirmExecute()
-        try draw(model, "5-execute-needs-access", height: 700)
+        await model.startExecute()
+        try draw(model, "4-running", height: 760)
+        model.endSession()
+        try draw(ready, "5-whole", height: 900)
         try checkScrollsToTheEnd(model)
         XCTAssertFalse(backend.permissionCalls.contains { $0.0 == .microphone && $0.1 })
     }
@@ -91,7 +89,7 @@ import XCTest
             await model.refreshPermissions()
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 560), styleMask: [.titled], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: ConnectView(model: model, start: { XCTFail("Return never starts a rehearsal") }))
+            window.contentView = NSHostingView(rootView: ConnectView(model: model, start: { XCTFail("Return never starts Execute") }))
             window.contentView?.layoutSubtreeIfNeeded()
             await drainMain()
             let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

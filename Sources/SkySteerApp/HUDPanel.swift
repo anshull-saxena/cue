@@ -101,11 +101,10 @@ class HUDPanel: NSPanel {
 
     /// Type a Task, from the capsule or the menu. Opens the field only; nothing is sent until the user presses Send.
     func typeTask() {
-        // An open question keeps the keyboard, also when this comes from the menu.
-        guard model.confirms.current == nil else { return }
         guard model.canTakeTask else { return connect() }
         // An open field has already warmed up the connection.
         if !state.typing { model.primeForTask() }
+        model.pauseForTyping()
         beginTyping()
     }
 
@@ -184,7 +183,6 @@ struct HUDView: View {
             }
             if hud.typing { taskField }
             modeRow
-            if model.mode == .live, model.executeArmed { executeQuestion }
             if let notice = model.notice {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(6)
@@ -218,14 +216,14 @@ struct HUDView: View {
                 .help(talkLabel)
                 .accessibilityLabel(talkLabel)
             }
-            if model.canResume {
-                Button("Resume", action: model.resume).buttonStyle(CapsuleButtonStyle())
+            if model.canContinue, !hud.typing {
+                Button("Continue", action: model.continueTask).buttonStyle(CapsuleButtonStyle())
             }
             Button(role: .destructive, action: model.stop) {
                 Label("Stop", systemImage: "stop.fill")
             }
             .buttonStyle(CapsuleButtonStyle(tint: .red))
-            .disabled(!model.isRunning)
+            .disabled(!model.hud.isActive)
             .accessibilityHint("Stops the current task now.")
         }
     }
@@ -246,55 +244,35 @@ struct HUDView: View {
         }
     }
 
-    /// Always says which mode this is, next to the way to change it.
+    /// Always says that real input is on, next to the way to turn it off.
     private var modeRow: some View {
         HStack(spacing: 8) {
             if model.mode == .live { typeButton }
             Spacer(minLength: 4)
             HStack(spacing: 3) {
-                if model.mode == .live {
-                    Image(systemName: model.execute ? "cursorarrow" : "eye").accessibilityHidden(true)
-                }
-                Text(modeBadge)
+                if model.mode == .live { Image(systemName: "cursorarrow").accessibilityHidden(true) }
+                Text(model.mode == .live ? "EXECUTE" : "IDLE")
             }
             .font(.caption2.weight(.semibold)).fixedSize()
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(model.execute ? Color.red.opacity(0.22) : Color.primary.opacity(0.08), in: Capsule())
-            if model.mode == .live, model.execute {
-                Button("Back to Rehearsal") { Task { await model.turnOffExecute() } }.buttonStyle(CapsuleButtonStyle())
-            } else if model.mode == .live, !model.executeArmed {
-                Button("Execute…") { model.executeArmed = true }.buttonStyle(CapsuleButtonStyle()).disabled(model.starting)
+            .background(model.mode == .live ? Color.red.opacity(0.22) : Color.primary.opacity(0.08), in: Capsule())
+            if model.mode == .live {
+                Button("End Session", action: model.endSession).buttonStyle(CapsuleButtonStyle())
+                    .accessibilityHint("Turns Execute off and stops screen capture.")
             }
         }
     }
 
-    private var executeQuestion: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Execute sends real clicks and keys to your Mac. Press Esc or click to pause it until you press Resume.")
-                .font(.caption).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Cancel") { model.executeArmed = false }
-                Button("Turn On Execute") { Task { await model.confirmExecute() } }
-                    .buttonStyle(CapsuleButtonStyle(tint: .red))
-            }
-            .buttonStyle(CapsuleButtonStyle())
-        }
+    private var typeLabel: String {
+        model.hud.phase == .asking ? "Answer" : model.hud.isActive || model.hud.phase == .paused ? "Add to Task" : "Type a Task"
     }
 
     @ViewBuilder private var typeButton: some View {
         if !hud.typing {
             // While something runs, Stop is the button that stands out.
-            Button("Type a Task", action: type).buttonStyle(CapsuleButtonStyle(tint: model.isRunning ? nil : .accentColor))
-                // An open question keeps the keyboard.
-                .disabled(model.starting || model.hud.phase == .needsApproval)
+            Button(typeLabel, action: type).buttonStyle(CapsuleButtonStyle(tint: model.hud.isActive ? nil : .accentColor))
+                .disabled(model.starting)
                 .accessibilityHint("Opens a text field. Nothing is sent until you press Send.")
-        }
-    }
-
-    private var modeBadge: String {
-        switch model.mode {
-        case .live: return model.execute ? "EXECUTE" : "REHEARSAL"
-        case .idle: return "IDLE"
         }
     }
 
@@ -304,75 +282,23 @@ struct HUDView: View {
         case .listening: return "waveform"
         case .planning: return "ellipsis.circle"
         case .checking: return "scope"
-        case .needsApproval: return "hand.raised.fill"
         case .paused: return "pause.circle.fill"
         case .blocked: return "arrow.triangle.2.circlepath"
         case .stopped: return "stop.circle"
         case .failed: return "xmark.octagon.fill"
         case .done: return "checkmark.circle.fill"
-        case .preview: return "eye"
+        case .noAction: return "minus.circle"
+        case .unverified: return "questionmark.circle"
+        case .asking: return "questionmark.bubble.fill"
         }
     }
 
     static func tint(_ phase: HUDState.Phase) -> Color {
         switch phase {
-        case .needsApproval, .blocked, .paused: return .orange
+        case .blocked, .paused, .unverified, .asking: return .orange
         case .failed: return .red
         case .done: return .green
         default: return .accentColor
         }
-    }
-}
-
-/// Click-through layer over the main display that shows where a rehearsal would act.
-@MainActor final class GhostOverlayController {
-    private let panel: NSPanel
-    private var watch: AnyCancellable?
-
-    init(model: AppModel) {
-        let screen = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        panel = NSPanel(contentRect: screen, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.level = .statusBar
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        watch = model.$ghost.combineLatest(model.$execute).receive(on: RunLoop.main).sink { [weak self] mark, execute in
-            self?.show(execute ? nil : mark)
-        }
-    }
-
-    private func show(_ mark: GhostMark?) {
-        guard let mark, let point = mark.point else { return panel.orderOut(nil) }
-        // The overlay covers the main display, whose top left is the Quartz origin, so global points map 1:1.
-        let screen = NSScreen.screens.first?.frame ?? panel.frame
-        panel.setFrame(screen, display: false)
-        panel.contentView = NSHostingView(rootView: GhostView(point: point, verb: mark.verb))
-        panel.orderFrontRegardless()
-    }
-}
-
-struct GhostView: View {
-    let point: CGPoint
-    let verb: String
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-            RoundedRectangle(cornerRadius: 4)
-                .stroke(style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 72, height: 32)
-                .position(point)
-            Image(systemName: "cursorarrow")
-                .font(.system(size: 22))
-                .foregroundStyle(Color.accentColor.opacity(0.85))
-                .position(x: point.x + 7, y: point.y + 10)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }

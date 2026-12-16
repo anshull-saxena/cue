@@ -48,48 +48,41 @@ final class MacTests: XCTestCase {
         XCTAssertEqual(String(decoding: output.prefix(count), as: UTF16.self), text)
     }
 
-    func testSingleEscapePausesTaskAndApprovalPanelNeedsTwo() throws {
-        let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
-        var detector = TakeoverDetector()
-        func escape(_ at: Double, run: Int = 1, confirming: Bool = false) -> Bool {
-            detector.shouldPause(type: .keyDown, event: event, marker: 55, now: at, ticket: run,
-                                 confirming: confirming, ownClick: false)
+    func testEscapeAndOtherKeysTakeOverButNotHeldOnesOrOurOwn() throws {
+        func reason(_ key: CGKeyCode, repeats: Bool = false, marker: Int64 = 0) throws -> Rejection? {
+            let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: repeats ? 1 : 0)
+            event.setIntegerValueField(.eventSourceUserData, value: marker)
+            return TakeoverDetector.reason(type: .keyDown, event: event, marker: 55)
         }
-        // Single non-autorepeat Esc pauses immediately during a running task.
-        event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
-        XCTAssertFalse(escape(0.5))
-        event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
-        XCTAssertTrue(escape(0.6))
-
-        // While an approval panel is open, single Esc lets Deny handle it; two within 0.6 s take over.
-        XCTAssertFalse(escape(1, confirming: true))
-        event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
-        XCTAssertFalse(escape(1.15, confirming: true))
-        event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
-        XCTAssertFalse(escape(1.7, confirming: true))
-        XCTAssertFalse(escape(1.75, run: 2, confirming: true))
-        XCTAssertTrue(escape(2.1, run: 2, confirming: true))
+        XCTAssertEqual(try reason(53), .takeoverEscape)
+        XCTAssertEqual(try reason(0), .takeoverKey, "typing in an app is taking over too")
+        XCTAssertNil(try reason(53, repeats: true))
+        XCTAssertNil(try reason(0, repeats: true))
+        XCTAssertNil(try reason(0, marker: 55), "what SkySteer types itself is not the user")
+        XCTAssertNil(try reason(53, marker: 55))
     }
 
-    func testMouseMovementDoesNotPauseWhileClicksAndDragsDo() throws {
-        var event = try XCTUnwrap(CGEvent(source: nil))
-        var detector = TakeoverDetector()
-        func pause(_ type: CGEventType, confirming: Bool = false, own: Bool = false) -> Bool {
-            detector.shouldPause(type: type, event: event, marker: 55, now: 1, ticket: 3,
-                                 confirming: confirming, ownClick: own)
-        }
+    func testMovingNeverTakesOverAndOtherMouseInputSaysWhatItWas() throws {
+        let event = try XCTUnwrap(CGEvent(source: nil))
+        func reason(_ type: CGEventType) -> Rejection? { TakeoverDetector.reason(type: type, event: event, marker: 55) }
+        XCTAssertNil(reason(.mouseMoved))
+        XCTAssertEqual(reason(.leftMouseDown), .takeoverClick)
+        XCTAssertEqual(reason(.rightMouseDown), .takeoverClick)
+        XCTAssertEqual(reason(.leftMouseDragged), .takeoverDrag)
+        XCTAssertEqual(reason(.scrollWheel), .takeoverScroll)
+        for type in [CGEventType.leftMouseDown, .leftMouseDragged, .scrollWheel] { XCTAssertTrue(reason(type)?.isPause == true) }
         event.setIntegerValueField(.eventSourceUserData, value: 55)
-        XCTAssertFalse(pause(.leftMouseDown))
-        event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                                      mouseCursorPosition: .zero, mouseButton: .left))
-        event.setIntegerValueField(.mouseEventDeltaX, value: 100)
-        XCTAssertFalse(pause(.mouseMoved, confirming: true))
-        XCTAssertFalse(pause(.mouseMoved))
-        XCTAssertFalse(pause(.mouseMoved))
-        XCTAssertFalse(pause(.leftMouseDown, confirming: true, own: true))
-        XCTAssertTrue(pause(.leftMouseDown, confirming: true))
-        XCTAssertTrue(pause(.leftMouseDown))
-        XCTAssertTrue(pause(.rightMouseDragged))
+        for type in [CGEventType.leftMouseDown, .leftMouseDragged, .scrollWheel] { XCTAssertNil(reason(type)) }
+    }
+
+    func testEverythingTheSinkSendsCarriesItsMark() throws {
+        let sink = EventSink(), point = CGPoint(x: 4, y: 5)
+        let actions: [InputAction] = [.move(point), .click(point, count: 1), .scroll(point, lines: 2), .text("héllo"), .key(KeyChord("return")!)]
+        for event in try actions.flatMap(sink.build) {
+            XCTAssertNil(TakeoverDetector.reason(type: event.type, event: event, marker: sink.marker))
+        }
+        XCTAssertEqual(try sink.build(.move(point)).map(\.type), [.mouseMoved])
     }
 
     @MainActor func testSettingsLinksArePermissionSpecific() {

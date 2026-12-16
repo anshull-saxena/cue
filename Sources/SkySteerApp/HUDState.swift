@@ -4,20 +4,22 @@ import SkySteerCore
 /// What the floating capsule says. Pure value so every transition can be tested without a window.
 struct HUDState: Equatable {
     enum Phase: Equatable {
-        case ready, listening, planning, checking, needsApproval
-        /// The user moved the mouse or keyboard. Stays here until the user resumes or gives a new task.
+        case ready, listening, planning, checking
+        /// The user took over with the mouse or Esc. Stays here until the user resumes or gives a new task.
         case paused
         case blocked, stopped, failed, done
-        /// A rehearsal showed its one step. Nothing was done.
-        case preview
+        /// The model called the task done, but nothing ran for it.
+        case noAction
+        /// Input was sent, but nothing shows whether it worked.
+        case unverified
+        /// The model needs an answer before it goes on.
+        case asking
     }
 
     private(set) var phase: Phase = .ready
     private(set) var detail: String?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
-    /// What this run only previewed, so its end is never shown as done.
-    private var previewed: String?
 
     var title: String {
         switch phase {
@@ -25,31 +27,31 @@ struct HUDState: Equatable {
         case .listening: return "Listening"
         case .planning: return "Planning"
         case .checking: return "Checking"
-        case .needsApproval: return "Needs Approval"
-        case .paused: return "Paused · You're Driving"
+        case .paused: return "Paused · You’re in Control"
         case .blocked: return "Blocked · Re-looking"
         case .stopped: return "Stopped"
         case .failed: return "Failed"
         case .done: return "Done"
-        case .preview: return "Preview"
+        case .noAction: return "No Action Taken"
+        case .unverified: return "Sent · Not Verified"
+        case .asking: return "Question for You"
         }
     }
 
     /// A task is in flight, so Stop has something to stop.
     var isActive: Bool {
-        [.listening, .planning, .checking, .needsApproval, .blocked].contains(phase)
+        [.listening, .planning, .checking, .blocked].contains(phase)
     }
 
-    /// Resume is only ever a user action, and only after the agent has let go.
+    /// Continue is only ever a user action, and only after the agent has let go. A stopped task is over.
     var isResumable: Bool {
-        [.paused, .stopped, .failed].contains(phase)
+        [.paused, .failed, .unverified].contains(phase)
     }
 
     mutating func apply(_ event: LabEvent) {
         if event.run < run { return }
         if event.run > run {
             run = event.run
-            previewed = nil
         } else if phase == .paused {
             // Late events from the run the user took over must not wake it up.
             return
@@ -63,18 +65,10 @@ struct HUDState: Equatable {
             set(.planning, phase == .planning ? detail : nil)
         case .command:
             set(.checking, event.verb.map { "Checking \($0) against the live screen" })
-        case .confirmAsked:
-            set(.needsApproval, "Waiting for your answer")
-        case .confirmed:
-            set(.checking, "Approved. Re-checking the target")
         case .rejected:
             guard let reason = event.reason else { return set(.planning) }
-            if reason == .takeover { return set(.paused, reason.userText) }
+            if reason.isPause { return set(.paused, reason.userText) }
             set(reason.isStale ? .blocked : .planning, reason.userText)
-        case .dryRun:
-            let preview = (event.note ?? "Would \(event.verb ?? "act").") + " Rehearsal shows one step and did not touch your Mac."
-            previewed = preview
-            set(.preview, preview)
         case .posted:
             set(.planning, event.verb.map { "Sent \($0). Looking again" })
         case .waitStarted:
@@ -84,23 +78,30 @@ struct HUDState: Equatable {
         case .stopped:
             switch event.reason {
             case .superseded?: return
-            case .takeover?: set(.paused, Rejection.takeover.userText)
             case .listeningLost?: set(.failed, Rejection.listeningLost.userText)
+            case let reason? where reason.isPause: set(.paused, reason.userText)
             case let reason?: set(.stopped, reason.userText)
             case nil: set(.stopped, event.note)
             }
         case .finished:
-            if let previewed { set(.preview, previewed) } else { set(.done, event.note) }
+            set(.done, event.note)
+        case .finishedWithoutAction:
+            set(.noAction, event.note)
+        case .finishedUnverified:
+            set(.unverified, event.note)
+        case .asked:
+            set(.asking, event.note)
         case .failed:
             // The note of a failed request names its kind, such as a refused key. It is fixed text, never the server's.
-            let kind = event.reason == .modelFailed ? event.note : nil
+            let kind = event.reason == .modelFailed || event.reason == .stuck ? event.note : nil
             set(.failed, kind ?? event.reason?.userText ?? event.note)
         }
     }
 
     /// Voice status arrives outside the run numbering.
     mutating func voice(listening: Bool) {
-        guard phase != .paused, phase != .needsApproval else { return }
+        // What the user has to read or answer stays; Talk shows on its own button.
+        guard ![.paused, .asking, .unverified, .noAction].contains(phase) else { return }
         if listening {
             set(.listening)
         } else if phase == .listening {
@@ -136,7 +137,6 @@ extension Rejection {
         case .secureField: return "Password fields are off limits."
         case .blockedApp: return "This app is off limits."
         case .blockedKey: return "That shortcut is off limits."
-        case .declined: return "Not approved, so the task stopped. Steps already done are kept."
         case .invalid: return "The model sent a command SkySteer could not read."
         case .superseded: return "A newer task replaced this one."
         case .inputFailed: return "macOS did not accept the input."
@@ -148,8 +148,16 @@ extension Rejection {
         case .noProgress: return "No progress after several tries."
         case .timeout: return "Timed out."
         case .cancelled: return "Cancelled."
-        case .takeover: return "You took control with Esc or the mouse. Press Resume when ready."
-        case .listeningLost: return "SkySteer has not seen your mouse or keyboard. Move the mouse or press a key, then send the task again. If that fails, turn Execute off and on."
+        case .typing: return "Paused while you type. Send adds to this task. Continue goes on without changes."
+        case .speechLost: return "SkySteer could not make out what you said. Say it again, or press Continue."
+        case .cancelledByUser: return "You asked to stop. Steps already done are kept."
+        case .stuck: return "The model could not go on."
+        case .takeoverEscape: return "You pressed Esc. Press Continue when ready."
+        case .takeoverKey: return "You typed in another app. Press Continue when ready."
+        case .takeoverClick: return "You clicked the mouse. Press Continue when ready."
+        case .takeoverDrag: return "You dragged the mouse. Press Continue when ready."
+        case .takeoverScroll: return "You scrolled. Press Continue when ready."
+        case .listeningLost: return "SkySteer has not seen your mouse or keyboard. Move the mouse or press a key, then send the task again. If that fails, choose End Session and start Execute again."
         }
     }
 }

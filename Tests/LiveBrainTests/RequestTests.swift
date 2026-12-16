@@ -31,7 +31,7 @@ import SkySteerCore
         let session = URLSession(configuration: configuration), events = Collector()
         StubProtocol.answer = answer
         let brain = LiveBrain(options: LiveOptions(), key: "k", frames: FakeFrames(makeFrame(id: 1)), desktop: FakeDesktop(),
-                              sink: RecordingSink(), log: nil, confirm: { _ in false }, onEvent: { events.add($0) },
+                              sink: RecordingSink(), log: nil, onEvent: { events.add($0) },
                               reader: { try await LiveAPI.read($0, log: $1, session: session, onFirst: $2, onLine: $3) })
         brain.start()
         brain.submit("Open the report")

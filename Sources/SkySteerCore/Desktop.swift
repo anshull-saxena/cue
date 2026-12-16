@@ -59,6 +59,7 @@ public struct Observation: Sendable {
 public enum InputAction: Equatable, Sendable {
     case click(CGPoint, count: Int)
     case rightClick(CGPoint)
+    case move(CGPoint)
     case dragDown(CGPoint), dragMove(CGPoint), dragUp(CGPoint)
     case scroll(CGPoint, lines: Int)
     case key(KeyChord)
@@ -66,7 +67,6 @@ public enum InputAction: Equatable, Sendable {
 }
 
 public protocol InputSink: AnyObject, Sendable {
-    var isDryRun: Bool { get }
     func perform(_ action: InputAction) throws
 }
 
@@ -106,19 +106,5 @@ public struct ModelStream: Sendable {
     public init(events: AsyncThrowingStream<ModelEvent, Error>, cancel: @escaping @Sendable () -> Void) {
         self.events = events
         self.cancel = cancel
-    }
-}
-
-public struct ConfirmRequest: Sendable {
-    public let run: Int
-    public let turn: Int
-    public let reason: String
-    public let summary: String
-
-    public init(run: Int, turn: Int, reason: String, summary: String) {
-        self.run = run
-        self.turn = turn
-        self.reason = reason
-        self.summary = summary
     }
 }

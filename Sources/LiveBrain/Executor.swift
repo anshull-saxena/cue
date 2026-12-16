@@ -9,8 +9,7 @@ public final class LiveGate: @unchecked Sendable {
     private var epoch = 0
     private var lastStop = 0
     private var lastDiscard = 0
-    private var speaking = false
-    private var confirming = false
+    private var speaking = false, working = false
     private var releaseDrag: (@Sendable () throws -> Void)?
 
     public init() {}
@@ -19,7 +18,12 @@ public final class LiveGate: @unchecked Sendable {
     public func isCurrent(_ ticket: Int) -> Bool { lock.withLock { epoch == ticket } }
     /// The user started speaking; nothing posts until the words arrive or the task stops.
     public var isSpeaking: Bool { lock.withLock { speaking } }
-    public var isConfirming: Bool { lock.withLock { confirming } }
+
+    /// A task is open or about to be. Without one, the user's clicks interrupt nothing.
+    public var isWorking: Bool { lock.withLock { working } }
+    func setWorking(_ value: Bool) { lock.withLock { working = value } }
+    /// The mouse button is down on our account.
+    var isHolding: Bool { lock.withLock { releaseDrag != nil } }
 
     /// Voids every older post. Safe from any thread, including the input monitor's.
     /// `stop` also voids words that were spoken before it but are transcribed later.
@@ -47,20 +51,14 @@ public final class LiveGate: @unchecked Sendable {
     }
 
     /// Words from `ticket` were stopped or replaced, so their late transcript means nothing.
-    func isDiscarded(_ ticket: Int) -> Bool { lock.withLock { ticket < max(lastStop, lastDiscard) } }
+    public func isDiscarded(_ ticket: Int) -> Bool { lock.withLock { ticket < max(lastStop, lastDiscard) } }
 
     private func step(held: Bool, stop: Bool) -> Int {
         endDrag()
         epoch += 1
         if stop { lastStop = epoch }
         speaking = held
-        confirming = false
         return epoch
-    }
-
-    func setConfirming(_ value: Bool, run: Int) {
-        // A stale ticket must not clear the approval state of a newer run; advancing already cleared its own.
-        lock.withLock { if run == epoch { confirming = value } }
     }
 
     public func release(run: Int) {
@@ -76,7 +74,7 @@ public final class LiveGate: @unchecked Sendable {
     /// Starts something that is not an input event, such as opening an app, under the same checks as a post.
     func start(run: Int, sink: any InputSink, _ body: () -> Void) throws {
         try lock.withLock {
-            guard epoch == run, !speaking, !confirming else { throw Rejection.superseded }
+            guard epoch == run, !speaking else { throw Rejection.superseded }
             try (sink as? any PreparedInputSink)?.checkListening()
             body()
         }
@@ -94,8 +92,7 @@ public final class LiveGate: @unchecked Sendable {
         default: break
         }
         try lock.withLock {
-            guard epoch == run, !speaking, !confirming else { throw Rejection.superseded }
-            if sink.isDryRun { return try send() }
+            guard epoch == run, !speaking else { throw Rejection.superseded }
             switch action {
             case .dragMove, .dragUp: guard releaseDrag != nil else { throw Rejection.superseded }
             default: guard releaseDrag == nil else { throw Rejection.inputFailed }
@@ -120,25 +117,29 @@ public final class LiveGate: @unchecked Sendable {
     var secureInput: Bool { get }
     /// One of SkySteer's own windows has the keyboard, also while another app stays active.
     var ownsKeyboard: Bool { get }
+    /// Text of this very field, to check what was typed. Nil when it cannot be read, is long, or is a password.
+    func text(of field: ElementRef) -> String?
+    /// Names of the running apps, the one in front first.
+    func apps() -> [String]
     /// Throws a refusal when the app is missing, blocked or did not come to the front. `commit` runs the
     /// launch itself only while the command is still valid.
-    func openApp(_ name: String, dryRun: Bool, commit: (() -> Void) throws -> Void) async throws
+    func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws
 }
 
 public enum Outcome: Equatable, Sendable {
-    case executed(startedAt: Double, finishedAt: Double, confirmed: Bool, changed: Double?)
+    case executed(startedAt: Double, finishedAt: Double, changed: Double?)
     case refused(code: String, message: String, reason: Rejection, changed: Double?)
 
     var forModel: String {
         switch self {
-        case .executed: return "ok"
+        case .executed: return "sent"
         case .refused(_, let message, _, _): return "not done: \(message)"
         }
     }
     var ran: Bool { if case .executed = self { return true } else { return false } }
     var changed: Double? {
         switch self {
-        case .executed(_, _, _, let changed), .refused(_, _, _, let changed): return changed
+        case .executed(_, _, let changed), .refused(_, _, _, let changed): return changed
         }
     }
 }
@@ -153,7 +154,13 @@ struct Refusal: Error {
 extension LiveCommand {
     var isPointer: Bool {
         switch self {
-        case .click, .drag: return true
+        case .click, .drag, .move, .hold, .release: return true
+        default: return false
+        }
+    }
+    var sendsInput: Bool {
+        switch self {
+        case .click, .drag, .scroll, .type, .key, .openApp, .move, .hold, .release: return true
         default: return false
         }
     }
@@ -179,28 +186,47 @@ struct StepContext {
     let gate: LiveGate
     let desktop: LiveDesktop
     let frames: LiveFrameSource
-    var dryRun: Bool { sink.isDryRun }
     /// Throws when the user stopped, took over, or a newer instruction arrived.
     var checkUser: () throws -> Void = {}
     /// False while the sentence behind the command is still being spoken.
     var isInstructionComplete: () -> Bool = { true }
     /// Waits for the end of the sentence. False when its end was never heard.
     var waitForInstruction: () async throws -> Bool = { true }
-    var ask: (ConfirmRequest) async -> Bool = { _ in false }
-    var emit: (LabEvent) -> Void = { _ in }
     var onGuard: (Double) -> Void = { _ in }
-    /// Real input the latest command sent, also when it was refused halfway. Nil in rehearsal.
+    /// Real input the latest command sent, also when it was refused halfway.
     private(set) var posted: (first: Double, count: Int)?
     /// The newest picture from before the latest command, when that is a left click.
     private(set) var beforeClick: LiveFrame?
     private let quick = QuickGuard()
+
+    /// What already shows that the latest command worked, without another look at the screen.
+    enum Evidence: Equatable {
+        case none, confirmed
+        /// A click into a text field proves nothing, and needs no proof of its own once text has arrived there.
+        case focusing
+        /// Text is confirmed when the same field holds it once more than before.
+        case typed(String, in: ElementRef, before: Int)
+    }
+    private(set) var evidence = Evidence.none
+
+    private static func occurrences(of text: String, in field: String) -> Int { field.components(separatedBy: text).count - 1 }
+
+    /// An app takes typed text in a moment after it was posted.
+    func confirm(_ evidence: Evidence) async -> Bool {
+        guard case .typed(let text, let element, let before) = evidence else { return evidence == .confirmed }
+        let deadline = nowMs() + 200
+        while true {
+            if let field = desktop.text(of: element), Self.occurrences(of: text, in: field) > before { return true }
+            guard nowMs() < deadline, (try? await Task.sleep(nanoseconds: 20_000_000)) != nil else { return false }
+        }
+    }
 
     init(sink: any InputSink, gate: LiveGate, desktop: LiveDesktop, frames: LiveFrameSource) {
         (self.sink, self.gate, self.desktop, self.frames) = (sink, gate, desktop, frames)
     }
 
     func perform(_ step: Step, _ context: StepContext) async -> Outcome {
-        (posted, beforeClick) = (nil, nil)
+        (posted, beforeClick, evidence) = (nil, nil, .none)
         do { return try await run(step, context) } catch let refusal as Refusal {
             return .refused(code: refusal.code, message: refusal.message, reason: refusal.reason, changed: refusal.changed)
         } catch let rejection as Rejection {
@@ -228,42 +254,31 @@ struct StepContext {
         if !points.isEmpty, desktop.display() != frame.geometry.display {
             throw Refusal(code: "display_changed", message: "the display changed, use the new image", reason: .displayChanged)
         }
+        // While the button is held the dragged item moves with the pointer, so what is in front there says nothing.
+        let holding = gate.isHolding
+        switch step.command {
+        case .move, .wait: break
+        case .release: if !holding { throw Refusal(code: "not_held", message: "no mouse button is held", reason: .invalid) }
+        default: if holding { throw Refusal(code: "held", message: "the mouse button is held; release it first", reason: .invalid) }
+        }
         var changed: Double?
-        if step.command.isPointer { changed = try guardPoint(step, context) }
+        if step.command.isPointer, !holding { changed = try guardPoint(step, context) }
         try await waitForFocus(step, turn: context.turn)
         let inspected = try inspect(step, points, turn: context.turn)
-        let target = inspected.target
+        let target = inspected.targets.first ?? LiveTarget()
         var fronts = inspected.fronts
-        let reason = LiveRisk.confirmationReason(step, target: target, frontApp: step.command.usesKeyboard
-            ? desktop.frontApp()?.bundleID : inspected.app.flatMap(desktop.bundleID(pid:))) ?? inspected.unverified
-        let needsSentence = reason != nil || LiveRisk.pressesReturn(step.command)
-        // Half a sentence never sends, buys or deletes. New words cancel this wait together with the command.
-        if needsSentence, !isInstructionComplete() {
+        // A plan may start on half a sentence, but nothing is sent to the Mac before its end: what it will turn out to
+        // ask for cannot be told from a command or a label. New words cancel this wait together with the command.
+        if step.command.sendsInput, !isInstructionComplete() {
             guard try await waitForInstruction() else {
                 throw Refusal(code: "half_heard", message: "the end of the sentence was not heard; the user must say it again; do not retry",
                               reason: .cancelled)
             }
-            fronts = try await inspectAgain(step, points, context, expecting: inspected).fronts
-        }
-        var confirmed = false
-        // Rehearsal sends nothing to the Mac, so it previews without asking.
-        if let reason, !dryRun {
-            let summary = step.summary + (target.label.isEmpty ? "" : " on \"\(target.label.prefix(60))\"")
-            emit(LabEvent(.confirmAsked, run: context.run, turn: context.turn, verb: step.verb, note: reason))
-            gate.setConfirming(true, run: context.run)
-            let allowed = await ask(ConfirmRequest(run: context.run, turn: context.turn, reason: reason, summary: summary))
-            gate.setConfirming(false, run: context.run)
-            try user()
-            guard gate.isCurrent(context.run) else { throw Rejection.superseded }
-            guard allowed else { throw Refusal(code: "declined", message: "the user did not confirm; do not retry", reason: .declined) }
-            emit(LabEvent(.confirmed, run: context.run, turn: context.turn, verb: step.verb))
-            // The approval took time: the same app, window and element must still be there, at both ends of a drag.
-            fronts = try await inspectAgain(step, points, context, expecting: inspected).fronts
-            confirmed = true
+            fronts = try inspectAgain(step, points, context, expecting: inspected).fronts
         }
         try user()
         // Something may have opened over the target since the last accessibility query: a menu, alert or popover.
-        if !points.isEmpty {
+        if !points.isEmpty, !holding {
             let now = desktop.windows()
             for (point, before) in zip(points, fronts) where WindowList.hit(at: point, in: now) != before {
                 throw Refusal(code: "window_changed", message: "something new is in front of the target; look at the new image",
@@ -272,20 +287,28 @@ struct StepContext {
         }
         let started = nowMs()
         // What had the keyboard before a click, so typing can tell whether the click moved it.
-        let before = !dryRun && step.command.isPointer ? desktop.focusedElement() : nil
+        let before = step.command.isPointer ? desktop.focusedElement() : nil
         if case .click(_, _, .left) = step.command { beforeClick = frames.latest }
+        var typed: Evidence?
+        if case .type(let text) = step.command, !text.contains(where: { $0.isNewline || $0 == "\t" }), let element = target.element,
+           let field = desktop.text(of: element) {
+            typed = .typed(text, in: element, before: Self.occurrences(of: text, in: field))
+        }
         try await inject(step.command, points, target: target, seen: context.frame, run: context.run)
         if case .wait = step.command {} else { earlyWakes = 0 }
+        if let typed { evidence = typed }
         switch step.command {
-        case .click:
+        case .click(_, _, let kind):
+            if kind == .left, target.isTextInput { evidence = .focusing }
             lastClick = Click(turn: context.turn, target: target, pid: inspected.app, focusBefore: before)
-        case .wait, .scroll, .done: break
+        case .wait, .scroll, .move: break
         // Tab, Return and most shortcuts move the keyboard on purpose; the clicked field no longer says where text goes.
-        case .key(let chord): if !LiveRisk.keepsFocus(chord) { lastClick = nil }
+        case .key(let chord): if !LiveKeys.keepsFocus(chord) { lastClick = nil }
         case .type(let text): if text.contains(where: { $0.isNewline || $0 == "\t" }) { lastClick = nil }
-        case .drag, .openApp: lastClick = nil
+        case .openApp: (lastClick, evidence) = (nil, .confirmed) // it returns only once the app is in front
+        default: lastClick = nil
         }
-        return .executed(startedAt: started, finishedAt: nowMs(), confirmed: confirmed, changed: changed)
+        return .executed(startedAt: started, finishedAt: nowMs(), changed: changed)
     }
 
     private struct Click { let turn: Int, target: LiveTarget, pid: Int32?, focusBefore: ElementRef? }
@@ -296,38 +319,26 @@ struct StepContext {
     /// A new task starts from whatever the user focused in the meantime.
     func forgetClick() { (lastClick, earlyWakes) = (nil, 0) }
 
-    private enum FocusDoubt {
-        /// Not safe to type now; the model has to look first.
-        case refuse(String)
-        /// Possible, but only the user can say it is right.
-        case ask(String)
-    }
-
-    /// Whether the keyboard is where the last click should have put it. Nil when it is, or when no click says otherwise.
-    private func focusDoubt(_ step: Step, focus: LiveTarget, turn: Int) -> FocusDoubt? {
-        guard let last = lastClick, focus.isKnown else { return nil }
+    /// Why the keyboard is not where the last click should have put it. Nil when it is, or when no click says otherwise.
+    private func focusDoubt(_ step: Step, focus: LiveTarget, turn: Int) -> String? {
+        guard let last = lastClick, focus.isKnown, !focus.isRelated(to: last.target) else { return nil }
         let types: Bool
         if case .type = step.command { types = true } else { types = false }
-        let edits = LiveRisk.edits(step.command)
-        guard last.target.isKnown else {
-            // A known focus says nothing about whether it is the field the unreadable click landed on.
-            return edits ? .ask("SkySteer could not read the field that was clicked, so it cannot confirm the text goes there.") : nil
-        }
-        if focus.isRelated(to: last.target) { return nil }
+        let edits = LiveKeys.edits(step.command)
         if last.target.isTextInput {
-            if last.turn == turn { return .refuse("keyboard focus is not on the field that was just clicked; look at the new image") }
-            return edits ? .ask("Keyboard focus is not in the field that was clicked.") : nil
+            return last.turn == turn || edits
+                ? "keyboard focus is not on the field that was clicked; look at the new image and click the field again" : nil
         }
         // A button or icon may open a field. In the same turn that counts only if the click visibly moved the
         // keyboard into a text field; in a later turn the model has seen the screen since the click.
         guard edits, last.turn == turn else { return nil }
         if focus.isTextInput || !types, focus.element != last.focusBefore { return nil }
-        return .refuse("the click did not put the keyboard in a text field; look at the new image before typing")
+        return "the click did not put the keyboard in a text field; look at the new image before typing"
     }
 
     /// Apps move keyboard focus a moment after the click is posted, so typing in the same turn waits briefly for it.
     private func waitForFocus(_ step: Step, turn: Int) async throws {
-        guard !dryRun, step.command.usesKeyboard else { return }
+        guard step.command.usesKeyboard else { return }
         let deadline = nowMs() + 300
         while desktop.ownsKeyboard, nowMs() < deadline {
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -337,32 +348,22 @@ struct StepContext {
         while nowMs() < deadline {
             let focus = desktop.focus()
             if focus.isKnown, desktop.frontApp()?.pid == last.pid ?? focus.pid {
-                guard case .refuse = focusDoubt(step, focus: focus, turn: turn) else { return }
+                if focusDoubt(step, focus: focus, turn: turn) == nil { return }
             }
             try await Task.sleep(nanoseconds: 10_000_000)
             try user()
         }
     }
 
-    /// The approval panel takes a moment to close and give the keyboard back; until then it covers the target.
-    /// Anything that still differs after that is a changed target.
-    private func inspectAgain(_ step: Step, _ points: [CGPoint], _ context: StepContext, expecting first: Inspection) async throws
-        -> Inspection {
-        let deadline = nowMs() + 600
-        while true {
-            var refusal = Refusal(code: "target_changed", message: "the target changed while waiting", reason: .staleTarget)
-            do {
-                let again = try inspect(step, points, turn: context.turn)
-                // Two unreadable targets look alike, so the app has to be the same one too.
-                if again.target == first.target, again.app == first.app, again.unverified == first.unverified {
-                    if step.command.isPointer { _ = try guardPoint(step, context) }
-                    return again
-                }
-            } catch let error as Refusal { refusal = error }
-            guard nowMs() < deadline else { throw refusal }
-            try await Task.sleep(nanoseconds: 20_000_000)
-            try user()
+    /// Waiting for the end of the sentence took time: the same app, window and element must still be there, at both
+    /// ends of a drag.
+    private func inspectAgain(_ step: Step, _ points: [CGPoint], _ context: StepContext, expecting first: Inspection) throws -> Inspection {
+        let again = try inspect(step, points, turn: context.turn)
+        guard again.targets == first.targets, again.app == first.app else {
+            throw Refusal(code: "target_changed", message: "the target changed while waiting", reason: .staleTarget)
         }
+        if step.command.isPointer { _ = try guardPoint(step, context) }
+        return again
     }
 
     /// The quick stale check: newest frame in memory versus the one the model saw, plus the window under the point.
@@ -402,8 +403,8 @@ struct StepContext {
     }
 
     private struct Inspection {
-        var target = LiveTarget()
-        var unverified: String?
+        /// One for each point, or what has the keyboard.
+        var targets: [LiveTarget] = []
         var fronts: [WindowList.Hit] = []
         /// The app the command acts on: the owner of what is under the point, or the app with the keyboard.
         var app: Int32?
@@ -420,13 +421,13 @@ struct StepContext {
         Refusal(code: code, message: message, reason: reason)
     }
 
-    /// Hard lines first, then what is known about the target. Rehearsal accepts targets it cannot read,
-    /// because it posts nothing; Execute treats an unreadable target as unverified, never as safe.
+    /// Hard lines first, then what is known about the target. Nobody is asked about a target that cannot be read,
+    /// so it is refused: it could be a password field or any button.
     private func inspect(_ step: Step, _ points: [CGPoint], turn: Int)
         throws -> Inspection {
         let own = getpid()
         switch step.command {
-        case .click, .drag, .scroll:
+        case .click, .drag, .scroll, .move, .hold, .release:
             let windows = desktop.windows()
             var owners: [Int32?] = []
             for point in points {
@@ -457,20 +458,17 @@ struct StepContext {
                     throw Self.refuse("password", "password entry is active; the user must do this", .secureField)
                 }
                 // A canvas with no accessible label is fine when a real window owns the point.
-                if !dryRun, owner == nil, target.pid == nil {
+                if owner == nil, target.pid == nil {
                     throw Self.refuse("unknown_target", "nothing identifiable is at the target; look at the new image", .unknownTarget)
                 }
             }
             if case .scroll = step.command { return Inspection(fronts: fronts) }
-            var target = targets.first { LiveRisk.label($0.label) } ?? targets[0]
-            if targets.contains(where: { $0.isPassword == true }) { target.isPassword = true }
             // A window that owns the point but whose accessibility query failed is not the same as a canvas the
-            // query read and found unlabeled: the first could be anything, so real input needs approval.
-            let unreadable = !dryRun && targets.contains { !$0.isKnown }
-            return Inspection(
-                target: target,
-                unverified: unreadable ? "SkySteer could not read what is at the target, so it cannot rule out a risky button." : nil,
-                fronts: fronts, app: Self.app(at: fronts[0], target: targets[0]))
+            // query read and found unlabeled: the first could be anything.
+            guard targets.allSatisfy(\.isKnown) else {
+                throw Self.refuse("unknown_target", "SkySteer could not read what is at the target; look at the new image", .unknownTarget)
+            }
+            return Inspection(targets: targets, fronts: fronts, app: Self.app(at: fronts[0], target: targets[0]))
         case .type, .key:
             if case .key(let chord) = step.command, LiveHardLines.isBlocked(chord) {
                 throw Self.refuse("blocked_key", "that shortcut is off limits", .blockedKey)
@@ -482,26 +480,22 @@ struct StepContext {
             if focus.isPassword == true {
                 throw Self.refuse("password", "password entry is active; the user must do this", .secureField)
             }
-            if focus.pid == own || front?.pid == own || (!dryRun && desktop.ownsKeyboard) {
+            if focus.pid == own || front?.pid == own || desktop.ownsKeyboard {
                 throw Self.refuse("own_window", "SkySteer has the keyboard; type into the target app", .ownWindow)
             }
-            if dryRun { return Inspection(target: focus, app: front?.pid) }
             guard let front else { throw Self.refuse("unknown_target", "no app has the keyboard", .unknownTarget) }
             if let pid = focus.pid, pid != front.pid {
                 throw Self.refuse("focus_changed", "keyboard focus is in another app; look at the new image", .focusChanged)
             }
-            var unverified = !focus.isKnown && LiveRisk.edits(step.command)
-                ? "SkySteer cannot read the focused field, so it cannot rule out a password or the wrong field." : nil
+            if !focus.isKnown, LiveKeys.edits(step.command) {
+                throw Self.refuse("unknown_target", "SkySteer cannot read the focused field; click a text field first", .unknownTarget)
+            }
             // Typing right after a click must land in what that click focused, not some other field or app.
             if let pid = lastClick?.pid, pid != front.pid {
                 throw Self.refuse("focus_changed", "another app has the keyboard since the click; look at the new image", .focusChanged)
             }
-            switch focusDoubt(step, focus: focus, turn: turn) {
-            case .refuse(let message): throw Self.refuse("focus_changed", message, .focusChanged)
-            case .ask(let reason): unverified = unverified ?? reason
-            case nil: break
-            }
-            return Inspection(target: focus, unverified: unverified, app: front.pid)
+            if let message = focusDoubt(step, focus: focus, turn: turn) { throw Self.refuse("focus_changed", message, .focusChanged) }
+            return Inspection(targets: [focus], app: front.pid)
         default:
             return Inspection()
         }
@@ -514,7 +508,7 @@ struct StepContext {
             if LiveHardLines.isBlocked(bundleID: name) {
                 throw Refusal(code: "blocked_app", message: "this app is off limits", reason: .blockedApp)
             }
-            try await desktop.openApp(name, dryRun: dryRun) {
+            try await desktop.openApp(name) {
                 try gate.start(run: run, sink: sink, $0)
                 notePost()
             }
@@ -531,19 +525,37 @@ struct StepContext {
             var last = points[0]
             try post(.dragDown(last), run: run)
             defer { gate.release(run: run) } // never leave the button held, even when stopped
-            for step in 1...12 {
-                try await Task.sleep(nanoseconds: 12_000_000)
-                try user()
-                let part = CGFloat(step) / 12
-                last = CGPoint(x: points[0].x + (points[1].x - points[0].x) * part,
-                               y: points[0].y + (points[1].y - points[0].y) * part)
-                try post(step == 12 ? .dragUp(last) : .dragMove(last), run: run)
-            }
+            try await slide(from: last, to: points[1], run: run) { last = $0 }
+            try post(.dragUp(last), run: run)
+        case .hold:
+            try post(.dragDown(points[0]), run: run)
+            heldAt = points[0]
+        case .move:
+            guard gate.isHolding else { return try post(.move(points[0]), run: run) }
+            try await slide(from: heldAt, to: points[0], run: run) { heldAt = $0 }
+        case .release:
+            try await slide(from: heldAt, to: points[0], run: run) { heldAt = $0 }
+            try post(.dragUp(points[0]), run: run)
         case .scroll(_, _, let direction, let amount):
             try post(.scroll(points[0], lines: direction == .down ? amount : -amount), run: run)
         case .key(let chord): try post(.key(chord), run: run)
         case .type(let text): try await type(text, target: target, run: run)
-        case .done: break
+        case .listApps, .inspect, .askUser, .done, .finish, .cancelCurrentTask: break // the brain's own
+        }
+    }
+
+    private var heldAt = CGPoint.zero
+
+    /// Apps follow a drag only when the pointer passes through the points between.
+    private func slide(from start: CGPoint, to end: CGPoint, run: Int, _ at: (CGPoint) -> Void) async throws {
+        guard start != end else { return }
+        for step in 1...12 {
+            try await Task.sleep(nanoseconds: 12_000_000)
+            try user()
+            let part = CGFloat(step) / 12
+            let point = step == 12 ? end : CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
+            try post(.dragMove(point), run: run)
+            at(point)
         }
     }
 
@@ -553,7 +565,6 @@ struct StepContext {
     }
 
     private func notePost() {
-        guard !dryRun else { return }
         posted = (posted?.first ?? nowMs(), (posted?.count ?? 0) + 1)
     }
 
@@ -594,14 +605,14 @@ struct StepContext {
                 guard desktop.frontApp()?.pid == app else {
                     throw Refusal(code: "front_app", message: "another app came to the front while typing", reason: .focusChanged)
                 }
-                if !dryRun, desktop.ownsKeyboard {
+                if desktop.ownsKeyboard {
                     throw Refusal(code: "own_window", message: "SkySteer has the keyboard; type into the target app", reason: .ownWindow)
                 }
                 if desktop.secureInput {
                     throw Refusal(code: "password", message: "password entry is active; the user must do this", reason: .secureField)
                 }
                 // The rest of the text must not follow the keyboard into another field of the same app.
-                if !dryRun, target.isKnown {
+                if target.isKnown {
                     let now = desktop.focusedElement()
                     if let field, field != now {
                         throw Refusal(code: "focus_changed", message: "keyboard focus moved while typing; look at the new image",
@@ -659,7 +670,7 @@ struct StepContext {
     }
     public func bundleID(pid: Int32) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
     /// Every window in its real front-to-back order, so SkySteer's own windows block a click only where they are
-    /// in front. Its click-through layers, such as the ghost preview, never receive a click and are left out.
+    /// in front. Click-through ones, such as tooltips, never receive a click and are left out.
     public func windows() -> [WindowStamp] {
         let clickThrough = (NSApp?.windows ?? []).filter(\.ignoresMouseEvents).map(\.windowNumber)
         return WindowList.clickable(WindowList.snapshot(), clickThrough: Set(clickThrough))
@@ -668,14 +679,20 @@ struct StepContext {
     public var secureInput: Bool { IsSecureEventInputEnabled() }
     public var ownsKeyboard: Bool { (NSApp?.windows ?? []).contains { $0.isVisible && $0.isKeyWindow } }
 
-    public func openApp(_ name: String, dryRun: Bool, commit: (() -> Void) throws -> Void) async throws {
+    public func text(of field: ElementRef) -> String? { secureInput ? nil : LiveAccessibility.text(of: field) }
+    public func apps() -> [String] {
+        let front = NSWorkspace.shared.frontmostApplication
+        let names = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0 != front }.compactMap(\.localizedName)
+        return (front?.localizedName).map { [$0] + names } ?? names
+    }
+
+    public func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws {
         guard let url = Self.findApp(name) else {
             throw Refusal(code: "no_app", message: "no app named \(name.prefix(40))", reason: .unknownTarget)
         }
         if LiveHardLines.isBlocked(bundleID: Bundle(url: url)?.bundleIdentifier) {
             throw Refusal(code: "blocked_app", message: "this app is off limits", reason: .blockedApp)
         }
-        if dryRun { return }
         let (results, result) = AsyncStream<Bool>.makeStream()
         try commit {
             NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in

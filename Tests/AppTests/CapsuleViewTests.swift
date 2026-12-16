@@ -19,40 +19,36 @@ import XCTest
     }
 
     func testDrawsATypedSession() async throws {
-        let backend = FakeBackend(grants: [.screen: true, .accessibility: true, .inputMonitoring: true])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         let first = try draw(model, "1-ready")
         try draw(model, "2-typing", typing: "Click File in the menu bar.")
         try draw(model, "2b-typing-empty", typing: "")
         model.submitTask("Click File in the menu bar.")
         model.receive(LabEvent(.instruction, run: 1, note: "Click File in the menu bar."), generation: model.generation)
         try draw(model, "3-planning")
-        model.receive(LabEvent(.dryRun, run: 1, verb: "click", note: "Would click."), generation: model.generation)
-        model.receive(LabEvent(.finished, run: 1), generation: model.generation)
-        XCTAssertLessThanOrEqual(try draw(model, "4-preview"), first, "no taller between tasks than at the start")
-        model.executeArmed = true
-        try draw(model, "5-execute-question")
-        await model.confirmExecute()
-        try draw(model, "6-execute")
+        model.receive(LabEvent(.finishedWithoutAction, run: 1, note: "No action was taken. The model replied: “Already open”"),
+                      generation: model.generation)
+        XCTAssertLessThanOrEqual(try draw(model, "4-no-action"), first, "no taller between tasks than at the start")
     }
 
     /// Every other state a real task passes through, with the longest fixed reasons.
     func testDrawsEachStateOfExecute() async throws {
-        let backend = FakeBackend(grants: [.screen: true, .accessibility: true, .inputMonitoring: true, .microphone: true])
+        let backend = FakeBackend(grants: .executeAndTalk)
         let model = await connectedModel(backend)
-        await model.startRehearsal()
-        model.executeArmed = true
-        await model.confirmExecute()
+        await model.startExecute()
         model.submitTask("Export this report as a PDF.")
         let states: [(String, LabEvent)] = [
             ("running", LabEvent(.instruction, run: 1, note: "Export this report as a PDF.")),
             ("checking", LabEvent(.command, run: 1, verb: "click")),
             ("blocked", LabEvent(.rejected, run: 1, reason: .ownWindow)),
-            ("approval", LabEvent(.confirmAsked, run: 1)),
-            ("paused", LabEvent(.stopped, run: 1, reason: .takeover)),
+            ("paused", LabEvent(.stopped, run: 1, reason: .takeoverClick)),
             ("failed", LabEvent(.failed, run: 2, reason: .listeningLost)),
             ("done", LabEvent(.finished, run: 3, note: "Saved Report.pdf.")),
+            ("unverified", LabEvent(.finishedUnverified, run: 4, note: "Everything was sent, but the screen does not show whether it worked.")),
+            ("asking", LabEvent(.asked, run: 5, note: "¿Cuál de los dos informes?")),
+            ("stopped", LabEvent(.stopped, run: 6, reason: .cancelledByUser)),
         ]
         for (name, event) in states {
             model.receive(event, generation: model.generation)
@@ -66,8 +62,8 @@ import XCTest
     }
 
     func testReturnSendsAndEscapeClosesTheField() async throws {
-        let model = await connectedModel(FakeBackend(grants: [.screen: true]))
-        await model.startRehearsal()
+        let model = await connectedModel(FakeBackend(grants: .execute))
+        await model.startExecute()
         let hud = HUDController()
         hud.typing = true
         hud.text = "Click File"

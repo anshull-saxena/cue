@@ -6,7 +6,7 @@ import SkySteerCore
 
 @MainActor final class FakeLiveRun: LiveRun {
     var submits: [String] = []
-    var stops: [String] = []
+    var stops = 0
     var voiceStarts = 0
     var voiceStops = 0
     var shutdowns = 0
@@ -17,7 +17,10 @@ import SkySteerCore
     var voiceError: Error?
 
     func submit(_ text: String, sentAt: Double) { submits.append(text) }
-    func stop(_ reason: String) { stops.append(reason) }
+    var pauses = 0, continues = 0
+    func stop() { stops += 1 }
+    func pauseForTyping() { pauses += 1 }
+    func continueTask() { continues += 1 }
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
         voiceStarts += 1
         statuses.append(onStatus)
@@ -26,6 +29,11 @@ import SkySteerCore
     }
     func stopVoice() { voiceStops += 1 }
     func shutdown() async { shutdowns += 1 }
+}
+
+extension [Permission: Bool] {
+    static let execute: Self = [.screen: true, .accessibility: true, .inputMonitoring: true]
+    static let executeAndTalk = execute.merging([.microphone: true]) { $1 }
 }
 
 @MainActor final class FakeBackend: Backend {

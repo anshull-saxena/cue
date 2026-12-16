@@ -5,7 +5,6 @@ import SkySteerCore
 
 /// All posting is synchronous. The same marker identifies every event in this sink's tap.
 public final class EventSink: PreparedInputSink, @unchecked Sendable {
-    public let isDryRun = false
     let marker = Int64.random(in: 1...Int64.max)
     private let lock = NSLock()
     private var monitor: CFMachPort?
@@ -103,6 +102,7 @@ public final class EventSink: PreparedInputSink, @unchecked Sendable {
             events = try [mouse(.leftMouseDown, .left, point, count), mouse(.leftMouseUp, .left, point, count)]
         case .rightClick(let point):
             events = try [mouse(.rightMouseDown, .right, point), mouse(.rightMouseUp, .right, point)]
+        case .move(let point): events = try [mouse(.mouseMoved, .left, point, 0)]
         case .dragDown(let point): events = try [mouse(.leftMouseDown, .left, point)]
         case .dragMove(let point): events = try [mouse(.leftMouseDragged, .left, point)]
         case .dragUp(let point): events = try [mouse(.leftMouseUp, .left, point)]

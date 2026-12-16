@@ -67,28 +67,31 @@ public struct EnergyVAD: Sendable {
     }
 }
 
-/// Local English emergency words. A whole utterance (partial or final) that is only one of these
-/// stops the session at once, without waiting for the model.
-public enum StopWords {
-    public static let phrases: Set<String> = ["stop", "stop now", "stop it", "cancel", "cancel that", "abort", "pause"]
-
-    /// Lowercases, folds punctuation to spaces and collapses whitespace. For stop words only.
-    public static func normalize(_ text: String) -> String {
-        let folded = text.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
-        return String(folded).split(separator: " ").joined(separator: " ")
-    }
-
-    public static func matches(_ text: String) -> Bool { phrases.contains(normalize(text)) }
-}
-
 /// Compares the live transcript a plan started on with a later one. Only spacing, the capital of the first
-/// letter and a closing period or comma may differ; digits, signs and case can change what gets typed.
+/// letter and trailing neutral closing punctuation may differ; digits, signs, accents and `!`/`?` still count.
 public enum Transcript {
     public static func isSame(_ a: String, _ b: String) -> Bool { key(a) == key(b) }
 
     static func key(_ text: String) -> String {
-        var words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        while let last = words.last, ".,\u{2026}".contains(last) { words.removeLast() }
-        return words.prefix(1).lowercased() + words.dropFirst()
+        var scalars = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").unicodeScalars
+        while let last = scalars.last, last.properties.isWhitespace || isTrailingClosingPunctuation(last) {
+            scalars.removeLast()
+        }
+        let trimmed = String(scalars)
+        return trimmed.prefix(1).lowercased() + trimmed.dropFirst()
+    }
+
+    /// True when every NFKC-mapped scalar is neutral closing punctuation (sentence terminal, ellipsis or comma),
+    /// excluding question and exclamation marks because they can change the meaning.
+    private static func isTrailingClosingPunctuation(_ scalar: Unicode.Scalar) -> Bool {
+        let mapped = String(scalar).precomposedStringWithCompatibilityMapping.unicodeScalars
+        guard !mapped.isEmpty else { return false }
+        return mapped.allSatisfy { s in
+            if s == "!" || s == "?" { return false }
+            let name = s.properties.name ?? ""
+            if name.contains("QUESTION") || name.contains("EXCLAMATION") || name.contains("INTERROBANG") { return false }
+            if s.properties.isSentenceTerminal { return true }
+            return s.properties.generalCategory == .otherPunctuation && name.contains("COMMA")
+        }
     }
 }

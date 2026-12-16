@@ -2,9 +2,26 @@ import Foundation
 
 public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
     case staleTarget, windowChanged, focusChanged, streamStalled, displayChanged
-    case outOfBounds, ownWindow, secureField, blockedApp, blockedKey, declined, invalid
+    case outOfBounds, ownWindow, secureField, blockedApp, blockedKey, invalid
     case superseded, inputFailed, partialInput, unknownTarget, unavailable, modelFailed
-    case maxTurns, noProgress, timeout, cancelled, takeover, listeningLost
+    case maxTurns, noProgress, timeout, cancelled, listeningLost
+    /// The user opened the task field while a task was running.
+    case typing
+    /// The user said something, but the words were lost: they may have been a correction, so nothing old goes on by itself.
+    case speechLost
+    /// The user's own words ended the task.
+    case cancelledByUser
+    /// The model cannot go on.
+    case stuck
+    /// The user took over, and with what. Only the kind of input is known here, never where or which key.
+    case takeoverEscape, takeoverKey, takeoverClick, takeoverDrag, takeoverScroll
+
+    public var isTakeover: Bool {
+        [.takeoverEscape, .takeoverKey, .takeoverClick, .takeoverDrag, .takeoverScroll].contains(self)
+    }
+
+    /// The task is only interrupted: it goes on when the user says so.
+    public var isPause: Bool { isTakeover || self == .typing || self == .speechLost }
 
     public var isStale: Bool {
         [.staleTarget, .windowChanged, .focusChanged, .displayChanged].contains(self)
@@ -22,7 +39,6 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
         case .secureField: return "Secure input is active or the target is a password field."
         case .blockedApp: return "This application does not allow automated input."
         case .blockedKey: return "This shortcut is disabled."
-        case .declined: return "Approval was declined."
         case .invalid: return "The command was invalid."
         case .superseded: return "A new instruction replaced this task."
         case .inputFailed: return "The input could not be posted."
@@ -34,7 +50,11 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
         case .noProgress: return "The task made no progress."
         case .timeout: return "The request timed out."
         case .cancelled: return "The task was cancelled."
-        case .takeover: return "Paused for manual control. Resume to plan again."
+        case .takeoverEscape, .takeoverKey, .takeoverClick, .takeoverDrag, .takeoverScroll: return "The user took control of the Mac."
+        case .typing: return "Paused while the user types."
+        case .speechLost: return "The user said something that could not be understood."
+        case .cancelledByUser: return "The user asked to stop."
+        case .stuck: return "The model could not go on."
         case .listeningLost: return "Input monitoring stopped. Check permissions before resuming."
         }
     }
@@ -44,8 +64,14 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
 public struct LabEvent: Sendable {
     public enum Kind: String, Sendable, Codable {
         case instruction, speechStarted, speechEnded, transcriptFinal, preparing
-        case request, firstDelta, command, confirmAsked, confirmed, rejected
-        case posted, dryRun, waitStarted, waitEnded, stopped, finished, failed
+        case request, firstDelta, command, rejected
+        case posted, waitStarted, waitEnded, stopped, finished, failed
+        /// The model called the task done, but no action ran for it.
+        case finishedWithoutAction
+        /// Input was sent, but nothing shows whether it worked.
+        case finishedUnverified
+        /// The model needs an answer. The task waits for the user's next words.
+        case asked
     }
 
     public let kind: Kind

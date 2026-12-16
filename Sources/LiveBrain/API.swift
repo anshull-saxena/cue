@@ -18,10 +18,9 @@ public struct LiveOptions: Sendable {
         if let model, !model.isEmpty { self.model = model }
     }
 
-    /// The chosen speed counts for real input only. A rehearsal always plans the standard way.
-    public init(config: ProviderConfig, execute: Bool) {
+    public init(config: ProviderConfig) {
         self.init(model: config.model)
-        effort = (execute ? config.executeSpeed : .standard).effort
+        effort = config.executeSpeed.effort
     }
 }
 
@@ -37,12 +36,19 @@ enum LiveAPI {
     }()
 
     static func body(options: LiveOptions, history: [[String: Any]], words: [String: Any]?, frame: LiveFrame,
-                     speakerStillTalking: Bool) -> [String: Any] {
+                     speakerStillTalking: Bool, focus: String = "", detail: FrameDetail? = nil) -> [String: Any] {
         let size = frame.geometry.pixels
         let note = speakerStillTalking ? "The speaker may still be talking. Give only commands that are already certain, and do not write done. " : ""
-        let screen: [String: Any] = ["role": "user", "content": [
-            ["type": "input_text", "text": note + "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:"],
-            ["type": "input_image", "image_url": frame.dataURL, "detail": "high"]]]
+        var content: [[String: Any]] = [
+            ["type": "input_text", "text": note + "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:" + focus],
+            ["type": "input_image", "image_url": frame.dataURL, "detail": "high"]]
+        if let detail {
+            let region = detail.region
+            content += [["type": "input_text", "text": "The part \(Int(region.minX)) \(Int(region.minY)) \(Int(region.width)) \(Int(region.height)) "
+                            + "of that screen in full resolution, to read only. Coordinates in commands stay those of the whole screen:"],
+                        ["type": "input_image", "image_url": detail.dataURL, "detail": "high"]]
+        }
+        let screen: [String: Any] = ["role": "user", "content": content]
         var body: [String: Any] = ["model": options.model, "stream": true, "store": false, "instructions": LivePrompt.instructions,
                                    "input": history + [words, screen].compactMap { $0 }, "reasoning": ["effort": options.effort]]
         // Check Model has already found out whether this host takes the tier for this model.

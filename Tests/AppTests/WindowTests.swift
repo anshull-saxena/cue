@@ -45,8 +45,8 @@ import SkySteerCore
         }
     }
 
-    func testSetupLeavesOnlyOnceTheRehearsalRuns() async {
-        let backend = FakeBackend(grants: [.screen: false])
+    func testSetupLeavesOnlyOnceExecuteRuns() async {
+        let backend = FakeBackend()
         let model = AppModel(backend: backend), delegate = makeDelegate(model)
         delegate.showConnect()
         model.draft.key = "test-key"
@@ -57,7 +57,7 @@ import SkySteerCore
         await model.verifyModel()
         await delegate.startFromSetup()
         XCTAssertTrue(model.wasRefused(.screen))
-        backend.grants[.screen] = true
+        backend.grants = .execute
         backend.liveError = Rejection.streamStalled
         await delegate.startFromSetup()
         XCTAssertTrue(model.notice?.hasPrefix("Could not start") == true)
@@ -66,14 +66,13 @@ import SkySteerCore
         backend.liveError = nil
         await delegate.startFromSetup()
         XCTAssertTrue(model.hasLive)
-        XCTAssertFalse(model.execute)
         XCTAssertFalse(model.talking)
         XCTAssertEqual(opened[0].closed, 1)
     }
 
     /// The key changed while the session was opening: that session is gone, so setup is still needed.
     func testSetupStaysWhenTheStartIsOvertaken() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend), delegate = makeDelegate(model)
         delegate.showConnect()
         backend.holdLive = true
@@ -101,7 +100,7 @@ import SkySteerCore
     /// A connected session with its capsule, both off screen.
     private func liveDelegate(_ backend: FakeBackend) async -> (AppModel, AppDelegate, FakePanel) {
         let model = await connectedModel(backend)
-        await model.startRehearsal()
+        await model.startExecute()
         let delegate = makeDelegate(model)
         var panel: FakePanel!
         delegate.hud = HUDPanelController(model: model, connect: { [unowned delegate] in delegate.showConnect() }, makePanel: {
@@ -112,7 +111,7 @@ import SkySteerCore
     }
 
     func testReopenWhenConnectedAndIdleGoesToTheTaskField() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let (model, delegate, panel) = await liveDelegate(backend)
         let generation = model.generation
 
@@ -138,7 +137,7 @@ import SkySteerCore
     }
 
     func testReopenNeverTakesTheKeyboardFromATaskOrTalk() async {
-        let backend = FakeBackend(grants: [.screen: true, .microphone: true])
+        let backend = FakeBackend(grants: .executeAndTalk)
         let (model, delegate, panel) = await liveDelegate(backend)
         for event in [LabEvent(.instruction, run: 1), LabEvent(.command, run: 1), LabEvent(.posted, run: 1),
                       LabEvent(.rejected, run: 1, reason: .staleTarget)] {
@@ -173,14 +172,14 @@ import SkySteerCore
     }
 
     func testReopenShowsSetupOnceTheSessionCannotTakeATask() async {
-        let backend = FakeBackend(grants: [.screen: true])
+        let backend = FakeBackend(grants: .execute)
         let (model, delegate, panel) = await liveDelegate(backend)
         model.captureStopped(generation: model.generation)
         reopen(delegate)
         XCTAssertEqual(opened.map(\.title), ["Connect OpenAI"])
         opened[0].close()
 
-        await model.startRehearsal()
+        await model.startExecute()
         reopen(delegate)
         XCTAssertEqual(opened.count, 1, "a new session takes tasks again")
         XCTAssertTrue(panel.hasKeyboard)
@@ -203,40 +202,12 @@ import SkySteerCore
         XCTAssertEqual(opened[0].fronted, 1, "looking does not bring the window forward")
     }
 
-    func testHistoryOpensOnceAndNeverOverAnOpenQuestion() async {
-        let model = AppModel(backend: FakeBackend(), confirms: ConfirmBroker(frontApp: { nil }))
-        let delegate = makeDelegate(model)
-        let answer = Task { await model.confirms.ask(ConfirmRequest(run: 1, turn: 1, reason: "Sends", summary: "Click Send")) }
-        while model.confirms.current == nil { await Task.yield() }
-        delegate.showHistory()
-        XCTAssertTrue(opened.isEmpty)
-        XCTAssertEqual(activations, 0)
-
-        model.confirms.cancelAll()
-        _ = await answer.value
+    func testHistoryOpensOnce() async {
+        let delegate = makeDelegate(AppModel(backend: FakeBackend()))
         delegate.showHistory()
         delegate.showHistory()
         XCTAssertEqual(opened.map(\.title), ["Task History"])
         XCTAssertEqual(opened[0].fronted, 2)
-    }
-
-    func testReopenLeavesAnOpenQuestionAlone() async {
-        let (model, delegate, panel) = await liveDelegate(FakeBackend(grants: [.screen: true]))
-        let request = ConfirmRequest(run: 1, turn: 1, reason: "Sending cannot be undone.", summary: "Click Send")
-        let answer = Task { await model.confirms.ask(request) }
-        while model.confirms.current == nil { await Task.yield() }
-        let id = model.confirms.current!.id
-
-        reopen(delegate)
-        XCTAssertTrue(opened.isEmpty)
-        XCTAssertFalse(panel.hasKeyboard)
-        XCTAssertEqual(activations, 0)
-        XCTAssertEqual(model.confirms.current?.id, id)
-        XCTAssertEqual(model.confirms.pendingCount, 1)
-
-        model.confirms.answer(id, allow: true)
-        let allowed = await answer.value
-        XCTAssertTrue(allowed)
     }
 }
 

@@ -3,29 +3,21 @@ import XCTest
 import SkySteerCore
 @testable import LiveBrain
 
-/// The hard lines: blocked apps, password fields, shortcut allowlist, approval for risky actions and drags.
+/// The hard lines: blocked apps, password fields, shortcut allowlist. Everything else runs without a question.
 @MainActor final class HardLineTests: XCTestCase {
     private var desktop: FakeDesktop!
     private var sink: RecordingSink!
     private var frames: FakeFrames!
-    private var asked: [ConfirmRequest] = []
-    private var answer = false
 
     override func setUp() async throws {
         desktop = FakeDesktop()
         sink = RecordingSink()
         frames = FakeFrames(makeFrame(id: 1))
-        asked = []
-        answer = false
     }
 
     private func perform(_ line: String, frame: LiveFrame? = nil) async throws -> Outcome {
         let gate = LiveGate()
         let executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
-        executor.ask = { [unowned self] request in
-            self.asked.append(request)
-            return self.answer
-        }
         let context = StepContext(run: gate.ticket, turn: 1, frame: frame ?? makeFrame(id: 1), windows: desktop.windowList)
         return await executor.perform(try Step(line: line), context)
     }
@@ -41,7 +33,6 @@ import SkySteerCore
         let outcome = try await perform("click 100 60")
         XCTAssertTrue(outcome.ran)
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
-        XCTAssertTrue(asked.isEmpty)
     }
 
     func testBlockedAppUnderPointIsRefused() async throws {
@@ -84,53 +75,17 @@ import SkySteerCore
         XCTAssertTrue(sink.actions.isEmpty)
     }
 
-    func testRiskyButtonAsksAndDeclineSendsNothing() async throws {
-        desktop.targets = [known("Send")]
-        do { let got = try await refused("click 100 60"); XCTAssertEqual(got, .declined) }
-        XCTAssertEqual(asked.count, 1)
-        XCTAssertTrue(asked[0].summary.contains("Send"))
-        XCTAssertTrue(sink.actions.isEmpty)
-    }
-
-    func testRiskyButtonPostsAfterApproval() async throws {
-        answer = true
-        let button = known("Delete")
-        desktop.targets = [button, button]
-        let outcome = try await perform("click 100 60")
-        XCTAssertTrue(outcome.ran)
-        XCTAssertEqual(asked.count, 1)
-        XCTAssertEqual(sink.actions.count, 1)
-    }
-
-    func testTargetThatChangesDuringApprovalIsRefused() async throws {
-        answer = true
-        desktop.targets = [known("Delete"), known("Restart Now")]
-        do { let got = try await refused("click 100 60"); XCTAssertEqual(got, .staleTarget) }
-        XCTAssertTrue(sink.actions.isEmpty)
-    }
-
-    func testModelMarkedConfirmAndDragsAlwaysAsk() async throws {
-        _ = try await perform("confirm key return")
-        XCTAssertEqual(asked.count, 1)
-        _ = try await perform("drag 10 10 150 90")
-        XCTAssertEqual(asked.count, 2)
-        XCTAssertTrue(asked[1].reason.contains("drag"))
-        XCTAssertTrue(sink.actions.isEmpty)
-    }
-
-    func testReturnAsksOnlyWithRiskyDefaultButtonOrChatApp() async throws {
-        answer = true
-        _ = try await perform("key return")
-        XCTAssertTrue(asked.isEmpty)
-        desktop.focused = known("Submit", role: "AXTextField")
-        _ = try await perform("key return")
-        XCTAssertEqual(asked.count, 1)
-        desktop.focused = known("", role: "AXTextField")
+    func testSendingDeletingAndDraggingRunDirectly() async throws {
         desktop.front = (42, "com.apple.MobileSMS")
-        _ = try await perform("type hi\\n")
-        XCTAssertEqual(asked.count, 2)
-        _ = try await perform("key cmd+delete")
-        XCTAssertEqual(asked.count, 3)
+        for label in ["Send", "发送", "Eliminar"] {
+            desktop.targets = [known(label)]
+            let outcome = try await perform("click 100 60")
+            XCTAssertTrue(outcome.ran, label)
+        }
+        for line in ["key return", "type hola\\n", "key cmd+delete", "drag 10 10 150 90"] {
+            let outcome = try await perform(line)
+            XCTAssertTrue(outcome.ran, line)
+        }
     }
 
     func testStaleTargetIsRefusedWithoutPosting() async throws {
@@ -157,15 +112,6 @@ import SkySteerCore
         do { let got = try await refused("click 100 60"); XCTAssertEqual(got, .displayChanged) }
     }
 
-    func testRehearsalPreviewsWithoutAsking() async throws {
-        sink = RecordingSink(dryRun: true)
-        desktop.targets = [LiveTarget(label: "Send")]
-        let outcome = try await perform("click 100 60")
-        XCTAssertTrue(outcome.ran)
-        XCTAssertTrue(asked.isEmpty)
-        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
-    }
-
     func testAdvancedGateVoidsPost() async throws {
         let gate = LiveGate()
         let executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
@@ -177,7 +123,6 @@ import SkySteerCore
     }
 
     func testDragAlwaysReleasesTheButton() async throws {
-        answer = true
         let canvas = known("", role: "AXGroup")
         desktop.targets = [canvas, canvas, canvas, canvas]
         let outcome = try await perform("drag 10 10 150 90")
@@ -187,7 +132,6 @@ import SkySteerCore
     }
 
     func testTypingSplitsLinesIntoReturnKeys() async throws {
-        answer = true
         _ = try await perform("type ab\\ncd")
         XCTAssertEqual(sink.actions, [.text("ab"), .key(KeyChord("return")!), .text("cd")])
     }

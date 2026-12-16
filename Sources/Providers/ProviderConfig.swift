@@ -1,7 +1,7 @@
 import Foundation
 
 /// How much the model reasons before each step of an Execute task. Nothing else about the request changes:
-/// not the picture, not the service tier, and not the model check, warm-up or rehearsal.
+/// not the picture, not the service tier, and not the model check or warm-up.
 public enum ExecuteSpeed: Sendable {
     case standard, quick
 

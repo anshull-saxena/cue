@@ -30,8 +30,6 @@ import SwiftUI
 /// Recent tasks, one row each. A row opens to its timeline and the export of that one task.
 struct TraceHistoryView: View {
     @ObservedObject var history: TraceModel
-    /// An open question keeps the keyboard, so nothing here may open a panel meanwhile.
-    @ObservedObject var confirms: ConfirmBroker
     let export: (TraceTask) -> Void
     @State var open: Set<String> = []
 
@@ -45,7 +43,7 @@ struct TraceHistoryView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(history.tasks) { task in
-                            TraceRow(task: task, isOpen: open.contains(task.id), canExport: confirms.current == nil,
+                            TraceRow(task: task, isOpen: open.contains(task.id),
                                      toggle: { if open.remove(task.id) == nil { open.insert(task.id) } }, export: { export(task) })
                             Divider()
                         }
@@ -69,7 +67,6 @@ struct TraceHistoryView: View {
 struct TraceRow: View {
     let task: TraceTask
     let isOpen: Bool
-    let canExport: Bool
     let toggle: () -> Void
     let export: () -> Void
 
@@ -116,7 +113,7 @@ struct TraceRow: View {
                 .font(.caption)
                 .accessibilityElement(children: .combine)
             }
-            Button("Export This Task…", action: export).controlSize(.small).disabled(!canExport).padding(.top, 4)
+            Button("Export This Task…", action: export).controlSize(.small).padding(.top, 4)
         }
         .padding(.leading, 18)
     }
@@ -124,8 +121,8 @@ struct TraceRow: View {
     private var tint: Color {
         switch task.outcome {
         case .failed: return .red
-        case .stopped: return .orange
-        case .finished, .previewed, .running: return .primary
+        case .stopped, .unverified, .asked: return .orange
+        case .finished, .noAction, .previewed, .running: return .primary
         case .replaced, .unknown: return .secondary
         }
     }
@@ -165,6 +162,9 @@ enum TraceText {
     static func outcome(_ task: TraceTask) -> String {
         switch task.outcome {
         case .finished: return "Finished"
+        case .noAction: return "Ended without an action"
+        case .unverified: return "Sent, not verified"
+        case .asked: return "Asked you a question"
         case .previewed: return "Previewed"
         case .running: return "Running"
         case .replaced: return "Replaced by new words"
@@ -175,7 +175,11 @@ enum TraceText {
     }
 
     private static let names = [
-        "takeover": "you took over", "cancelled": "cancelled", "declined": "not approved", "listeningLost": "input monitor lost",
+        "takeover": "you took over", "takeoverEscape": "you pressed Esc", "takeoverKey": "you typed", "takeoverClick": "you clicked",
+        "typing": "you opened the task field", "speechLost": "your words were not understood",
+        "cancelledByUser": "you asked to stop", "stuck": "the model could not go on",
+        "takeoverDrag": "you dragged", "takeoverScroll": "you scrolled",
+        "cancelled": "cancelled", "declined": "not approved", "listeningLost": "input monitor lost",
         "superseded": "replaced by a newer task", "modelFailed": "request failed", "maxTurns": "too many turns",
         "invalid": "unreadable command", "streamStalled": "no screen picture",
         "unauthorized": "API key rejected (401)", "forbidden": "key not allowed (403)", "model_not_found": "model not found (404)",
@@ -237,6 +241,8 @@ enum TraceText {
             case "no_command": add(event, "Reply had nothing to do: \(reason)")
             case "approval_asked": add(event, "Asked for your approval")
             case "approval_answered": add(event, event.flag("allowed") == true ? "You allowed it" : "Not approved")
+            case "checking_result": add(event, "Checking the result on a new picture")
+            case "looked_closer": add(event, "Looked at a part of the screen closely")
             case "task_ended": add(event, outcome(task))
             case "task_stopped" where task.isOlderLog, "done_without_action" where task.isOlderLog: add(event, outcome(task))
             default: break

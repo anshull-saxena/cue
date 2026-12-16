@@ -1,0 +1,419 @@
+import CoreGraphics
+import XCTest
+import SkySteerCore
+@testable import LiveBrain
+
+/// Who is in control and what counts as done. The model is scripted: these tests show what it is told and what happens
+/// with its answer, not whether a real model understands the words.
+@MainActor final class ControlTests: XCTestCase {
+    private final class Server: @unchecked Sendable {
+        private let lock = NSLock()
+        private var bodies: [[String: Any]] = []
+        func add(_ request: URLRequest) -> Int {
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            return lock.withLock { bodies.append(body); return bodies.count }
+        }
+        var count: Int { lock.withLock { bodies.count } }
+        func content(_ index: Int) -> [[String: Any]] { lock.withLock { bodies[index]["input"] as? [[String: Any]] ?? [] } }
+        func text(_ index: Int) -> String { content(index).compactMap { $0["content"] as? String }.joined(separator: "\n") }
+        func pictures(_ index: Int) -> [String] {
+            (content(index).last?["content"] as? [[String: Any]] ?? []).compactMap { $0["image_url"] as? String }
+        }
+    }
+
+    /// Checks of the screen stop, as when the capture has stalled.
+    private final class Stalling: LiveFrameSource, @unchecked Sendable {
+        let latest: LiveFrame? = makeFrame(id: 1)
+        private let at = nowMs()
+        var checkedAt: Double { at }
+    }
+
+    private static let calm = [UInt8](repeating: 100, count: 2560)
+    private let server = Server(), events = Collector(), sink = RecordingSink(), desktop = FakeDesktop()
+    private let frames = FakeFrames(makeFrame(id: 1, signature: calm))
+
+    private func start(_ replies: [[String]], frames source: LiveFrameSource? = nil, log: LiveRunLog? = nil,
+                       before: @escaping @Sendable (Int) async throws -> Void = { _ in }) -> LiveBrain {
+        let (server, events) = (server, events)
+        var options = LiveOptions()
+        options.settle = 20
+        let brain = LiveBrain(options: options, key: "k", frames: source ?? frames, desktop: desktop, sink: sink, log: log,
+                              onEvent: { events.add($0) }, reader: { request, _, first, line in
+            let call = server.add(request)
+            first()
+            try await before(call)
+            for text in call <= replies.count ? replies[call - 1] : ["done"] { line(text) }
+        })
+        brain.start()
+        return brain
+    }
+
+    private var ends: [LabEvent] {
+        events.events.filter { [.finished, .finishedWithoutAction, .finishedUnverified, .asked, .failed, .stopped].contains($0.kind) }
+    }
+    private func ended(_ brain: LiveBrain, _ count: Int = 1, line: UInt = #line) async {
+        let ok = await waitUntil { self.ends.count >= count && !brain.isTaskOpen }
+        XCTAssertTrue(ok, line: line)
+    }
+
+    // MARK: The user's words
+
+    func testWordsInAnyLanguageReachTheRequestUnchanged() async {
+        for words in ["取消訂單，然後寫「你好」。", "¿Puedes cancelar la reunión del señor Núñez?", "para Juan escribe hola", "type stop", "停"] {
+            let brain = start([]), before = server.count
+            brain.submit(words)
+            _ = await waitUntil { self.server.count > before }
+            XCTAssertTrue(server.text(before).hasSuffix("Instruction: " + words), words)
+            XCTAssertTrue(sink.actions.isEmpty)
+            brain.shutdown()
+        }
+    }
+
+    func testCancelEndsTheTaskDropsTheRestAndTheSessionGoesOn() async {
+        let brain = start([["wait 2000", "click 20 20"], ["cancel_current_task", "click 100 60"], ["click 40 20"], ["done"]])
+        brain.submit("打开报告")
+        _ = await waitUntil { self.events.kinds().contains(.command) }
+        brain.submit("算了，不用了")
+        await ended(brain)
+        XCTAssertTrue(server.text(1).contains("New words from the user: 算了，不用了"))
+        XCTAssertEqual(ends.map(\.reason), [.cancelledByUser])
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertFalse(brain.canContinue, "a cancelled task is over")
+
+        brain.submit("Abre Notas")
+        await ended(brain, 2)
+        XCTAssertEqual(ends.last?.kind, .finished)
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    func testClickingACancelButtonIsOrdinaryWork() async {
+        let brain = start([["click 100 60"], ["done"]])
+        brain.submit("Cancela el pedido")
+        await ended(brain)
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(ends.map(\.kind), [.finished])
+    }
+
+    func testALateCancelNeverEndsTheNewerTask() async {
+        // The cancel was written for the first words and arrives after the second ones.
+        let brain = start([["cancel_current_task"], ["click 20 20"], ["done"]], before: { if $0 == 1 { try? await Task.sleep(nanoseconds: 150_000_000) } })
+        brain.submit("Stop that")
+        _ = await waitUntil { self.server.count == 1 }
+        brain.submit("No, open the report")
+        await ended(brain)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(ends.map(\.kind), [.finished])
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    func testHalfASentenceCanPlanButNeitherActsNorCancels() async {
+        for reply in ["click 100 60", "cancel_current_task"] {
+            for corrected in [false, true] {
+                let before = ends.count, acted = sink.actions.count
+                let other = Server(), events = events
+                let live = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: sink, log: nil,
+                                     onEvent: { events.add($0) }, reader: { request, _, first, line in
+                    let call = other.add(request)
+                    first()
+                    line(call == 1 ? reply : call == 2 && corrected ? "click 20 20" : "done")
+                })
+                live.start()
+                let ticket = live.gate.advance()
+                live.hear(text: "Para", utterance: ticket, final: false, ticket: ticket)
+                _ = await waitUntil { other.count == 1 }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                XCTAssertEqual(sink.actions.count, acted, reply)
+                XCTAssertEqual(ends.count, before, reply)
+                if corrected {
+                    live.hear(text: "Para Juan escribe hola", utterance: ticket, final: true, ticket: live.gate.advance())
+                } else { live.confirmSpeech(ticket: ticket) }
+                await ended(live, before + 1)
+                if corrected {
+                    XCTAssertEqual(ends.last?.kind, .finished, reply)
+                    XCTAssertEqual(sink.actions.last, .click(CGPoint(x: 20, y: 20), count: 1))
+                    XCTAssertEqual(sink.actions.count, acted + 1, "only what was planned for the whole sentence")
+                } else {
+                    XCTAssertEqual(ends.last?.kind, reply == "click 100 60" ? .finished : .stopped, reply)
+                }
+                live.shutdown()
+            }
+        }
+    }
+
+    // MARK: Taking over and going on
+
+    func testContinueSeesTheNewScreenAndWhatWasSentAndRepeatsNothing() async {
+        let brain = start([["type hello", "wait 3000", "key return"], ["done"]])
+        brain.submit("Write hello and send it")
+        _ = await waitUntil { self.sink.actions.count == 1 && self.events.kinds().filter { $0 == .command }.count == 2 }
+        brain.stopTask(.takeoverKey)
+        await ended(brain)
+        XCTAssertEqual(ends.map(\.reason), [.takeoverKey])
+        XCTAssertTrue(brain.canContinue)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(server.count, 1, "nothing goes on by itself")
+
+        // The user changed the text meanwhile.
+        let changed = LiveFrame(id: 9, jpeg: Data([1, 2, 3]), geometry: frames.latest!.geometry, capturedAt: nowMs(), signature: Self.calm,
+                                pixels: frames.latest!.pixels, width: 200, height: 120)
+        frames.latest = changed
+        brain.continueTask()
+        await ended(brain, 2)
+        XCTAssertEqual(server.pictures(1), [changed.dataURL])
+        let told = server.text(1)
+        XCTAssertTrue(told.contains("Instruction: Write hello and send it"))
+        XCTAssertTrue(told.contains("Sent to the Mac: #1 type."), told)
+        XCTAssertTrue(told.contains("The user gives control back"))
+        XCTAssertFalse(told.contains("New words from the user: Write hello"))
+        XCTAssertEqual(sink.actions, [.text("hello")], "neither typed again nor the old Return sent")
+        XCTAssertEqual(ends.last?.kind, .finished)
+    }
+
+    func testTextInterruptedHalfwayIsRememberedAsPartlySent() async {
+        let brain = start([["type " + String(repeating: "word ", count: 100)], ["done"]])
+        brain.submit("Write it")
+        _ = await waitUntil { self.sink.actions.count > 2 }
+        brain.stopTask(.takeoverClick)
+        await ended(brain)
+        brain.continueTask()
+        await ended(brain, 2)
+        XCTAssertTrue(server.text(1).contains("#1 type (partly)"), server.text(1))
+        XCTAssertFalse(server.text(1).contains("Not done: #1"))
+    }
+
+    func testOnlyAWaitBeforeThePauseIsNoWorkDone() async {
+        let brain = start([["wait 20", "wait 3000"], ["done"]])
+        brain.submit("Wait for it")
+        _ = await waitUntil { self.events.kinds().filter { $0 == .command }.count == 2 }
+        brain.stopTask(.takeoverScroll)
+        await ended(brain)
+        brain.continueTask()
+        await ended(brain, 2)
+        XCTAssertTrue(server.text(1).contains("Sent to the Mac: nothing."))
+        XCTAssertEqual(ends.last?.kind, .finishedWithoutAction)
+    }
+
+    func testStopIsFinalAlsoForAPausedTask() async {
+        let brain = start([["type " + String(repeating: "word ", count: 100)]])
+        brain.submit("Write it")
+        _ = await waitUntil { self.sink.actions.count > 2 }
+        brain.stopTask(.takeoverClick)
+        brain.stopTask(.cancelled)
+        _ = await waitUntil { !brain.isTaskOpen }
+        XCTAssertFalse(brain.canContinue)
+        let sent = sink.actions.count
+        brain.continueTask()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(server.count, 1)
+        XCTAssertEqual(sink.actions.count, sent)
+    }
+
+    func testWordsAfterAPauseComeWithWhatWasAlreadyDone() async {
+        let brain = start([["click 20 20", "wait 3000"], ["done"], ["done"]])
+        brain.submit("Export the report")
+        _ = await waitUntil { self.events.kinds().filter { $0 == .command }.count == 2 }
+        brain.stopTask(.typing)
+        await ended(brain)
+        brain.submit("as a PDF")
+        await ended(brain, 2)
+        XCTAssertTrue(server.text(1).contains("Sent to the Mac: #1 click."))
+        XCTAssertTrue(server.text(1).contains("New words from the user: as a PDF"))
+        XCTAssertFalse(brain.canContinue)
+        brain.submit("Open Notes")
+        await ended(brain, 3)
+        XCTAssertEqual(server.text(server.count - 1).components(separatedBy: "was interrupted").count, 2, "told once")
+    }
+
+    func testALostConnectionCanBeContinuedButNeverGoesOnByItself() async {
+        let brain = start([["click 20 20"], [], ["done"]], before: { if $0 == 2 { throw URLError(.networkConnectionLost) } })
+        brain.submit("Open it")
+        await ended(brain)
+        XCTAssertEqual(ends.map(\.kind), [.failed])
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(server.count, 2)
+        brain.continueTask()
+        await ended(brain, 2)
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(ends.last?.kind, .finished)
+    }
+
+    func testAHeldButtonIsReleasedAtTheEndOfTheReplyAndOnTakeover() async {
+        let brain = start([["hold 20 20"], ["done"], ["hold 20 20", "wait 3000"]])
+        brain.submit("Press it")
+        await ended(brain)
+        XCTAssertEqual(sink.actions, [.dragDown(CGPoint(x: 20, y: 20)), .dragUp(CGPoint(x: 20, y: 20))])
+        brain.submit("Again")
+        _ = await waitUntil { self.sink.actions.count == 3 }
+        brain.stopTask(.takeoverDrag)
+        XCTAssertEqual(sink.actions.last, .dragUp(CGPoint(x: 20, y: 20)), "at once")
+    }
+
+    // MARK: What counts as done
+
+    func testDoneRightAfterACommandIsCheckedOnceOnANewPicture() async {
+        let brain = start([["click 20 20", "click 40 20", "done"], ["done Saved"]])
+        brain.submit("Save it")
+        await ended(brain)
+        XCTAssertEqual(server.count, 2, "one look for the task, not one for each click")
+        XCTAssertTrue(server.text(1).contains("#1 click: sent\n#2 click: sent"))
+        XCTAssertTrue(server.text(1).contains("You wrote done before the result could be seen."))
+        XCTAssertEqual(ends.last?.kind, .finished)
+        XCTAssertEqual(ends.last?.note, "Saved")
+    }
+
+    func testNothingIsSentAgainWhileTheResultIsChecked() async {
+        let brain = start([["type hello", "done"], ["type hello", "done"], ["type hello"], ["done"]])
+        brain.submit("Send hello")
+        await ended(brain)
+        XCTAssertEqual(server.count, 2)
+        XCTAssertEqual(sink.actions, [.text("hello")])
+        XCTAssertEqual(ends.last?.kind, .finishedUnverified)
+        XCTAssertTrue(brain.canContinue)
+        // New words are a new reason to act.
+        brain.submit("Once more, please")
+        await ended(brain, 2)
+        XCTAssertEqual(sink.actions, [.text("hello"), .text("hello")])
+        XCTAssertEqual(ends.last?.kind, .finished)
+    }
+
+    func testCheckingMayLookCloserButNotForever() async {
+        let brain = start([["click 20 20", "done"], ["inspect"], ["done Saved"], ["click 20 20", "done"]] + Array(repeating: ["inspect"], count: 10))
+        brain.submit("Save it")
+        await ended(brain)
+        XCTAssertEqual(ends.last?.kind, .finished)
+        XCTAssertEqual(server.count, 3)
+        brain.submit("Save it again")
+        await ended(brain, 2)
+        XCTAssertEqual(ends.last?.kind, .finishedUnverified)
+        XCTAssertEqual(server.count, 7)
+        XCTAssertEqual(sink.actions.count, 2)
+    }
+
+    func testAResultThatCannotBeSeenIsNotShownAsDone() async {
+        let brain = start([["click 20 20", "done"], ["finish unverified no sign of it"]])
+        brain.submit("Send it")
+        await ended(brain)
+        XCTAssertEqual(ends.last?.kind, .finishedUnverified)
+        XCTAssertTrue(ends.last?.note?.contains("no sign of it") == true)
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    func testAStalledCaptureNeverVerifiesAnything() async {
+        for replies in [[["click 20 20", "done"]], [["click 20 20"], ["done"]]] as [[[String]]] {
+            let before = ends.count, calls = server.count
+            let brain = start(Array(repeating: [], count: calls) + replies, frames: Stalling())
+            brain.submit("Send it")
+            await ended(brain, before + 1)
+            XCTAssertEqual(ends.last?.kind, .finishedUnverified, "\(replies)")
+            brain.shutdown()
+        }
+    }
+
+    func testTextFoundInItsOwnFieldNeedsNoOtherLook() async {
+        let field = known("", role: "AXTextField"), other = known("", role: "AXTextField")
+        for (arrives, expected) in [(field, 1), (other, 2)] {
+            let before = ends.count, calls = server.count, typed = sink.actions.count
+            desktop.focused = field
+            desktop.texts = [field.element!: "", other.element!: ""]
+            let brain = start(Array(repeating: [], count: calls) + [["type hola", "done"], ["done"]])
+            brain.submit("Escribe hola")
+            _ = await waitUntil { self.sink.actions.count > typed }
+            desktop.texts[arrives.element!] = "hola"
+            desktop.focused = arrives
+            await ended(brain, before + 1)
+            XCTAssertEqual(server.count - calls, expected, "the same text in another field proves nothing")
+            XCTAssertEqual(ends.last?.kind, .finished)
+            brain.shutdown()
+        }
+    }
+
+    func testDoneWithoutAnyActionSaysSo() async {
+        let brain = start([["done Already open"], ["wait 1", "done"]])
+        brain.submit("Open the report")
+        await ended(brain)
+        XCTAssertEqual(ends.last?.kind, .finishedWithoutAction)
+        XCTAssertEqual(ends.last?.note, "No action was taken. The model replied: “Already open”")
+        XCTAssertEqual(server.count, 1, "and nothing is tried again")
+        brain.submit("Wait")
+        await ended(brain, 2)
+        XCTAssertEqual(ends.last?.kind, .finishedWithoutAction)
+    }
+
+    func testAQuestionWaitsForTheAnswerAndStuckSaysWhy() async {
+        let brain = start([["click 20 20"], ["ask_user ¿Cuál?", "click 40 20"], ["finish stuck no button"]])
+        brain.submit("Ábrelo")
+        await ended(brain)
+        XCTAssertEqual(ends.last?.kind, .asked)
+        XCTAssertEqual(ends.last?.note, "¿Cuál?")
+        XCTAssertEqual(sink.actions.count, 1)
+        brain.submit("El segundo")
+        await ended(brain, 2)
+        XCTAssertTrue(server.text(2).contains("You asked the user: ¿Cuál?"))
+        XCTAssertTrue(server.text(2).contains("New words from the user: El segundo"))
+        XCTAssertEqual(ends.last?.reason, .stuck)
+        XCTAssertEqual(ends.last?.note, "no button")
+    }
+
+    // MARK: Looking
+
+    func testAppsAndInspectEndTheReplyAndAnswerInTheNext() async {
+        let brain = start([["list_apps", "click 20 20"], ["inspect", "click 20 20"], ["done"]])
+        brain.submit("What is open?")
+        await ended(brain)
+        XCTAssertTrue(server.text(1).contains("list_apps: Editor, Notes"))
+        XCTAssertTrue(server.text(2).contains("inspect: see the new image"))
+        XCTAssertTrue(sink.actions.isEmpty)
+        let screen = server.content(0).last?["content"] as? [[String: Any]]
+        XCTAssertTrue((screen?.first?["text"] as? String)?.contains("In front: com.example.editor. Keyboard focus: AXTextField.") == true)
+    }
+
+    func testAnAnimationCancelsARequestOnceAndANewWindowAlways() async {
+        func moving(_ level: UInt8, cells: Range<Int>) -> [UInt8] { Self.calm.enumerated().map { cells.contains($0) ? level : $1 } }
+        let brain = start([], before: { _ in try await Task.sleep(nanoseconds: 450_000_000) })
+        brain.submit("Read it")
+        _ = await waitUntil { self.server.count == 1 }
+        // A video in the corner of the app: every new frame differs from the one the model saw.
+        let video = Task { @MainActor in
+            for id in 2..<200 {
+                frames.latest = makeFrame(id: id, signature: moving(id % 2 == 0 ? 200 : 20, cells: 0..<30))
+                try await Task.sleep(nanoseconds: 60_000_000)
+            }
+        }
+        await ended(brain)
+        XCTAssertEqual(server.count, 2)
+        video.cancel()
+
+        brain.submit("Read it again")
+        _ = await waitUntil { self.server.count == 3 }
+        desktop.windowList.insert(WindowStamp(id: 77, pid: 90, bounds: CGRect(x: 0, y: 0, width: 50, height: 50), isOwn: false, layer: 8), at: 0)
+        frames.latest = makeFrame(id: 300, signature: moving(250, cells: 100..<140))
+        await ended(brain, 2)
+        XCTAssertEqual(server.count, 4)
+    }
+
+    func testALongTaskSendsASummaryInsteadOfEverything() async {
+        let brain = start(Array(repeating: ["key down"], count: 26) + [["done"]])
+        brain.submit("Go down")
+        await ended(brain)
+        let last = server.content(server.count - 1)
+        XCTAssertLessThanOrEqual(last.count, 42)
+        XCTAssertTrue(server.text(server.count - 1).contains("Instruction: Go down"))
+        XCTAssertEqual(sink.actions.count, 26)
+    }
+
+    func testTheLogNamesStatesAndNothingElse() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("control-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let log = try LiveRunLog(folder: folder)
+        let brain = start([["type secreto", "wait 3000"], ["ask_user ¿Qué secreto?"]], log: log)
+        brain.submit("Escribe secreto")
+        _ = await waitUntil { self.events.kinds().filter { $0 == .command }.count == 2 }
+        brain.stopTask(.takeoverKey)
+        await ended(brain)
+        brain.continueTask()
+        await ended(brain, 2)
+        let text = try String(contentsOfFile: log.path, encoding: .utf8)
+        for word in [#""reason":"takeoverKey""#, #""state":"sent""#, #""outcome":"asked""#, "task_continued"] { XCTAssertTrue(text.contains(word), word) }
+        XCTAssertFalse(text.contains("secreto"))
+    }
+}

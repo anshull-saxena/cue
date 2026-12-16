@@ -24,7 +24,7 @@ import SkySteerCore
         events = EventList()
         let (model, events, socket) = (self.model!, self.events!, self.socket!)
         brain = LiveBrain(options: LiveOptions(), key: "k", frames: StillScreen(), desktop: PlainDesktop(), sink: sink, log: nil,
-                          confirm: { _ in false }, onEvent: { events.add($0) },
+                          onEvent: { events.add($0) },
                           reader: { request, _, first, line in try await model.reply(to: request, first: first, line: line) })
         brain.start()
         let brain = self.brain!
@@ -59,27 +59,29 @@ import SkySteerCore
         audio.feed(loud: false, chunks: 5)
     }
 
-    func testActsAtAShortPauseAndAnEqualFinalRedoesNothing() async {
+    func testPlansAtAShortPauseAndActsOnAnEqualFinalWithoutPlanningAgain() async {
         model.script = [["click 100 60"], ["done"]]
         await sayWithShortPause("a", "Open the report")
-        await until { self.sink.actions.count == 1 }
+        await until { self.events.kinds.contains(.command) }
         XCTAssertEqual(model.calls, 1)
+        XCTAssertTrue(sink.actions.isEmpty)
         audio.feed(loud: false, chunks: 1)
         final("a", "Open the report.")
+        await until { self.sink.actions.count == 1 }
         await until { self.events.kinds.contains(.finished) }
         XCTAssertEqual(sink.actions.count, 1)
         XCTAssertFalse(events.kinds.contains(.instruction), "the same words are not a new instruction")
     }
 
     func testChangedDigitInTheFinalIsACorrection() async {
-        model.script = [["type ALPHA-42"], ["done"]]
+        model.script = [["type ALPHA-42"], ["type ALPHA-43"], ["done"]]
         await sayWithShortPause("a", "Type ALPHA-42")
-        await until { self.sink.actions.count == 1 }
+        await until { self.events.kinds.contains(.command) }
         audio.feed(loud: false, chunks: 1)
         final("a", "Type ALPHA-43")
         await until { self.events.kinds.contains(.finished) }
+        XCTAssertEqual(sink.actions, [.text("ALPHA-43")], "the first reading is never typed")
         XCTAssertTrue(model.lastInput.contains("The speaker went on. The whole instruction is now: Type ALPHA-43"))
-        XCTAssertTrue(model.lastInput.contains("type: ok"), "the model is told what already ran")
     }
 
     func testSpeakingOnVoidsTheOldPlanBeforeItsNextAction() async {
@@ -127,14 +129,14 @@ import SkySteerCore
         model.script = [["wait 400", "click 100 60"]]
         await sayWithShortPause("a", "Open the report")
         await until { self.events.kinds.contains(.command) }
-        bridge.stop(Rejection.takeover.rawValue)
+        bridge.stop(Rejection.takeoverClick.rawValue)
         audio.feed(loud: false, chunks: 1)
         final("a", "Open the report from Friday")
         try? await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertTrue(sink.actions.isEmpty)
         XCTAssertFalse(brain.isTaskOpen)
         XCTAssertEqual(model.calls, 1)
-        XCTAssertTrue(events.all.filter { $0.kind == .stopped }.allSatisfy { $0.reason == .takeover })
+        XCTAssertTrue(events.all.filter { $0.kind == .stopped }.allSatisfy { $0.reason == .takeoverClick })
     }
 
     func testTwoSentencesInARowAreBothHeard() async {
@@ -149,7 +151,7 @@ import SkySteerCore
         XCTAssertEqual(model.calls, 0, "nothing runs while the second sentence is being said")
         audio.feed(loud: false, chunks: 6)
         final("b", "Then save it")
-        await until { self.events.kinds.contains(.finished) }
+        await until { self.events.kinds.contains(.finishedWithoutAction) }
         XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
         XCTAssertTrue(model.lastInput.contains("New words from the user: Then save it"))
     }
@@ -163,13 +165,41 @@ import SkySteerCore
         await until { self.brain.gate.ticket == 2 }
         final("a", "Open the report")
         await until { self.brain.isTaskOpen }
-        bridge.setHearing(false)
         let typed = brain.holdForTyping()
         brain.hearEarlier(text: "Then delete it", utterance: 2, ticket: 2)
         let next = brain.gate.advance(from: typed)
         brain.hear(text: "Open Notes", utterance: nil, final: true, ticket: next)
-        await until { self.events.kinds.contains(.finished) }
+        await until { self.events.kinds.contains(.finishedWithoutAction) }
         XCTAssertEqual(model.lastInput, "Instruction: Open Notes")
+    }
+
+    /// Typed words replace a sentence that is still being said. Whatever its end turns out to be changes nothing.
+    func testTheLateEndOfAReplacedSentenceDoesNotTouchTheTypedTask() async {
+        for ending in ["Open the report", ""] {
+            model.script = Array(repeating: ["done"], count: model.calls) + [["wait 200", "click 100 60"], ["done"]]
+            let before = sink.actions.count, finals = events.kinds.filter { $0 == .finished }.count, ticket = brain.gate.ticket
+            audio.feed(loud: true, chunks: 4)
+            await until { self.brain.gate.ticket > ticket }
+            let typed = brain.holdForTyping()
+            brain.hear(text: "Open Notes", utterance: nil, final: true, ticket: brain.gate.advance(from: typed))
+            audio.feed(loud: false, chunks: 6)
+            final("late\(ending.count)", ending)
+            await until { self.events.kinds.filter { $0 == .finished }.count == finals + 1 }
+            XCTAssertEqual(sink.actions.count, before + 1)
+            XCTAssertFalse(events.kinds.contains(.stopped))
+            XCTAssertFalse(model.lastInput.contains("Open the report"))
+        }
+    }
+
+    func testTheUsersClicksDoNotSwallowWordsWhileNothingRuns() async {
+        model.script = [["done"]]
+        audio.feed(loud: true, chunks: 4)
+        await until { self.brain.gate.ticket == 1 }
+        bridge.stop(Rejection.takeoverClick.rawValue)
+        audio.feed(loud: false, chunks: 6)
+        final("a", "Open the report")
+        await until { self.model.calls == 1 }
+        XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
     }
 
     func testLosingTheMonitorWhileIdleIsReported() async {
@@ -248,7 +278,6 @@ final class ScriptedModel: @unchecked Sendable {
 }
 
 final class ListSink: InputSink, @unchecked Sendable {
-    let isDryRun = false
     private let lock = NSLock()
     private var list: [InputAction] = []
     var actions: [InputAction] { lock.withLock { list } }
@@ -281,5 +310,7 @@ final class StillScreen: LiveFrameSource, @unchecked Sendable {
     func windows() -> [WindowStamp] { [WindowStamp(id: 1, pid: 42, bounds: display(), isOwn: false)] }
     var secureInput: Bool { false }
     var ownsKeyboard: Bool { false }
-    func openApp(_ name: String, dryRun: Bool, commit: (() -> Void) throws -> Void) async throws {}
+    func text(of field: ElementRef) -> String? { nil }
+    func apps() -> [String] { [] }
+    func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws {}
 }

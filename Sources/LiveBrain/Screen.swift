@@ -38,9 +38,11 @@ public struct LiveFrame: Sendable {
     public let pixels: [UInt8]
     public let width: Int
     public let height: Int
+    /// The capture this image was scaled down from. Nil for frames that never had one, such as `SyntheticScreen`.
+    let original: OriginalBuffer?
 
     public init(id: Int, jpeg: Data, geometry: LiveGeometry, capturedAt: Double, signature: [UInt8] = [],
-                pixels: [UInt8] = [], width: Int = 0, height: Int = 0) {
+                pixels: [UInt8] = [], width: Int = 0, height: Int = 0, original: OriginalBuffer? = nil) {
         self.id = id
         self.jpeg = jpeg
         self.geometry = geometry
@@ -49,12 +51,16 @@ public struct LiveFrame: Sendable {
         self.pixels = pixels
         self.width = width
         self.height = height
+        self.original = original
     }
 
     public var dataURL: String { "data:image/jpeg;base64," + jpeg.base64EncodedString() }
 
-    public func changedCells(since old: LiveFrame) -> Int {
-        zip(signature, old.signature).reduce(0) { $0 + (abs(Int($1.0) - Int($1.1)) > 12 ? 1 : 0) }
+    public func changedCells(since old: LiveFrame) -> Int { changes(since: old).count }
+
+    /// Indices into the thumbnail.
+    func changes(since old: LiveFrame) -> [Int] {
+        zip(signature, old.signature).enumerated().compactMap { abs(Int($1.0) - Int($1.1)) > 12 ? $0 : nil }
     }
 
     /// Six cells is about one small button. A blinking caret or the menu bar clock stays below it.
@@ -154,8 +160,8 @@ struct FocusReturn {
     }
 }
 
-/// Main display at up to 30 frames a second, so the result of a click is seen soon after it is drawn. Long edge 1280,
-/// without the pointer or SkySteer's own windows.
+/// Main display at up to 30 frames a second, so the result of a click is seen soon after it is drawn. Captured at native
+/// size and scaled to a long edge of 1280, without the pointer or SkySteer's own windows.
 public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var newest: LiveFrame?
@@ -163,7 +169,8 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
     private var nextID = 0
     private var stream: SCStream?
     private var geometry = LiveGeometry(display: .zero, pixels: .zero)
-    private let context = CIContext()
+    private let scaler = FrameScaler()
+    private let originals = OriginalStore()
     private let onFailure: @Sendable () -> Void
 
     public init(onFailure: @escaping @Sendable () -> Void) { self.onFailure = onFailure }
@@ -177,15 +184,18 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
             throw Rejection.displayChanged
         }
         geometry = LiveGeometry(display: CGDisplayBounds(display.displayID), longEdge: longEdge)
+        let own = content.applications.filter { $0.processID == getpid() }
+        let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
         let configuration = SCStreamConfiguration()
-        configuration.width = Int(geometry.pixels.width)
-        configuration.height = Int(geometry.pixels.height)
+        let native = Self.nativeSize(points: geometry.display.size, scale: CGFloat(filter.pointPixelScale))
+        configuration.width = Int(native.width)
+        configuration.height = Int(native.height)
+        configuration.captureResolution = .best
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: fps)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = false // otherwise every pointer move counts as a changed screen
-        configuration.queueDepth = 3
-        let own = content.applications.filter { $0.processID == getpid() }
-        let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+        // The stream draws into this many buffers: those we hold, the one being scaled, and two for it to go on with.
+        configuration.queueDepth = OriginalStore.limit + 3
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "skysteer.live.screen", qos: .userInteractive))
@@ -201,6 +211,7 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
             defer { stream = nil; newest = nil }
             return stream
         }
+        originals.releaseAll()
         try? await old?.stopCapture()
     }
 
@@ -213,27 +224,25 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
         guard status == .complete, let buffer = sample.imageBuffer else { return }
         let shown = (info[.displayTime] as? UInt64).map { AVAudioTime.seconds(forHostTime: $0) * 1000 } ?? nowMs()
         let captured = min(shown, nowMs())
-        guard let jpeg = context.jpegRepresentation(
-            of: CIImage(cvImageBuffer: buffer), colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.7]) else { return }
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
-        let stride = CVPixelBufferGetBytesPerRow(buffer)
-        guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return }
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        pixels.withUnsafeMutableBytes { target in
-            for row in 0..<height {
-                memcpy(target.baseAddress! + row * width * 4, base + row * stride, width * 4)
-            }
-        }
-        let signature = Signature.of(bgra: base, width: width, height: height, stride: stride)
+        accept(buffer, geometry: geometry, capturedAt: captured, from: stream)
+    }
+
+    /// Pixels of the display's own picture. Points times scale also holds for scaled modes, where macOS draws at 2x
+    /// and then fits the result to the panel: that larger drawing is what gets captured.
+    static func nativeSize(points: CGSize, scale: CGFloat) -> CGSize {
+        let scale = max(1, scale)
+        return CGSize(width: (points.width * scale).rounded(), height: (points.height * scale).rounded())
+    }
+
+    /// Makes `buffer` the newest frame, unless `source` is no longer the running stream. Tests have no stream: nil.
+    func accept(_ buffer: CVPixelBuffer, geometry: LiveGeometry, capturedAt: Double, from source: SCStream?) {
+        let next = lock.withLock { stream === source ? nextID + 1 : nil }
+        guard let next, let frame = scaler.frame(id: next, from: buffer, geometry: geometry, capturedAt: capturedAt) else { return }
+        // `newest` is replaced first, so a frame nobody else refers to gives its original back before any are counted.
         lock.withLock {
-            guard self.stream === stream else { return }
-            nextID += 1
-            newest = LiveFrame(id: nextID, jpeg: jpeg, geometry: geometry, capturedAt: captured, signature: signature,
-                               pixels: pixels, width: width, height: height)
-            checked = captured
+            guard stream === source else { return }
+            (nextID, newest, checked) = (next, frame, capturedAt)
+            if let original = frame.original { originals.add(original) }
         }
     }
 

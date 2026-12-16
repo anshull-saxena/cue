@@ -17,7 +17,7 @@ import SkySteerCore
     private func brain(_ replies: [[String]], sink: any InputSink, log: LiveRunLog, events: Collector, error: Error? = nil) -> LiveBrain {
         let calls = Counter()
         let brain = LiveBrain(options: LiveOptions(), key: "k", frames: FakeFrames(makeFrame(id: 1)), desktop: FakeDesktop(), sink: sink,
-                              log: log, confirm: { _ in false }, onEvent: { events.add($0) }, reader: { _, log, first, line in
+                              log: log, onEvent: { events.add($0) }, reader: { _, log, first, line in
             let call = calls.next()
             log?.write("request_sent")
             if let error { throw error }
@@ -38,21 +38,21 @@ import SkySteerCore
 
     func testTasksKeepTheirOwnLinesTimesAndEnds() async throws {
         let log = try LiveRunLog(folder: folder), events = Collector()
-        let brain = brain([["click 20 20", "click 40 20", "done"], ["wait 3000", "click 60 20"], ["done"]], sink: RecordingSink(), log: log, events: events)
+        let brain = brain([["click 20 20", "click 40 20"], ["done"], ["wait 3000", "click 60 20"], ["done"]], sink: RecordingSink(), log: log, events: events)
         // The warm-up belongs to no task.
         log.write("prime_done", ["first_output_ms": 900])
         let sentAt = nowMs() - 150
         brain.hear(text: "Open it", utterance: nil, final: true, sent: Sent(at: sentAt, waitMs: 150, focusReady: true))
-        _ = await waitUntil { !brain.isTaskOpen && events.kinds().contains(.finished) }
+        _ = await waitUntil { !brain.isTaskOpen && events.saidDone() }
         brain.submit("Wait for it")
         _ = await waitUntil { events.kinds().filter { $0 == .command }.count == 3 }
         XCTAssertEqual(TraceHistory.load(folder: folder).first?.outcome, .running)
-        brain.stopTask(.takeover)
+        brain.stopTask(.takeoverClick)
         _ = await waitUntil { !brain.isTaskOpen }
 
         let tasks = TraceHistory.load(folder: folder)
         XCTAssertEqual(tasks.map(\.outcome), [.stopped, .finished])
-        XCTAssertEqual(tasks[0].reason, "takeover")
+        XCTAssertEqual(tasks[0].reason, "takeoverClick")
         XCTAssertEqual(tasks[0].actionMs, [])
         let first = tasks[1]
         XCTAssertEqual(first.mode, .execute)
@@ -62,31 +62,36 @@ import SkySteerCore
         XCTAssertGreaterThan(try XCTUnwrap(first.durationMs), first.actionMs[1])
         XCTAssertLessThan(abs(first.startedAt.timeIntervalSinceNow), 10)
         XCTAssertFalse(tasks.flatMap(\.events).contains { $0.name == "prime_done" })
-        XCTAssertEqual(tasks.map { $0.events.filter { $0.name == "request_sent" }.count }, [1, 1])
+        XCTAssertEqual(tasks.map { $0.events.filter { $0.name == "request_sent" }.count }, [1, 2])
     }
 
-    func testPreviewFailureAndDroppedSendAreToldApart() async throws {
+    func testFailureAndDroppedSendAreToldApart() async throws {
         let events = Collector(), log = try LiveRunLog(folder: folder)
-        let rehearsal = brain([["click 20 20"]], sink: RecordingSink(dryRun: true), log: log, events: events)
-        rehearsal.submit("Open it")
-        _ = await waitUntil { !rehearsal.isTaskOpen && events.kinds().contains(.finished) }
-        let failing = brain([], sink: RecordingSink(), log: log, events: events, error: URLError(.notConnectedToInternet))
-        rehearsal.logDropped(Sent(at: nowMs(), waitMs: 20, focusReady: false), .cancelled)
-        XCTAssertEqual(Set(TraceHistory.load(folder: folder).map(\.outcome)), [.previewed, .stopped])
-        let preview = try XCTUnwrap(TraceHistory.load(folder: folder).first { $0.outcome == .previewed })
-        XCTAssertEqual(preview.mode, .rehearsal)
-        XCTAssertEqual(preview.previewCount, 1)
-        XCTAssertNil(preview.firstActionMs, "a preview is no real input")
-
-        try FileManager.default.removeItem(atPath: log.path)
-        failing.shutdown()
-        let other = try LiveRunLog(folder: folder)
-        let offline = brain([], sink: RecordingSink(), log: other, events: events, error: URLError(.notConnectedToInternet))
+        let offline = brain([], sink: RecordingSink(), log: log, events: events, error: URLError(.notConnectedToInternet))
+        offline.logDropped(Sent(at: nowMs(), waitMs: 20, focusReady: false), .cancelled)
         offline.submit("Open it")
         _ = await waitUntil { events.kinds().contains(.failed) }
-        let failed = try XCTUnwrap(TraceHistory.load(folder: folder).first)
-        XCTAssertEqual(failed.outcome, .failed)
-        XCTAssertEqual(failed.failure, "network")
+        let tasks = TraceHistory.load(folder: folder)
+        XCTAssertEqual(Set(tasks.map(\.outcome)), [.failed, .stopped])
+        XCTAssertEqual(tasks.first { $0.outcome == .failed }?.failure, "network")
+        XCTAssertTrue(tasks.allSatisfy { $0.mode == .execute })
+    }
+
+    /// Logs of versions that could preview and ask for approval are still read.
+    func testPreviewsAndApprovalsOfOlderVersionsAreStillRead() throws {
+        try write("20261201-101500-live-12.jsonl", [
+            #"{"event":"task_started","t_ms":1000,"sent_ms":1000,"wall_ms":1800000000000,"dry_run":true,"task":1}"#,
+            #"{"event":"approval_asked","t_ms":1050,"task":1}"#, #"{"event":"approval_answered","t_ms":1060,"allowed":true,"task":1}"#,
+            #"{"event":"command_executed","t_ms":1100,"name":"click","dry_run":true,"confirmed":false,"task":1}"#,
+            #"{"event":"task_ended","t_ms":1200,"outcome":"previewed","reason":"declined","task":1}"#,
+        ])
+        let task = try XCTUnwrap(TraceHistory.load(folder: folder).first)
+        XCTAssertEqual(task.mode, .rehearsal)
+        XCTAssertEqual(task.outcome, .previewed)
+        XCTAssertEqual(task.reason, "declined")
+        XCTAssertEqual(task.previewCount, 1)
+        XCTAssertNil(task.firstActionMs)
+        XCTAssertEqual(task.events.count, 5)
     }
 
     func testInputOfACommandStoppedHalfwayCountsAsInput() async throws {
@@ -94,7 +99,7 @@ import SkySteerCore
         let brain = brain([["type " + String(repeating: "word ", count: 200)]], sink: sink, log: log, events: events)
         brain.submit("Write it")
         _ = await waitUntil { sink.actions.count > 2 }
-        brain.stopTask(.takeover)
+        brain.stopTask(.takeoverClick)
         _ = await waitUntil { !brain.isTaskOpen }
         let task = try XCTUnwrap(TraceHistory.load(folder: folder).first)
         XCTAssertEqual(task.actionMs.count, 1)
@@ -106,16 +111,16 @@ import SkySteerCore
         let events = Collector(), log = try LiveRunLog(folder: folder), sink = RecordingSink()
         let brain = brain([["done"]], sink: sink, log: log, events: events)
         brain.submit("Open it")
-        _ = await waitUntil { !brain.isTaskOpen && events.kinds().contains(.finished) }
+        _ = await waitUntil { !brain.isTaskOpen && events.saidDone() }
         let sentence = brain.gate.advance()
         brain.holdForSpeech(ticket: brain.gate.advance())
         brain.hearEarlier(text: "Open the report", utterance: sentence, ticket: sentence)
         XCTAssertTrue(brain.isTaskOpen)
-        brain.stopTask(.takeover)
+        brain.stopTask(.takeoverClick)
         _ = await waitUntil { !brain.isTaskOpen }
         let tasks = TraceHistory.load(folder: folder)
-        XCTAssertEqual(tasks.map(\.outcome), [.stopped, .finished])
-        XCTAssertEqual(tasks.first?.reason, "takeover")
+        XCTAssertEqual(tasks.map(\.outcome), [.stopped, .noAction])
+        XCTAssertEqual(tasks.first?.reason, "takeoverClick")
         XCTAssertEqual(tasks.first?.events.filter { $0.name == "task_ended" }.count, 1)
         XCTAssertEqual(sink.actions, [])
     }

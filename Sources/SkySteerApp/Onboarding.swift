@@ -2,20 +2,21 @@ import Providers
 import SwiftUI
 
 /// First screen and Settings in one. Nothing is requested until the user chooses it, and the two things that
-/// send data, checking the model and rehearsing, each say what they send next to their own button.
+/// send data, checking the model and Execute, each say what they do next to their own button.
 struct ConnectView: View {
     @ObservedObject var model: AppModel
     let start: () -> Void
     @FocusState private var keyFocused: Bool
-    /// Nil until the user opens or closes the list; until then it opens when one of its permissions was refused.
-    @State private var optionalAccess: Bool?
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Form {
                 // First, because macOS may want SkySteer reopened, which clears a pasted key.
-                Section { row(.screen, step: mark(1)) }
+                Section {
+                    title("Mac access", mark(1))
+                    ForEach(Permission.required) { row($0) }
+                }
                 Section {
                     HStack {
                         title("OpenAI", mark(2))
@@ -37,14 +38,14 @@ struct ConnectView: View {
                              + "opening the task field or turning on Talk may send another.")
                         fact("dollarsign.circle", "Requests may cost money.")
                     }
-                    DisclosureGroup("Model: \(model.draft.model)" + (model.draft.executeSpeed == .quick ? " · Quick Execute" : "")) {
+                    DisclosureGroup("Model: \(model.draft.model)" + (model.draft.executeSpeed == .quick ? " · Quick" : "")) {
                         ModelOptions(model: model)
                     }
                 }
                 Section {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            title("Rehearsal", mark(3))
+                            title("Execute", mark(3))
                             Spacer()
                             if model.starting { ProgressView().controlSize(.small) }
                             if model.mode != .idle { Button("End Session", action: model.endSession) }
@@ -53,24 +54,14 @@ struct ConnectView: View {
                         if let notice = model.notice {
                             Text(notice).font(.callout).fixedSize(horizontal: false, vertical: true)
                         }
-                        // Right after the start the notice says the same.
-                        if model.notice != AppModel.rehearsalNotice {
-                            fact("display", "Captures your main display. Each task sends screenshots, your words and recent results to "
-                                 + "\(ProviderDraft.host), which may cost money.")
-                            fact("eye", "Previews one step without clicking or typing.")
-                        }
+                        fact("cursorarrow.click.2", "Really controls this Mac: it clicks, types, drags and opens apps without asking before "
+                             + "each step. A step can send, delete or buy something.")
+                        fact("hand.raised", "Stay nearby. Press Esc, click, drag or scroll to take over.")
+                        fact("display", "Captures your main display. Each task sends screenshots, your words and recent results to "
+                             + "\(ProviderDraft.host), which may cost money.")
                     }
                 }
-                Section {
-                    DisclosureGroup(isExpanded: optionalExpanded) {
-                        ForEach(Permission.allCases.filter { $0 != .screen }) { row($0) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("For Execute and Talk")
-                            caption("Off by default. Execute sends real clicks and keys. Talk uploads what you say.")
-                        }
-                    }
-                }
+                Section { row(.microphone) }
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
@@ -91,7 +82,7 @@ struct ConnectView: View {
             BrandMark()
             VStack(alignment: .leading, spacing: 2) {
                 Text("SkySteer").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Text("Give your Mac a task. Start with a preview.")
+                Text("Say or type a task. SkySteer does it on your Mac.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -102,9 +93,7 @@ struct ConnectView: View {
 
     /// Where the user is: what is done, the one thing to do next, and what comes after.
     private func mark(_ step: Int) -> StepMark.State {
-        let done = [model.permissions[.screen] == true, model.vision == .passed, model.hasLive]
-        // Execute is running, not a rehearsal.
-        if step == 3, model.execute { return .later(step) }
+        let done = [model.hasRequiredAccess, model.vision == .passed, model.hasLive]
         if done[step - 1] { return .done }
         return done.firstIndex(of: false) == step - 1 ? .next(step) : .later(step)
     }
@@ -119,7 +108,7 @@ struct ConnectView: View {
         .accessibilityValue(state.spoken)
     }
 
-    /// Return checks the model at any time. macOS paints such a button blue, so while Screen Recording is still to be
+    /// Return checks the model at any time. macOS paints such a button blue, so while Mac access is still to be
     /// allowed it wears a plain style: checking first is possible, but a restart would lose the key and the check.
     @ViewBuilder private var checkButton: some View {
         let button = Button("Check Model") { Task { await model.verifyModel() } }
@@ -128,9 +117,9 @@ struct ConnectView: View {
         if mark(1).isNext { button.buttonStyle(CapsuleButtonStyle()) } else { button }
     }
 
-    /// Blue only when it is the next step. Never the default button: Return alone must not start sharing the screen.
+    /// Blue only when it is the next step. Never the default button: Return alone must not start real input.
     @ViewBuilder private var startButton: some View {
-        let button = Button("Start Rehearsal", action: start).disabled(model.vision != .passed || model.starting)
+        let button = Button("Start Execute", action: start).disabled(!model.canStart)
         if mark(3).isNext { button.buttonStyle(.borderedProminent) } else { button }
     }
 
@@ -146,13 +135,8 @@ struct ConnectView: View {
         model.draft.key.isEmpty && model.draft.resolvedKey(environment: model.environment) != nil
     }
 
-    private var optionalExpanded: Binding<Bool> {
-        Binding(get: { optionalAccess ?? Permission.allCases.contains { $0 != .screen && model.wasRefused($0) } },
-                set: { optionalAccess = $0 })
-    }
-
-    private func row(_ permission: Permission, step: StepMark.State? = nil) -> some View {
-        PermissionRow(permission: permission, step: step, granted: model.permissions[permission], refused: model.wasRefused(permission),
+    private func row(_ permission: Permission) -> some View {
+        PermissionRow(permission: permission, isNext: permission == Permission.required.first { model.permissions[$0] != true }, granted: model.permissions[permission], refused: model.wasRefused(permission),
                       ask: { Task { await model.check(permission, request: true) } },
                       open: { model.openSettings(for: permission) })
     }
@@ -179,7 +163,7 @@ struct ConnectView: View {
     }
 }
 
-/// What is behind the folded model line: its name, and how long it may reason in Execute.
+/// What is behind the folded model line: its name, and how long it may reason.
 struct ModelOptions: View {
     @ObservedObject var model: AppModel
 
@@ -241,8 +225,8 @@ struct StepMark: View {
 /// System Settings.
 struct PermissionRow: View {
     let permission: Permission
-    /// Set for the one that is a step of its own.
-    var step: StepMark.State?
+    /// The one to allow now.
+    var isNext = false
     let granted: Bool?
     let refused: Bool
     let ask: () -> Void
@@ -250,30 +234,18 @@ struct PermissionRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            if let step { StepMark(state: step) } else {
-                Image(systemName: granted == true ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(granted == true ? Color.green : Color.secondary)
-                    .accessibilityHidden(true)
+            Image(systemName: granted == true ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(granted == true ? Color.green : Color.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(permission.title)
+                explanation
             }
-            if let step {
-                // Read out like the titles of the other steps.
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(permission.title).font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityValue(step.spoken)
-                    explanation
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(permission.title)
-                    explanation
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(granted == true ? "Allowed" : granted == false ? "Not allowed" : "Not checked")
-            }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(granted == true ? "Allowed" : granted == false ? "Not allowed" : "Not checked")
             Spacer()
             if granted != true {
-                if step?.isNext == true { button.buttonStyle(.borderedProminent) } else { button }
+                if isNext { button.buttonStyle(.borderedProminent) } else { button }
             }
         }
     }

@@ -32,7 +32,7 @@ import SkySteerCore
     private func start(_ reply: @escaping @Sendable (Int, (String) -> Void, Server) async throws -> Void) -> LiveBrain {
         let (server, events) = (server, events)
         let brain = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: FakeDesktop(), sink: sink, log: nil,
-                              confirm: { _ in false }, onEvent: { events.add($0) }, reader: { request, _, first, line in
+                              onEvent: { events.add($0) }, reader: { request, _, first, line in
             let call = server.add(request)
             first()
             try await reply(call, line, server)
@@ -50,7 +50,7 @@ import SkySteerCore
         try? await Task.sleep(nanoseconds: 30_000_000)
         // Ends the wait and starts the next request at once, while the watcher of the first is still around.
         frames.latest = makeFrame(id: 2, signature: Self.changed)
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(server.inputs.count, 2)
         XCTAssertEqual(server.cancelled, [])
     }
@@ -65,7 +65,7 @@ import SkySteerCore
         brain.submit("Fill in the form")
         _ = await waitUntil { self.sink.actions.count > 3 }
         frames.latest = makeFrame(id: 2, signature: Self.changed)
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(server.cancelled, [1])
         XCTAssertFalse(sink.actions.contains { if case .click = $0 { return true } else { return false } })
     }
@@ -82,10 +82,10 @@ import SkySteerCore
         try? await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(server.inputs.count, 1, "nothing is sent again by itself")
         brain.submit("Go on")
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(sink.actions.count, 1)
         XCTAssertTrue(server.inputs[1].contains("click 100 60"))
-        XCTAssertTrue(server.inputs[1].contains("click: ok"))
+        XCTAssertTrue(server.inputs[1].contains("click: sent"))
         XCTAssertTrue(server.inputs[1].contains("connection was lost"))
     }
 
@@ -98,8 +98,8 @@ import SkySteerCore
         brain.submit("Open the report")
         _ = await waitUntil { self.sink.actions.count == 1 }
         brain.submit("No, the other one")
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
-        XCTAssertTrue(server.inputs[1].contains("click: ok"))
+        _ = await waitUntil { self.events.saidDone() }
+        XCTAssertTrue(server.inputs[1].contains("click: sent"))
         XCTAssertTrue(server.inputs[1].contains("New words from the user: No, the other one"))
     }
 
@@ -111,9 +111,9 @@ import SkySteerCore
         let ticket = brain.gate.advance(stop: true)
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(server.inputs.count, 1)
-        brain.stopTask(.takeover, advance: false, ticket: ticket)
+        brain.stopTask(.takeoverClick, advance: false, ticket: ticket)
         _ = await waitUntil { !brain.isTaskOpen }
-        XCTAssertEqual(events.events.last?.reason, .takeover)
+        XCTAssertEqual(events.events.last?.reason, .takeoverClick)
         XCTAssertEqual(server.inputs.count, 1)
     }
 
@@ -126,19 +126,19 @@ import SkySteerCore
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(server.inputs.count, 1)
         brain.hear(text: "And close it", utterance: ticket, final: true, ticket: brain.gate.advance())
-        _ = await waitUntil { self.events.kinds().contains(.finished) }
+        _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(server.inputs.count, 2)
     }
 
     func testALateStopLeavesNewerWordsAloneButALostMonitorNeverWaits() async {
-        for reason in [Rejection.takeover, .listeningLost] {
+        for reason in [Rejection.takeoverClick, .listeningLost] {
             let brain = start { call, line, server in try await server.hold(call, ms: 200); line("done") }
             let before = events.events.count
             let stop = brain.gate.advance(stop: true)
             brain.submit("Open the report")
             brain.stopTask(reason, advance: false, ticket: stop)
-            _ = await waitUntil { self.events.events.dropFirst(before).contains { [.finished, .stopped].contains($0.kind) } }
-            XCTAssertEqual(events.events.last?.kind, reason == .takeover ? .finished : .stopped)
+            _ = await waitUntil { self.events.events.dropFirst(before).contains { [.finishedWithoutAction, .stopped].contains($0.kind) } }
+            XCTAssertEqual(events.events.last?.kind, reason == .takeoverClick ? .finishedWithoutAction : .stopped)
             brain.shutdown()
         }
     }

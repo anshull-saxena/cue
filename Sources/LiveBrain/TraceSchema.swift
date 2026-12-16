@@ -10,31 +10,36 @@ enum TraceSchema {
         "request_sent", "first_output", "response_done", "request_failed", "stream_cancelled",
         "request_accepted", "request_uploaded", "request_retried", "transport_fallback", "socket_opened",
         "command_ready", "command_executed", "command_refused", "line_rejected", "no_command",
+        // Only in logs of versions that asked for approval.
         "approval_asked", "approval_answered",
+        "task_continued", "checking_result", "looked_closer",
     ]
 
     /// Moments on the monotonic clock. An export gives them relative to the start of the task.
     static let moments: Set<String> = ["t_ms", "sent_ms", "frame_ms", "ready_ms", "started_ms", "partial_ms", "posted_ms"]
     static let amounts: Set<String> = [
         "wait_ms", "connect_ms", "encode_ms", "body_bytes", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
-        "input_tokens", "cached_tokens", "output_tokens", "line", "lines", "streak",
+        "input_tokens", "cached_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak",
     ]
     /// Needed to sort lines into tasks. Never exported.
     static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]
     static let flags: Set<String> = ["stale", "confirmed", "dry_run", "focus_ready", "allowed", "woke_early", "typed",
                                      "reused", "chained"]
 
-    static let outcomes: Set<String> = ["finished", "previewed", "failed", "stopped", "replaced"]
+    static let outcomes: Set<String> = ["finished", "no_action", "unverified", "asked", "previewed", "failed", "stopped", "replaced"]
     static let failures: Set<String> = [
         "missing_key", "invalid_config", "unauthorized", "forbidden", "model_not_found", "bad_request", "rate_limited",
         "quota_exceeded", "server_error", "http_status", "redirect_refused", "timeout", "cancelled", "network", "stream_ended",
         "invalid_response", "refused", "image_encoding",
     ]
     static let reasons = Set(Rejection.allCases.map(\.rawValue)).union(CommandError.codes).union([
+        // Older logs say only that the user took over, not how.
+        "takeover",
         // Why a command was refused.
         "blocked_app", "blocked_key", "cancelled", "declined", "display_changed", "focus_changed", "front_app", "half_heard",
         "no_app", "not_in_front", "open_failed", "outside", "own_window", "password", "speaking", "stale", "stopped",
         "target_changed", "unknown_target", "window_changed",
+        "held", "not_held",
         // Why a request was cancelled.
         "words", "speech", "stop", "screen",
         // Why a request was sent again, or over HTTPS after all.
@@ -43,6 +48,7 @@ enum TraceSchema {
         "empty_reply", "text_only", "no_command",
     ])
     static let words: [String: Set<String>] = [
+        "state": Set(ActionRecord.State.allCases.map(\.rawValue)),
         "event": events, "brain": ["live"], "name": Set(CommandSpec.all.map(\.name)), "reason": reasons, "outcome": outcomes,
         "failure": failures, "transport": ["ws", "http"],
         // The tier the server says it used.

@@ -16,8 +16,11 @@ public struct TraceEvent: Equatable, Sendable {
 
 /// One task as the local log tells it. What the log does not say stays unknown.
 public struct TraceTask: Identifiable, Equatable, Sendable {
+    /// `rehearsal` and `previewed` come only from logs of versions that had a preview mode.
     public enum Mode: String, Sendable { case rehearsal, execute, unknown }
-    public enum Outcome: String, Sendable { case finished, previewed, failed, stopped, replaced, running, unknown }
+    public enum Outcome: String, Sendable {
+        case finished, noAction = "no_action", unverified, asked, previewed, failed, stopped, replaced, running, unknown
+    }
 
     /// Local only; names the log file, so it is never shown or exported.
     public let id: String
