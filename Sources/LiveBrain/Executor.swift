@@ -34,6 +34,12 @@ public final class LiveGate: @unchecked Sendable {
         }
     }
 
+    /// A ticket for words from before a hold that ended without any. Nil while the user speaks, or when the newest step
+    /// has words of its own.
+    func ticketForEarlierWords() -> Int? {
+        lock.withLock { closed || speaking || accepted == epoch ? nil : step(held: false, stop: false) }
+    }
+
     /// The task of `run` is over. Words taken since then are still on their way and stay interruptible.
     func finish(_ run: Int) {
         lock.withLock { if let accepted, accepted <= run { self.accepted = nil } }

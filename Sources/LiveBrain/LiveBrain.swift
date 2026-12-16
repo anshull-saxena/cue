@@ -176,6 +176,8 @@ public struct Sent: Sendable {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if gate.isDiscarded(ticket) { return logDropped(sent, .superseded) }
+        // What interrupted it had no words and is over, so no others will start these.
+        if let next = gate.ticketForEarlierWords() { return hear(text: text, ticket: next, sent: sent) }
         log?.write("text_submitted", ["utterance": ticket])
         heardAt = max(heardAt, ticket)
         pending.append(Words(utterance: ticket, text: text, at: nowMs(), sent: sent))
