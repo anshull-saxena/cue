@@ -167,7 +167,10 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
     private var newest: LiveFrame?
     private var checked = 0.0
     private var nextID = 0
-    private var stream: SCStream?
+    /// The running capture. Whatever another one still delivers is not the screen of this session.
+    private var source: AnyObject?
+    /// Set for good when the capture fails or is stopped.
+    private var ended = false
     private var geometry = LiveGeometry(display: .zero, pixels: .zero)
     private let scaler = FrameScaler()
     private let originals = OriginalStore()
@@ -199,20 +202,37 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "skysteer.live.screen", qos: .userInteractive))
+        // Known before it runs, so also a failure during the start is noticed.
+        guard begin(stream) else { throw Rejection.streamStalled }
         try await stream.startCapture()
-        self.stream = stream
         let deadline = nowMs() + 3000
-        while latest == nil, nowMs() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
-        guard latest != nil else { throw Rejection.streamStalled }
+        while latest == nil, nowMs() < deadline, !hasEnded { try await Task.sleep(nanoseconds: 10_000_000) }
+        guard !hasEnded, latest != nil else {
+            try? await stream.stopCapture()
+            throw Rejection.streamStalled
+        }
+    }
+
+    private var hasEnded: Bool { lock.withLock { ended } }
+
+    func begin(_ source: AnyObject) -> Bool {
+        lock.withLock {
+            guard !ended else { return false }
+            self.source = source
+            return true
+        }
     }
 
     public func stop() async {
-        let old = lock.withLock { () -> SCStream? in
-            defer { stream = nil; newest = nil }
-            return stream
-        }
+        let old = lock.withLock { end() }
+        try? await (old as? SCStream)?.stopCapture()
+    }
+
+    /// Under the lock: from here on there is no picture, and none can come in.
+    private func end() -> AnyObject? {
+        defer { (source, newest, checked, ended) = (nil, nil, 0, true) }
         originals.releaseAll()
-        try? await old?.stopCapture()
+        return source
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -220,11 +240,15 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
                           as? [[SCStreamFrameInfo: Any]])?.first,
               let status = (info[.status] as? Int).flatMap(SCFrameStatus.init) else { return }
         // Idle means nothing changed: the frame we hold is still the screen, so do not encode another.
-        if status == .idle { return lock.withLock { if newest != nil { checked = nowMs() } } }
+        if status == .idle { return confirm(from: stream) }
         guard status == .complete, let buffer = sample.imageBuffer else { return }
         let shown = (info[.displayTime] as? UInt64).map { AVAudioTime.seconds(forHostTime: $0) * 1000 } ?? nowMs()
         let captured = min(shown, nowMs())
         accept(buffer, geometry: geometry, capturedAt: captured, from: stream)
+    }
+
+    func confirm(from source: AnyObject?) {
+        lock.withLock { if !ended, self.source === source, newest != nil { checked = nowMs() } }
     }
 
     /// Pixels of the display's own picture. Points times scale also holds for scaled modes, where macOS draws at 2x
@@ -235,20 +259,29 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
     }
 
     /// Makes `buffer` the newest frame, unless `source` is no longer the running stream. Tests have no stream: nil.
-    func accept(_ buffer: CVPixelBuffer, geometry: LiveGeometry, capturedAt: Double, from source: SCStream?) {
-        let next = lock.withLock { stream === source ? nextID + 1 : nil }
+    func accept(_ buffer: CVPixelBuffer, geometry: LiveGeometry, capturedAt: Double, from source: AnyObject?) {
+        let next = lock.withLock { !ended && self.source === source ? nextID + 1 : nil }
         guard let next, let frame = scaler.frame(id: next, from: buffer, geometry: geometry, capturedAt: capturedAt) else { return }
         // `newest` is replaced first, so a frame nobody else refers to gives its original back before any are counted.
         lock.withLock {
-            guard stream === source else { return }
+            guard !ended, self.source === source else { return }
             (nextID, newest, checked) = (next, frame, capturedAt)
             if let original = frame.original { originals.add(original) }
         }
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        guard lock.withLock({ self.stream === stream }) else { return }
-        onFailure()
+        fail(from: stream)
+    }
+
+    /// The last picture goes first, then the owner is told, still on the thread of the failure.
+    func fail(from source: AnyObject) {
+        let isOurs = lock.withLock { () -> Bool in
+            guard !ended, self.source === source else { return false }
+            _ = end()
+            return true
+        }
+        if isOurs { onFailure() }
     }
 }
 

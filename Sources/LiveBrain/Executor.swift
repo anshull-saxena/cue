@@ -9,7 +9,10 @@ public final class LiveGate: @unchecked Sendable {
     private var epoch = 0
     private var lastStop = 0
     private var lastDiscard = 0
-    private var speaking = false, working = false
+    private var speaking = false, closed = false
+    /// The newest words that were taken to be acted on, from the moment they are taken, so before the main thread hears
+    /// of them, until their task ends. Nil when there is nothing a takeover could interrupt.
+    private var accepted: Int?
     private var releaseDrag: (@Sendable () throws -> Void)?
 
     public init() {}
@@ -20,8 +23,42 @@ public final class LiveGate: @unchecked Sendable {
     public var isSpeaking: Bool { lock.withLock { speaking } }
 
     /// A task is open or about to be. Without one, the user's clicks interrupt nothing.
-    public var isWorking: Bool { lock.withLock { working } }
-    func setWorking(_ value: Bool) { lock.withLock { working = value } }
+    public var isWorking: Bool { lock.withLock { accepted != nil } }
+
+    /// Takes the words of `ticket`. False when anything newer has happened, or the session is over.
+    func accept(_ ticket: Int) -> Bool {
+        lock.withLock {
+            guard epoch == ticket, !closed else { return false }
+            accepted = ticket
+            return true
+        }
+    }
+
+    /// The task of `run` is over. Words taken since then are still on their way and stay interruptible.
+    func finish(_ run: Int) {
+        lock.withLock { if let accepted, accepted <= run { self.accepted = nil } }
+    }
+
+    /// The user takes over, with Esc or by using the Mac. Esc also drops what is still being said or transcribed; any
+    /// other input counts only against work, since the user may well click around while dictating. Nil when it
+    /// interrupts nothing.
+    public func takeOver(escape: Bool) -> Int? {
+        lock.withLock { accepted != nil || (escape && speaking) ? step(held: false, stop: true) : nil }
+    }
+
+    /// Stops because the words of `ticket` were lost, unless a stop or newer input has already replaced them.
+    public func stop(losing ticket: Int) -> Int? {
+        lock.withLock { ticket < max(lastStop, lastDiscard) ? nil : step(held: false, stop: true) }
+    }
+
+    /// Nothing is sent through this gate ever again. The session has lost the screen or is over.
+    public func close() {
+        lock.withLock {
+            _ = step(held: false, stop: true)
+            closed = true
+        }
+    }
+
     /// The mouse button is down on our account.
     var isHolding: Bool { lock.withLock { releaseDrag != nil } }
 
@@ -33,30 +70,37 @@ public final class LiveGate: @unchecked Sendable {
     }
 
     /// Advances only when nothing newer has happened since `ticket`; nil otherwise. One step under the lock,
-    /// so a stop from another thread can never be overtaken by late speech.
-    public func advance(from ticket: Int, held: Bool = false, stop: Bool = false) -> Int? {
-        lock.withLock { epoch == ticket ? step(held: held, stop: stop) : nil }
+    /// so a stop from another thread can never be overtaken by late speech. `accept` takes the words of `ticket`.
+    public func advance(from ticket: Int, held: Bool = false, stop: Bool = false, accept: Bool = false) -> Int? {
+        lock.withLock {
+            guard epoch == ticket, !(accept && closed) else { return nil }
+            let next = step(held: held, stop: stop)
+            if accept { accepted = next }
+            return next
+        }
     }
 
     /// The user or the monitor stopped everything after `ticket` was taken.
-    public func wasStopped(since ticket: Int) -> Bool { lock.withLock { ticket < lastStop } }
+    public func wasStopped(since ticket: Int) -> Bool { lock.withLock { closed || ticket < lastStop } }
 
-    /// Typed words replace speech: everything said before is void, without counting as a stop.
-    func discardAndHold() -> Int {
+    /// Typed words or Continue replace speech: everything said before is void, without counting as a stop. One step, so
+    /// a late transcript or a lost one is either before it or has no effect. Nil once the session is over.
+    func replaceSpeech(held: Bool) -> Int? {
         lock.withLock {
-            let next = step(held: true, stop: false)
-            lastDiscard = next
+            guard !closed else { return nil }
+            let next = step(held: held, stop: false)
+            (lastDiscard, accepted) = (next, next)
             return next
         }
     }
 
     /// Words from `ticket` were stopped or replaced, so their late transcript means nothing.
-    public func isDiscarded(_ ticket: Int) -> Bool { lock.withLock { ticket < max(lastStop, lastDiscard) } }
+    public func isDiscarded(_ ticket: Int) -> Bool { lock.withLock { closed || ticket < max(lastStop, lastDiscard) } }
 
     private func step(held: Bool, stop: Bool) -> Int {
         endDrag()
         epoch += 1
-        if stop { lastStop = epoch }
+        if stop { (lastStop, accepted) = (epoch, nil) }
         speaking = held
         return epoch
     }
@@ -74,7 +118,7 @@ public final class LiveGate: @unchecked Sendable {
     /// Starts something that is not an input event, such as opening an app, under the same checks as a post.
     func start(run: Int, sink: any InputSink, _ body: () -> Void) throws {
         try lock.withLock {
-            guard epoch == run, !speaking else { throw Rejection.superseded }
+            guard !closed, epoch == run, !speaking else { throw Rejection.superseded }
             try (sink as? any PreparedInputSink)?.checkListening()
             body()
         }
@@ -92,7 +136,7 @@ public final class LiveGate: @unchecked Sendable {
         default: break
         }
         try lock.withLock {
-            guard epoch == run, !speaking else { throw Rejection.superseded }
+            guard !closed, epoch == run, !speaking else { throw Rejection.superseded }
             switch action {
             case .dragMove, .dragUp: guard releaseDrag != nil else { throw Rejection.superseded }
             default: guard releaseDrag == nil else { throw Rejection.inputFailed }
@@ -277,6 +321,8 @@ struct StepContext {
             fronts = try inspectAgain(step, points, context, expecting: inspected).fronts
         }
         try user()
+        // Without a picture of the screen nothing can be checked.
+        if step.command.sendsInput, frames.latest == nil { throw Rejection.streamStalled }
         // Something may have opened over the target since the last accessibility query: a menu, alert or popover.
         if !points.isEmpty, !holding {
             let now = desktop.windows()

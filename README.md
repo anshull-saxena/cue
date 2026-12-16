@@ -59,7 +59,7 @@ The task, the microphone and the session end separately:
 
 | To do this | Use this |
 | --- | --- |
-| Take over | Press **Esc**, or type, click, drag or scroll in any app. Input stops at once and the task pauses with what it has done. Moving the mouse alone does not pause it. |
+| Take over | Press **Esc**, or type, click, drag or scroll in any app. Input stops at once and the task pauses with what it has done. Moving the mouse alone does not pause it. **Esc** also drops a sentence you are still saying; clicking around while you dictate does not. |
 | Go on after taking over | **Continue**. SkySteer looks at the screen as it is now and does not repeat what it already sent. |
 | Add to or correct a task | **Add to Task** pauses it while you type. With **Talk** on, just say it. |
 | Stop a task by button | **Stop**. The task is over, the microphone and session stay. |

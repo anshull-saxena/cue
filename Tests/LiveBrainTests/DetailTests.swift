@@ -138,6 +138,50 @@ final class DetailTests: XCTestCase {
         for frame in frames { assertProblem(.expired) { try frame.detail(x: 0, y: 0, width: 10, height: 10) } }
     }
 
+    /// The thread of a failure takes the picture away first. Nothing late brings it back.
+    func testAFailedCaptureHasNoPictureAndTellsItsOwnerOnce() throws {
+        let failures = Counter(), ours = NSObject(), other = NSObject(), box = ScreenBox()
+        let screen = LiveScreen { [box] in
+            XCTAssertTrue(box.screen?.latest == nil, "gone before anyone is told")
+            _ = failures.next()
+        }
+        box.screen = screen
+        XCTAssertTrue(screen.begin(ours))
+        let buffer = try capture(1280, 800) { _, _ in Self.white }, geometry = LiveGeometry(display: CGRect(x: 0, y: 0, width: 1280, height: 800), longEdge: 1280)
+        screen.accept(buffer, geometry: geometry, capturedAt: nowMs(), from: other)
+        XCTAssertTrue(screen.latest == nil, "not the capture of this session")
+        screen.accept(buffer, geometry: geometry, capturedAt: 5, from: ours)
+        screen.confirm(from: other)
+        XCTAssertEqual(screen.checkedAt, 5)
+        screen.confirm(from: ours)
+        XCTAssertGreaterThan(screen.checkedAt, 5)
+        let held = try some(screen.latest)
+
+        screen.fail(from: other)
+        XCTAssertEqual(failures.count, 0)
+        XCTAssertFalse(screen.latest == nil)
+        screen.fail(from: ours)
+        screen.fail(from: ours)
+        XCTAssertEqual(failures.count, 1)
+        screen.accept(buffer, geometry: geometry, capturedAt: nowMs(), from: ours)
+        screen.confirm(from: ours)
+        XCTAssertTrue(screen.latest == nil)
+        XCTAssertEqual(screen.checkedAt, 0)
+        assertProblem(.expired) { try held.detail(x: 0, y: 0, width: 10, height: 10) }
+        XCTAssertFalse(screen.begin(ours), "a failed capture does not start again")
+    }
+
+    func testStoppingIsNoFailureAndNothingLateCounts() async throws {
+        let failures = Counter(), ours = NSObject(), screen = LiveScreen { _ = failures.next() }
+        _ = screen.begin(ours)
+        await screen.stop()
+        screen.fail(from: ours)
+        let buffer = try capture(64, 40) { _, _ in Self.white }
+        screen.accept(buffer, geometry: LiveGeometry(display: CGRect(x: 0, y: 0, width: 64, height: 40), longEdge: 1280), capturedAt: 1, from: ours)
+        XCTAssertTrue(screen.latest == nil)
+        XCTAssertEqual(failures.count, 0)
+    }
+
     // MARK: The 1280 image
 
     func testTheFrameStillDescribesThe1280Image() throws {
@@ -267,3 +311,5 @@ private struct Picture {
         return count > 0 ? CGPoint(x: sumX / count, y: sumY / count) : nil
     }
 }
+
+private final class ScreenBox: @unchecked Sendable { weak var screen: LiveScreen? }

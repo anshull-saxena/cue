@@ -9,6 +9,8 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
     case typing
     /// The user said something, but the words were lost: they may have been a correction, so nothing old goes on by itself.
     case speechLost
+    /// There is no complete instruction to work on, so the user has to give it again.
+    case noInstruction
     /// The user's own words ended the task.
     case cancelledByUser
     /// The model cannot go on.
@@ -53,6 +55,7 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
         case .takeoverEscape, .takeoverKey, .takeoverClick, .takeoverDrag, .takeoverScroll: return "The user took control of the Mac."
         case .typing: return "Paused while the user types."
         case .speechLost: return "The user said something that could not be understood."
+        case .noInstruction: return "There is no complete instruction."
         case .cancelledByUser: return "The user asked to stop."
         case .stuck: return "The model could not go on."
         case .listeningLost: return "Input monitoring stopped. Check permissions before resuming."

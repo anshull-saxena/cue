@@ -12,13 +12,26 @@ struct ActionRecord: Equatable {
 
 /// What a task was asked and what it has really done. It outlives an interruption, so going on never starts over.
 struct Ledger {
-    private(set) var instructions: [(utterance: Int, text: String)] = []
+    /// `whole` is false while the end of a spoken sentence is still to come.
+    private(set) var instructions: [(utterance: Int, text: String, whole: Bool)] = []
     private(set) var actions: [ActionRecord] = []
 
     /// A sentence that went on replaces its first part.
-    mutating func told(_ utterance: Int, _ text: String) {
-        if let index = instructions.firstIndex(where: { $0.utterance == utterance }) { instructions[index].text = text }
-        else { instructions.append((utterance, text)) }
+    mutating func told(_ utterance: Int, _ text: String, whole: Bool = true) {
+        if let index = instructions.firstIndex(where: { $0.utterance == utterance }) { instructions[index] = (utterance, text, whole) }
+        else { instructions.append((utterance, text, whole)) }
+    }
+
+    /// The end of the sentence brought nothing new.
+    mutating func confirm(_ utterance: Int) {
+        if let index = instructions.firstIndex(where: { $0.utterance == utterance }) { instructions[index].whole = true }
+    }
+
+    /// Without a sentence that lost its end. Nobody knows what it would have asked for, so it asks for nothing.
+    var confirmed: Ledger {
+        var copy = self
+        copy.instructions.removeAll { !$0.whole }
+        return copy
     }
 
     mutating func queue(_ name: String, revision: Int, frame: Int) -> Int {

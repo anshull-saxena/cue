@@ -19,8 +19,6 @@ import SkySteerCore
     /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
     @Published private(set) var talkPending = false
     @Published private(set) var starting = false
-    /// The session can no longer see the screen, so only starting again helps.
-    private var captureLost = false
 
     private(set) var generation = 0
     /// The latest request to start a session. One still waiting for a permission is dropped when this moves on.
@@ -41,7 +39,7 @@ import SkySteerCore
 
     var environment: [String: String] { backend.environment }
     var hasLive: Bool { live != nil }
-    var canTakeTask: Bool { hasLive && !captureLost }
+    var canTakeTask: Bool { hasLive }
     /// A session that still works is ended first, so its start is never pressed twice by accident.
     var canStart: Bool { vision == .passed && !starting && !canTakeTask }
     var hasRequiredAccess: Bool { Permission.required.allSatisfy { permissions[$0] == true } }
@@ -195,7 +193,6 @@ import SkySteerCore
         }
         hud = HUDState()
         starting = false
-        captureLost = false
         missingForExecute = nil
         notice = nil
         mode = next
@@ -211,6 +208,8 @@ import SkySteerCore
     static let readyNotice =
         "Execute is on. SkySteer clicks and types without asking first. Move the mouse or press a key once before your first "
         + "task. Esc, typing, clicking, dragging or scrolling pauses it."
+
+    static let captureNotice = "Screen capture stopped. Choose Start Execute in Settings."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Start Execute again."
@@ -335,11 +334,15 @@ import SkySteerCore
         }
     }
 
+    /// The user has gone to Settings, where the notice says the same.
+    func dismissFailure() { if mode == .idle { hud = HUDState() } }
+
     func captureStopped(generation: Int) {
         guard generation == self.generation, mode == .live else { return }
-        live?.stop()
-        captureLost = true
-        hud.fail("Screen capture stopped. Choose Start Execute in Settings.")
+        // The whole session ends, with Talk and whatever still waits to start, so nothing can work on the last picture.
+        endSession()
+        hud.fail(Self.captureNotice)
+        notice = Self.captureNotice
     }
 
     static func describe(_ error: Error) -> String {

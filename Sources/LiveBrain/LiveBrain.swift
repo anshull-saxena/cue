@@ -35,7 +35,7 @@ public struct Sent: Sendable {
     /// Replies in a row that held no command before the task stops as unusable.
     static let maxEmptyReplies = 3
 
-    public let gate = LiveGate()
+    public let gate: LiveGate
     public let options: LiveOptions
     private let key: String
     private let frames: LiveFrameSource
@@ -59,6 +59,8 @@ public struct Sent: Sendable {
     private let wake = AsyncStream<Void>.makeStream()
     private var taskOpen = false, stopRequested = false, halfHeard = false, speaking = false
     private var unfinished: Int?
+    /// The unfinished sentence a request has already used, and where the history was before it.
+    private var half: (utterance: Int, start: Int)?
     /// The ticket of the newest words taken in. A stop from before it is about something older.
     private var heardAt = 0
     private var streaming = false, screenReplans = 0, turnCount = 0, emptyReplies = 0
@@ -92,10 +94,10 @@ public struct Sent: Sendable {
     public private(set) var run = 0
 
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
-                log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
+                gate: LiveGate = LiveGate(), log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
                 connect: (@Sendable () throws -> any ResponsesChannel)? = nil) {
-        (self.options, self.key, self.frames, self.desktop, self.log, self.onEvent)
-            = (options, key, frames, desktop, log, onEvent)
+        (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
+            = (options, key, frames, desktop, gate, log, onEvent)
         socket = connect.map { LiveSocket(log: log, connect: $0) }
         self.reader = reader ?? { request, log, first, line in
             try await LiveAPI.read(request, log: log, onFirst: first, onLine: line)
@@ -132,11 +134,14 @@ public struct Sent: Sendable {
     }
 
     /// The user gives control back. The task goes on from a new picture and from what it has really done; nothing that was
-    /// queued before is sent, and the instruction is not given again as if it were new.
+    /// queued before is sent, and the instruction is not given again as if it were new. What was said during the pause is
+    /// void too, also when its transcript arrives later.
     public func continueTask() {
+        if interrupted == nil, !taskOpen, !gate.isWorking {
+            return onEvent(LabEvent(.stopped, run: gate.ticket, reason: .noInstruction, note: Rejection.noInstruction.text))
+        }
         // Right after a pause the old loop may still be winding up; it then starts this by itself.
-        guard interrupted != nil, !taskOpen || stopRequested else { return }
-        let ticket = gate.advance()
+        guard interrupted != nil, !taskOpen || stopRequested, let ticket = gate.replaceSpeech(held: false) else { return }
         log?.write("task_continued")
         (run, heardAt, speaking, emptyReplies) = (ticket, ticket, false, 0)
         pending.append(Words(utterance: ticket, text: "", at: nowMs()))
@@ -154,8 +159,8 @@ public struct Sent: Sendable {
     public func hear(text raw: String, utterance: Int?, final: Bool, heard: Bool = true, ticket: Int? = nil, sent: Sent? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if let ticket, !gate.isCurrent(ticket) { return }
         let ticket = ticket ?? gate.advance()
+        guard gate.accept(ticket) else { return }
         let id = utterance ?? ticket
         let words = Words(utterance: id, text: text, final: final, heard: heard, at: nowMs(), sent: sent)
         log?.write(final ? "text_submitted" : "partial_submitted", at: words.at, ["utterance": id])
@@ -207,6 +212,11 @@ public struct Sent: Sendable {
     /// The final transcript said nothing new: whatever is running goes on, and nothing is redone.
     public func confirmSpeech(ticket: Int? = nil) {
         if let ticket, !gate.isCurrent(ticket) { return }
+        if let sentence = unfinished {
+            for index in pending.indices where pending[index].utterance == sentence { pending[index].final = true }
+            ledger.confirm(sentence)
+            half = nil
+        }
         unfinished = nil
         speaking = false
     }
@@ -217,8 +227,7 @@ public struct Sent: Sendable {
     /// The user started typing over whatever was said or running. Old posts and spoken words that no request
     /// has used yet are void from here on; the returned ticket belongs to the typed words.
     public func holdForTyping() -> Int {
-        let ticket = gate.discardAndHold()
-        gate.setWorking(true)
+        guard let ticket = gate.replaceSpeech(held: true) else { return gate.ticket }
         socket?.open()
         (unfinished, halfHeard, pending) = (nil, false, [])
         holdForSpeech(ticket: ticket)
@@ -244,7 +253,8 @@ public struct Sent: Sendable {
     public func reportDropped(_ reason: Rejection, sent: Sent? = nil) {
         logDropped(sent, reason)
         guard !taskOpen else { return }
-        gate.setWorking(false)
+        // A pause can be continued only when there is something to go on with.
+        let reason = reason.isPause && interrupted == nil ? .cancelled : reason
         onEvent(LabEvent(.stopped, run: gate.ticket, reason: reason, note: reason.text))
     }
 
@@ -260,7 +270,6 @@ public struct Sent: Sendable {
     private func openTask() {
         taskOpen = true
         ledger = interrupted?.ledger ?? Ledger()
-        gate.setWorking(true)
         taskCount += 1
         taskEnded = false
         taskLog = log?.scoped(["task": taskCount])
@@ -308,7 +317,8 @@ public struct Sent: Sendable {
         (unfinished, pending, speaking) = (nil, [], gate.isSpeaking)
         guard taskOpen, !stopRequested else {
             // Without the monitor no later task can act either, so this is worth saying even when idle.
-            if reason == .listeningLost { reportDropped(reason) }
+            // Words that were dropped before they became a task were the user's doing, and should not just vanish.
+            if reason == .listeningLost || (reason.isTakeover && !taskOpen) { reportDropped(reason) }
             // Stop is final, also for work that was only interrupted.
             if !reason.isPause, reason != .listeningLost { interrupted = nil }
             return
@@ -320,10 +330,13 @@ public struct Sent: Sendable {
         stopRequested = true
         replan("stop")
         running?.cancel()
-        end(run, LabEvent(.stopped, run: run, reason: reason, note: reason.text))
+        // A pause without a complete instruction leaves nothing to go on with.
+        let shown = reason.isPause && interrupted == nil ? .noInstruction : reason
+        end(run, LabEvent(.stopped, run: run, reason: shown, note: shown.text))
     }
 
     public func shutdown() {
+        gate.close()
         stopTask(.cancelled)
         wake.continuation.finish()
         loop?.cancel()
@@ -355,7 +368,18 @@ public struct Sent: Sendable {
 
     /// Remembers the open task for later, or forgets it when there is no reason to go on with it.
     private func keep(_ reason: String?) {
+        let ledger = ledger.confirmed
         interrupted = reason.flatMap { ledger.instructions.isEmpty ? nil : (ledger, $0) }
+    }
+
+    /// Takes a sentence that lost its end out of what the model is told, with the plan it made for it. Nothing was sent
+    /// to the Mac for it.
+    private func forgetHalfSentence() {
+        guard let half else { return }
+        history.removeSubrange(min(half.start, history.count)...)
+        ledger = ledger.confirmed
+        told.remove(half.utterance)
+        (self.half, chain) = (nil, nil)
     }
 
     private func runLoop() async {
@@ -364,12 +388,13 @@ public struct Sent: Sendable {
                 try await task()
             } catch is CancellationError {
             } catch { fail(error) }
+            forgetHalfSentence()
             closeTask("replaced")
             (unfinished, halfHeard, stopRequested) = (pending.last { !$0.final }?.utterance, pending.contains { !$0.heard }, false)
             // Words that came in while the last task was ending start the next one.
             if pending.isEmpty {
                 taskOpen = false
-                gate.setWorking(false)
+                gate.finish(run)
             } else {
                 openTask()
                 wake.continuation.yield()
@@ -478,6 +503,7 @@ public struct Sent: Sendable {
             }
         }
         if stopRequested {
+            forgetHalfSentence()
             if interrupted == nil { history.append(["role": "user", "content": "The user stopped this task. Do not continue it."]) }
         } else if pending.isEmpty {
             keep(Rejection.maxTurns.text)
@@ -530,7 +556,8 @@ public struct Sent: Sendable {
 
     /// A long task keeps its words, what it has done and the latest steps; the pictures were never in here.
     private func compact() {
-        guard history.count > 40 else { return }
+        // The place where half a sentence began must stay where it is.
+        guard history.count > 40, half == nil else { return }
         history = [["role": "user", "content": "The task so far.\n" + ledger.summary]] + history.suffix(12)
         chain = nil
     }
@@ -539,6 +566,8 @@ public struct Sent: Sendable {
     private var mustHold: Bool { !stopRequested && (speaking || gate.isSpeaking || gate.wasStopped(since: heardAt)) }
 
     private func takeWords(first: Bool) {
+        // Newer words came instead of the end of an older sentence.
+        if let half, !pending.isEmpty, unfinished != half.utterance, !pending.contains(where: { $0.utterance == half.utterance }) { forgetHalfSentence() }
         if first, let old = interrupted {
             history.append(["role": "user", "content": "The task before this was interrupted: \(old.reason)\n\(old.ledger.summary)\n"
                 + "Commands that were not done are gone. The user may have changed things since, so only the new image counts. "
@@ -546,6 +575,8 @@ public struct Sent: Sendable {
         }
         for (index, words) in pending.enumerated() {
             let continues = words.text.isEmpty
+            if !words.final, half == nil { half = (words.utterance, history.count) }
+            else if words.final, half?.utterance == words.utterance { half = nil }
             verifying = false
             let lead = continues ? "The user gives control back: go on with that task."
                 : told.contains(words.utterance) ? "The speaker went on. The whole instruction is now: "
@@ -554,7 +585,7 @@ public struct Sent: Sendable {
             // A different instruction is judged by its own actions.
             if !told.contains(words.utterance) { (acted, refusal) = (false, nil) }
             // Going on is judged by the whole task.
-            if continues { acted = posted } else { ledger.told(words.utterance, words.text) }
+            if continues { acted = posted } else { ledger.told(words.utterance, words.text, whole: words.final) }
             told.insert(words.utterance)
             current = (words.utterance, words.final ? nil : words.at)
             var fields: [String: Any] = ["utterance": words.utterance, "sent_ms": words.sent?.at ?? words.at, "typed": words.sent != nil]
@@ -708,7 +739,7 @@ public struct Sent: Sendable {
             if let action {
                 ledger.settle(action, state)
                 // A pause in the middle of this command has already put the task aside.
-                interrupted?.ledger = ledger
+                interrupted?.ledger = ledger.confirmed
                 if state == .sent || state == .partial { unseen.append((action, state == .sent ? executor.evidence : .none)) }
             }
             if executor.posted != nil { lastInputAt = nowMs() }

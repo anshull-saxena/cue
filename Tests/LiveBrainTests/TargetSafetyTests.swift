@@ -256,7 +256,7 @@ import SkySteerCore
     }
 
     func testAHeldButtonIsLetGoWhateverInterrupts() async throws {
-        for interrupt in [{ $0.advance(stop: true) }, { $0.advance(held: true) }, { $0.discardAndHold() }, { $0.release(run: $0.ticket); return 0 }]
+        for interrupt in [{ $0.advance(stop: true) }, { $0.advance(held: true) }, { $0.replaceSpeech(held: true)! }, { $0.close(); return 0 }, { $0.release(run: $0.ticket); return 0 }]
             as [(LiveGate) -> Int] {
             use(RecordingSink())
             try await perform("hold 10 10")

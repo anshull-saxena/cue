@@ -248,6 +248,62 @@ import SkySteerCore
         XCTAssertEqual(sink.actions.last, .dragUp(CGPoint(x: 20, y: 20)), "at once")
     }
 
+    // MARK: The gate under pressure
+
+    /// The thread of a lost capture closes the gate while a command is in the middle of its input.
+    func testClosingTheGateEndsInputHalfwayAndForGood() async {
+        for (line, isDrag) in [("type " + String(repeating: "word ", count: 100), false), ("drag 10 10 150 90", true), ("hold 10 10", true)] {
+            let first = sink.actions.count, gate = LiveGate(), frames = FakeFrames(makeFrame(id: 1)), events = events
+            let brain = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: sink, gate: gate, log: nil,
+                                  onEvent: { events.add($0) }, reader: { _, _, begin, reply in begin(); reply(line); reply("wait 3000") })
+            brain.start()
+            brain.submit("Do it")
+            _ = await waitUntil { self.sink.actions.count > first }
+            frames.latest = nil
+            await Task.detached { gate.close() }.value
+            let sent = sink.actions.count
+            if isDrag, case .dragUp? = sink.actions.last {} else if isDrag { XCTFail("the button is let go at once: \(line)") }
+            brain.submit("Go on")
+            brain.continueTask()
+            let ticket = brain.holdForTyping()
+            brain.hear(text: "Typed", utterance: nil, final: true, ticket: gate.advance(from: ticket, accept: true) ?? ticket)
+            brain.hearEarlier(text: "Earlier", utterance: ticket, ticket: ticket)
+            XCTAssertThrowsError(try gate.post(.text("x"), run: gate.ticket, sink: sink))
+            XCTAssertThrowsError(try gate.start(run: gate.ticket, sink: sink) { XCTFail("no app is opened") })
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            XCTAssertEqual(sink.actions.count, sent, line)
+            XCTAssertFalse(gate.isWorking || gate.isHolding)
+            brain.shutdown()
+        }
+    }
+
+    func testNoInputWithoutAPicture() async throws {
+        let gate = LiveGate(), executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: FakeFrames(nil))
+        for line in ["click 100 60", "type hello", "scroll 100 60 down", "open_app Notes"] {
+            let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1), windows: desktop.windowList)
+            guard case .refused(_, _, let reason, _) = await executor.perform(try Step(line: line), context) else { XCTFail(line); continue }
+            XCTAssertEqual(reason, .streamStalled, line)
+        }
+        XCTAssertTrue(sink.actions.isEmpty && desktop.opened.isEmpty)
+    }
+
+    /// Continue and the loss of an older sentence at the same moment: the loss is either first or has no effect.
+    func testALostSentenceNeverStopsWhatHasReplacedIt() {
+        final class Answers: @unchecked Sendable { var replaced: Int?, stopped: Int? }
+        for round in 0..<2000 {
+            let gate = LiveGate(), sentence = gate.advance(held: true), answers = Answers()
+            DispatchQueue.concurrentPerform(iterations: 2) { index in
+                if (index + round) % 2 == 0 { answers.replaced = gate.replaceSpeech(held: false) } else { answers.stopped = gate.stop(losing: sentence) }
+            }
+            let replaced = answers.replaced!
+            XCTAssertTrue(gate.isCurrent(replaced))
+            XCTAssertTrue(gate.isWorking)
+            XCTAssertFalse(gate.wasStopped(since: replaced))
+            if let stopped = answers.stopped { XCTAssertLessThan(stopped, replaced) }
+            XCTAssertNil(gate.stop(losing: sentence))
+        }
+    }
+
     // MARK: What counts as done
 
     func testDoneRightAfterACommandIsCheckedOnceOnANewPicture() async {

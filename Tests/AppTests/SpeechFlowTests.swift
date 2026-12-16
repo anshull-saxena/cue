@@ -136,7 +136,7 @@ import SkySteerCore
         XCTAssertTrue(sink.actions.isEmpty)
         XCTAssertFalse(brain.isTaskOpen)
         XCTAssertEqual(model.calls, 1)
-        XCTAssertTrue(events.all.filter { $0.kind == .stopped }.allSatisfy { $0.reason == .takeoverClick })
+        XCTAssertTrue(events.all.filter { $0.kind == .stopped }.allSatisfy { $0.reason == .noInstruction }, "half a sentence is nothing to continue")
     }
 
     func testTwoSentencesInARowAreBothHeard() async {

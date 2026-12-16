@@ -150,6 +150,7 @@ extension Rejection {
         case .cancelled: return "Cancelled."
         case .typing: return "Paused while you type. Send adds to this task. Continue goes on without changes."
         case .speechLost: return "SkySteer could not make out what you said. Say it again, or press Continue."
+        case .noInstruction: return "SkySteer has no complete instruction, so nothing was done. Say or type it again."
         case .cancelledByUser: return "You asked to stop. Steps already done are kept."
         case .stuck: return "The model could not go on."
         case .takeoverEscape: return "You pressed Esc. Press Continue when ready."

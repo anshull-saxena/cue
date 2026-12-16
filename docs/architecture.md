@@ -36,7 +36,8 @@ flowchart TD
 - `gpt-live-transcribe` only transcribes, with automatic language detection. Nothing in the app looks for stop words or judges a language.
 - The task model decides what words mean. `cancel_current_task` ends the work, is bound to the newest words, and is ignored when anything newer has happened. Clicking a Cancel button is ordinary work.
 - Local control needs no model: the start of speech holds input at once, and Esc, Stop and input in another app end or pause a task.
-- A plan may start on a steady partial transcript. Input waits for the final one. Lost or empty transcripts pause the task instead of letting old input go on.
+- A plan may start on a steady partial transcript. Input waits for the final one. Lost or empty transcripts pause the task instead of letting old input go on. A sentence that lost its end is taken out of the context together with its plan; without a complete instruction the user is asked to give it again.
+- Words are open to takeover from the moment `LiveGate` takes them, before the main thread hears of them. **Continue** and typed words void everything said before, in the same step that voids old input.
 
 ### Interruptions and results
 
@@ -44,6 +45,7 @@ flowchart TD
 - A pause keeps the ledger. **Continue** makes a new request from a new picture with that list; the instruction is not submitted again and old commands are gone.
 - A `done` that comes with unseen input is checked once more on a newer picture, or against the very field the text was typed into. During that check no input is sent. A stalled capture or an unclear picture ends as not verified.
 - The context holds the instructions, the ledger and recent steps, the app in front and the role of the focused element, and the newest picture. Long tasks are summarized. No Accessibility tree is sent.
+- When the screen capture fails, its own thread drops the picture and closes the gate for good. The app then ends the session and Talk, and only **Start Execute** begins again.
 - `inspect` adds a region cut from the original capture, because the model's overview has a long edge of 1280 pixels.
 - `Steering.swift` is an experiment with `response.steer`, tested offline only. It is off and nothing in the app uses it.
 

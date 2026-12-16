@@ -177,7 +177,7 @@ enum TraceText {
     private static let names = [
         "takeover": "you took over", "takeoverEscape": "you pressed Esc", "takeoverKey": "you typed", "takeoverClick": "you clicked",
         "typing": "you opened the task field", "speechLost": "your words were not understood",
-        "cancelledByUser": "you asked to stop", "stuck": "the model could not go on",
+        "noInstruction": "no complete instruction", "cancelledByUser": "you asked to stop", "stuck": "the model could not go on",
         "takeoverDrag": "you dragged", "takeoverScroll": "you scrolled",
         "cancelled": "cancelled", "declined": "not approved", "listeningLost": "input monitor lost",
         "superseded": "replaced by a newer task", "modelFailed": "request failed", "maxTurns": "too many turns",

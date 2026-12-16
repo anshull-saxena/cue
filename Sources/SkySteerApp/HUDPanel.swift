@@ -86,8 +86,9 @@ class HUDPanel: NSPanel {
         updateMaxHeight()
         panel.setContentSize(host.sizeThatFits(in: CGSize(width: HUDLayout.width, height: state.maxHeight)))
 
-        model.$mode.combineLatest(state.$typing).receive(on: RunLoop.main)
-            .sink { [weak self] mode, typing in self?.setVisible(mode != .idle || typing) }
+        // A session that failed keeps the capsule up to say so.
+        model.$mode.combineLatest(state.$typing, model.$hud.map { $0.phase == .failed }).receive(on: RunLoop.main)
+            .sink { [weak self] mode, typing, failed in self?.setVisible(mode != .idle || typing || failed) }
             .store(in: &watches)
         // Words typed for one session are never left for the next, which may use another key. Runs at once, not
         // on the next turn of the main loop, so nothing can be sent in between.
@@ -101,7 +102,10 @@ class HUDPanel: NSPanel {
 
     /// Type a Task, from the capsule or the menu. Opens the field only; nothing is sent until the user presses Send.
     func typeTask() {
-        guard model.canTakeTask else { return connect() }
+        guard model.canTakeTask else {
+            model.dismissFailure()
+            return connect()
+        }
         // An open field has already warmed up the connection.
         if !state.typing { model.primeForTask() }
         model.pauseForTyping()
@@ -183,7 +187,7 @@ struct HUDView: View {
             }
             if hud.typing { taskField }
             modeRow
-            if let notice = model.notice {
+            if let notice = model.notice, notice != model.hud.detail {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(6)
                     .fixedSize(horizontal: false, vertical: true)
@@ -247,7 +251,9 @@ struct HUDView: View {
     /// Always says that real input is on, next to the way to turn it off.
     private var modeRow: some View {
         HStack(spacing: 8) {
-            if model.mode == .live { typeButton }
+            if model.mode == .live { typeButton } else if model.hud.phase == .failed {
+                Button("Open Settings", action: type).buttonStyle(CapsuleButtonStyle(tint: .accentColor))
+            }
             Spacer(minLength: 4)
             HStack(spacing: 3) {
                 if model.mode == .live { Image(systemName: "cursorarrow").accessibilityHidden(true) }
