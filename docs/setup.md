@@ -1,6 +1,6 @@
 # Setup, Permissions, and Troubleshooting
 
-This guide covers everyday controls, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. For installation and your first task, see [Quickstart](../README.md#quickstart).
+This guide covers everyday controls, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. For installation and your first task, see [Quickstart](../README.md#quickstart). If no window appears after a rebuild, or voice fails although **Check Model** passed, see [Known limits](../README.md#known-limits).
 
 ## Everyday controls
 
@@ -68,7 +68,7 @@ Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They
 
 ### Session recordings for review
 
-To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It is off by default, stays on across restarts once you turn it on, until you turn it off, and never uploads anything. Turning it on shows a red **REC** badge on the capsule and affects only subsequent sessions or tasks; turning it off lets events already queued finish writing and records nothing new after that.
+To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It is off by default, stays on across restarts once you turn it on, until you turn it off, and never uploads anything. While it is on, a small red dot marks the cloud icon on the capsule during a session. Turning it on affects only subsequent sessions or tasks; turning it off lets events already queued finish writing and records nothing new after that.
 
 - **Location and permissions:** Each recorded session creates a `0700` folder at `~/Library/Logs/SkySteer/recordings/<session>/` with `0600` files.
 - **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw `model_reply` entries with every received line in `lines`/`text`, `processed_lines`, `stream_complete`, and optional `cancelled`/`failure`, `line_rejected` entries, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Audio, API keys, request headers, and environment variables are never recorded.

@@ -7,7 +7,7 @@ SkySteer captures the main display and sends real macOS mouse and keyboard event
 Requirements:
 
 - macOS 14.0 or later
-- Swift 5.9 or newer: Xcode Command Line Tools (`xcode-select --install`) are sufficient to build and package `SkySteer.app` (`swift build`, `Scripts/package.sh`); running the offline `XCTest` suite (`swift test`) requires a full Xcode installation selected via `xcode-select`.
+- Swift 5.10 or newer (built and tested with Swift 6.3 and 6.4; older versions are untested): Xcode Command Line Tools (`xcode-select --install`) are sufficient to build and package `SkySteer.app` (`swift build`, `Scripts/package.sh`); running the offline `XCTest` suite (`swift test`) requires a full Xcode installation selected via `xcode-select`.
 
 Build and run the offline test suite from the repository root:
 

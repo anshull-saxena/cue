@@ -34,7 +34,7 @@ To shorten the wait between clicks, SkySteer reads the model's reply as it strea
 
 ## Quickstart
 
-Build from source on **macOS 14+** with **Swift 5.9+**. Install Xcode Command Line Tools with `xcode-select --install` if needed. There is no prebuilt download or notarized installer yet.
+Build from source on **macOS 14+** with **Swift 5.10+**. It has been built and tested with Swift 6.3 and 6.4 (Xcode 26 and 27); older versions are untested. Install Xcode Command Line Tools with `xcode-select --install` if needed. There is no prebuilt download or notarized installer yet.
 
 You need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`, and you can change it under **Connect OpenAI** in the setup window. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
 
@@ -46,17 +46,23 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 
 `CODESIGN_IDENTITY=-` uses ad-hoc signing so the build does not pick up an existing signing certificate from your keychain. The script builds, signs, verifies, and opens `dist/try/SkySteer.app` with `OPENAI_API_KEY` cleared from the launch environment. Look for the cursor icon in the menu bar. If SkySteer is already running, choose **Quit SkySteer** first. To keep permissions across rebuilds with a personal local certificate, see [Setup and troubleshooting](docs/setup.md#keeping-permissions-across-rebuilds).
 
+### Known limits
+
+- **Hands-free hears everyone.** With hands-free on, speech that is not meant for SkySteer, such as music with lyrics, a video or someone else talking, can be taken as an instruction. Hold the talk key instead when there are other voices around.
+- **A keychain prompt after each rebuild.** A build signed without an Apple team identity, as in the command above, counts as a new app to the keychain. Once you have saved a key, macOS asks for your login keychain password at the first launch after a rebuild, and SkySteer shows no window until you answer. **Always Allow** stops the prompt for that build.
+- **Voice needs a second model.** Speech uses `gpt-live-transcribe`, which **Check Model** does not test. Your OpenAI key needs access to it as well as to the task model. Typed tasks work without it.
+
 ### First task in TextEdit
 
 **Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
 
 1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key that has not been checked yet.
 2. Paste your key, choose **Check Model**, and wait for **Connected**.
-3. Read the lines above **Start Execute** and choose **Start Execute**. The floating capsule shows **Ready**. Move the mouse or press a key once, so SkySteer knows it can notice you.
+3. Read the lines above **Start Execute** and choose **Start Execute**. The floating capsule then shows a keyboard, a microphone and an ✕ button. Move the mouse or press a key once, so SkySteer knows it can notice you.
 4. Bring a blank TextEdit document to the front on your main display and choose the keyboard button, **Type a Task**, on the capsule.
 5. Enter `Type hello in the document.` and press **Send**.
 
-Choose **End Session**, the power button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again, on the capsule, which stays on screen, or in **Settings…**.
+Choose **End Session**, the ✕ button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again, on the capsule, which stays on screen, or in **Settings…**.
 
 <details>
 <summary>Build with an AI coding agent (build only, no launch or key access)</summary>
@@ -89,22 +95,23 @@ The task, the microphone and the session end separately:
 | --- | --- |
 | Take over | Press **Esc**. Input stops at once and the task pauses with what it has done. Clicking, dragging, scrolling, typing in another app and moving the mouse do not pause it. **Esc** also drops a sentence you are still saying. |
 | Go on after taking over | **Continue**. SkySteer looks at the screen as it is now and does not repeat what it already sent. |
-| Add to or correct a task | **Add to Task** pauses it while you type. Or hold **Right Command** and say it. |
+| Add to or correct a task | The keyboard button, now **Add to task**, pauses it while you type. Or hold **Right Command** and say it. |
 | Stop a task by button | **Stop**. The task is over, the microphone and session stay. |
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
 | Turn hands-free off | Right Command twice, the microphone button or **Stop Talking**. It is never turned on again by itself. |
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
-Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. SkySteer takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends. The capsule keeps the start of the answer, and **Show Answer** opens a closed bubble again.
+Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. SkySteer takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends. **Show Answer**, under the capsule, opens a closed bubble again.
 
-**Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the capsule says **No Action Taken**, **Sent · Not Verified**, **Question for You** or why the task failed. The final look only looks: it never sends input.
+**Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the status under the capsule says **No Action**, **Not Verified**, **Question**, or **Failed** and why. The final look only looks: it never sends input.
 
 ## Cost and privacy
 
 - **Direct to OpenAI.** SkySteer has no backend, account, or remote telemetry. Requests go straight to `api.openai.com`, HTTP redirects are refused, and you pay OpenAI for what you use.
 - **Screen and text.** While a session is open, SkySteer captures your main display locally to check targets. Each planning turn sends OpenAI one high-detail screenshot of it, your instruction, what was done so far, recent replies, the model's notes, and the identifier of the app in front, with `store` set to false. The model can also ask for part of that screen in full resolution and for the names of running apps.
 - **Model checks and warm-ups.** **Check Model** sends a synthetic image, not your screen. Passing it, opening the task field, holding the talk key, or turning on hands-free may also send a warm-up request with a synthetic image, at most once every 20 seconds per model. These can incur charges before your first task.
+- **Service tier.** Model checks, warm-ups and tasks ask OpenAI for `service_tier: "fast"`, which affects what you pay. There is no setting for it. If OpenAI refuses the tier for a model, SkySteer sends its requests without it.
 - **Audio.** The microphone is open only while you hold the talk key or hands-free is on. Audio then streams to OpenAI Realtime transcription, which is billed separately. Typed tasks need no microphone permission.
 - **API key.** A pasted key that passes **Check Model** is saved in your Keychain, on this Mac only, and filled in again at the next launch. **Forget Key** removes it. It is never written anywhere else. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
 - **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay in `~/Library/Logs/SkySteer/` and are never uploaded. They hold timings, action names, counts, fixed reason codes and the build revision, without screenshots, audio, task text, answers or keys.

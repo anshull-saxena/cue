@@ -4,7 +4,7 @@
 
 Work from the checkout they provided. Do not switch branches or overwrite an existing app. Confirm that the checkout contains the current menu-bar app before packaging. Read `Scripts/try.sh` for the compatibility check. If the sources are missing or another SkySteer is running, stop and tell the user.
 
-Run these from the repository root on macOS 14 or later with Swift 5.9 or newer.
+Run these from the repository root on macOS 14 or later with Swift 5.10 or newer (built and tested with 6.3 and 6.4).
 
 ```sh
 sw_vers -productVersion
