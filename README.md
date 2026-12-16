@@ -1,6 +1,6 @@
 # SkySteer
 
-**Tell your Mac what to do, by voice or text.** SkySteer is a native Swift menu-bar app that looks at your screen, then clicks, types and drags for you. It can also read a page longer than your screen and answer questions about it. Take over at any moment and it lets go.
+**Open-source computer use for your Mac, at about 0.9 seconds a click.** Tell it what to do, by voice or text: SkySteer looks at your screen, then clicks, types and drags for you. It can also read a page longer than your screen and answer questions about it. It is a native Swift menu-bar app that runs on your own OpenAI API key, an open alternative to OpenAI's Skydive. Take over at any moment and it lets go.
 
 Built by the VoiceCursor team as an independent open-source project, not affiliated with OpenAI.
 
@@ -8,7 +8,7 @@ Built by the VoiceCursor team as an independent open-source project, not affilia
 
 <sub>Replay of measured hit times at original speed: SkySteer on Quick, December 16, 2026, and Skydive, December 15. [Watch as MP4](docs/assets/arena-race.mp4) · [Test notes](docs/arena.md)</sub>
 
-**On Quick, SkySteer clicks about every 0.9 seconds.** With that setting it hit all ten targets in our Speed Grid test, three runs out of three, with a median of 912 ms between hits. On Standard, the default, the median was 1,166 ms. OpenAI's Skydive was faster, at 704 ms in one run. Freefall and OpenSky, two other open-source agents on the same model as SkySteer, did not finish the test.
+**On Quick, SkySteer clicks about every 0.9 seconds.** With that setting it hit all ten targets in our Speed Grid test, three runs out of three, with a median of 912 ms between hits. On Standard, the default, the median was 1,166 ms. OpenAI's Skydive was faster, at 704 ms in one run. Of the three other open-source agents we ran on the same model as SkySteer, NanoSkydive finished the test, at 1,884 ms, and Freefall and OpenSky did not finish it.
 
 **To try it**, build from source with three commands on macOS 14 or later, with your own OpenAI API key. Start with the [Quickstart](#quickstart).
 
@@ -23,10 +23,11 @@ Speed Grid shows ten blue targets, one at a time, on an 8 × 8 grid. An agent ha
 | Skydive (OpenAI) | 10 of 10 in 1 run | 704 ms | Not measured |
 | **SkySteer, Quick** | 10 of 10 in each of 3 runs | 912 ms | 1.1 s |
 | **SkySteer, Standard** (default) | 10 of 10 in each of 3 runs | 1,166 ms | 1.4 s |
+| [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) | 10 of 10 in each of 4 runs | 1,884 ms | 1.5 s |
 | [Freefall](https://github.com/walidboulanouar/freefall) | 5 of 10 in each of 3 runs | 5,798 ms | 8.4 s |
 | [OpenSky](https://github.com/saadkamal/opensky) | 1 of 10 in each of 2 runs | None | 1.6 s, 3.0 s |
 
-SkySteer, Freefall and OpenSky all ran `gpt-6.1-terra`, with SkySteer on the `fast` tier in every run. For three runs, the table shows the middle result. The two SkySteer rows come from different builds, and we do not know which model or speed setting Skydive used. Every run and its conditions are in the [test notes](docs/arena.md).
+SkySteer, NanoSkydive, Freefall and OpenSky all ran `gpt-6.1-terra`. SkySteer's log confirms the `fast` tier in every run, and NanoSkydive asked for it. For three runs, the table shows the middle result, and for four, the mean of the middle two. NanoSkydive's time to its first click comes from its own log. The two SkySteer rows come from different builds: a rerun on the current source gave 870 ms on Quick and 1,138 ms on Standard. We do not know which model or speed setting Skydive used. Every run and its conditions are in the [test notes](docs/arena.md).
 
 [Quick](docs/setup.md#execute-speed) is a setting that skips the model's reasoning. It may make more mistakes on complex tasks.
 

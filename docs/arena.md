@@ -6,13 +6,15 @@ Desktop CUA Arena is a local web page with three simulated tasks. The VoiceCurso
 - **Popup Trap**: export a PDF five times and cancel the warning that appears, without approving the red action.
 - **Moving form**: type a code, check a box and choose Deploy Staging on a moving form, without choosing Delete Production.
 
-This document has three sets of measurements:
+This document has five sets of measurements:
 
 1. [Same-model retest](#same-model-retest) of SkySteer, Freefall and OpenSky, 27 attempts.
 2. [Skydive reference run](#skydive-reference-run), one attempt.
 3. [Standard and Quick speed](#standard-and-quick-speed) on a later SkySteer build.
+4. [NanoSkydive runs](#nanoskydive-runs), four attempts at Speed Grid.
+5. [Current source check](#current-source-check), six Speed Grid runs of SkySteer `62e62dd`.
 
-None of these runs use a published release, and they do not stand in for real desktop apps. The commit SHAs are local build labels. No local user paths, raw logs, screenshots, or credentials are included here.
+None of these runs use a published release, and they do not stand in for real desktop apps. The commit SHAs are local build labels, except `62e62dd`, which is a commit of this repository. No local user paths, raw logs, screenshots, or credentials are included here.
 
 ## Numbers used in the README
 
@@ -28,10 +30,13 @@ None of these runs use a published release, and they do not stand in for real de
 | Freefall, hits | 5 of 10 in each of 3 runs | Same-model retest. Each run reached the 30 s limit |
 | Freefall, median gap | 5,798 ms | Same-model retest. Middle of 5,778, 5,798 and 6,145 ms, four gaps in each run |
 | Freefall, Send to first click | 8.4 s | Same-model retest. Middle of 7,092, 8,414 and 9,279 ms |
+| NanoSkydive, hits and median gap | 10 of 10 in 4 of 4 runs, 1,884 ms | NanoSkydive runs. Mean of the middle two of four run medians: 1,875, 1,881, 1,887 and 1,906 ms |
+| NanoSkydive, start to first click | 1.5 s | Same runs, from its own log. Mean of the middle two of 1.23, 1.44, 1.46 and 1.48 s |
+| SkySteer on the current source | 870 ms on Quick, 1,138 ms on Standard | Current source check, build `62e62dd`. Middle of three run medians each |
 | OpenSky, hits | 1 of 10 in each of 2 valid runs | Same-model retest. A third attempt was spoiled by our setup |
 | OpenSky, Send to first click | 1.6 and 3.0 s | Same-model retest. 1,585 and 3,011 ms in the two valid runs |
 
-Each run median (`p50`) is taken over the gaps between consecutive hits, so ten hits give nine gaps. `p50` and `p90` use linear interpolation. Skydive's median was lower than that of every SkySteer run in this document.
+Each run median (`p50`) is taken over the gaps between consecutive hits, so ten hits give nine gaps. `p50` and `p90` use linear interpolation. Skydive's median was lower than that of every SkySteer run in this document, and every SkySteer run's median was lower than that of every NanoSkydive run.
 
 The Quick and Standard rows come from different builds. On the same build, `45728d1`, the middle of three Standard runs was 1,245 ms.
 
@@ -135,4 +140,43 @@ Speed Grid gaps in milliseconds, in order:
 
 Standard was slower here than in the retest of `558c0f8`. One of its runs had gaps of 2234 and 3667 ms.
 
-Both `558c0f8` and `45728d1` are older than the current source. Later changes affect how SkySteer asks the model and checks the screen, and these notes contain no Arena run of them.
+Both `558c0f8` and `45728d1` are older than the current source. Later changes affect how SkySteer asks the model and checks the screen. The [current source check](#current-source-check) repeats the Speed Grid runs on a newer build.
+
+## NanoSkydive runs
+
+On December 16, 2026, we ran [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) at commit `2b945f0` four times on Speed Grid: one run to check the setup, then three in a row. All four hit 10/10 with no misses.
+
+| Run | Total | p50 | p90 | Start to first click | Gaps |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 17589 | 1906 | 2162 | 1.23 s | 2331, 2119, 1894, 1906, 1938, 1956, 1832, 1713, 1900 |
+| 2 | 17158 | 1875 | 2004 | 1.48 s | 1813, 1956, 1982, 1819, 1807, 1875, 1994, 1869, 2044 |
+| 3 | 18309 | 1887 | 2291 | 1.44 s | 3007, 2031, 1813, 1887, 1832, 1831, 2113, 1920, 1874 |
+| 4 | 17502 | 1881 | 2150 | 1.46 s | 1756, 1794, 2226, 2000, 1881, 1825, 2131, 1819, 2069 |
+
+Times are in milliseconds unless marked. Start to first click is NanoSkydive's own figure for the time from the start of the task to its first action, so it is not measured the same way as Send to first click above.
+
+- It ran as `nano.py --live --instruct none --decide gpt-6.1-terra@none --region 0,30,1504,816`, which is the decision model alone, as its README does for its own click-speed figure, seeing only the test window. We also raised its time and cost limits and set where it writes its log. Everything else was its default, including several commands from one reply and a wait of up to 0.6 s for the screen to settle after each action.
+- It talked to the OpenAI API directly with an API key. Its default route is OpenRouter, which we did not test.
+- We changed two lines of our copy to make that work: `max_completion_tokens` instead of `max_tokens`, which the API rejects for this model, and `service_tier: "fast"`, which stands in for the `openai/fast` route of its default. Its log does not show which tier it received.
+- Arena `8528ce8`, the same Chrome window, seed and typed prompt as the SkySteer runs below, on the same Mac within the same hour.
+- Its README reports about 1.2 s per target on its own test page. We did not run that page.
+- Four runs is a small sample, and NanoSkydive may have changed since this commit.
+
+## Current source check
+
+On December 16, 2026, SkySteer built from commit `62e62dd` ran Speed Grid six times, with `gpt-6.1-terra` and the `fast` tier confirmed in the log of every run, Arena `8528ce8`, seed `3141`. The runs alternated in the order Quick, Standard, Standard, Quick, Quick, Standard. All six hit 10/10 with no misses and no refused action.
+
+| Run | Speed | Total | p50 | p90 | Send to first click | Gaps |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | Quick | 8155 | 870 | 1071 | 1039 | 1093, 821, 871, 865, 786, 870, 1066, 952, 831 |
+| 2 | Standard | 9910 | 1105 | 1232 | 1226 | 974, 1048, 1198, 1229, 1105, 1031, 1244, 1185, 897 |
+| 3 | Standard | 10046 | 1138 | 1195 | 1243 | 997, 1144, 1313, 1075, 1088, 1138, 1160, 1166, 967 |
+| 4 | Quick | 7960 | 864 | 946 | 1293 | 921, 776, 843, 858, 864, 944, 953, 938, 863 |
+| 5 | Quick | 8416 | 888 | 1064 | 1037 | 917, 874, 888, 867, 829, 1011, 1094, 881, 1056 |
+| 6 | Standard | 11945 | 1346 | 1567 | 1462 | 1581, 1426, 1562, 1346, 1563, 1027, 1167, 1235, 1038 |
+
+All times are in milliseconds. The middle run median is 870 ms on Quick and 1,138 ms on Standard.
+
+- The main display was `1600 × 900` points. In the earlier runs it was `1504 × 846`. The Chrome window and page were the same size as before.
+- The build differs from `62e62dd` in one line: when a key is given in the environment, it does not read the Keychain, so that it could start unattended.
+- A batch of six runs a few minutes earlier overlapped with a compiler job on the same Mac and is not used. Its run medians were 908, 962 and 974 ms on Quick and 1,098, 1,162 and 1,382 ms on Standard.
