@@ -268,6 +268,20 @@ public struct Sent: Sendable {
         running?.cancel()
     }
 
+    /// What was said had no words in it. An open task goes on with a new request from a new picture; what speech has
+    /// voided stays void. Without one nothing happens, and a paused task stays paused. The caller has already advanced
+    /// the gate and passes that ticket.
+    public func releaseSpeech(ticket: Int) {
+        guard gate.isCurrent(ticket) else { return }
+        speaking = false
+        let isGoing = taskOpen && !stopRequested
+        (isGoing ? taskLog : log)?.write("speech_empty")
+        // Also words of an earlier sentence that still wait here are open to takeover from now on.
+        guard isGoing, gate.accept(ticket) else { return }
+        run = ticket
+        emit(LabEvent(.preparing, run: run))
+    }
+
     /// Ends the open task without asking the model. Takeover, lost monitoring and stop all land here.
     /// `advance` is false when the caller already moved the gate, so words said since then survive. It passes the
     /// `ticket` of its stop: from another thread the stop can get here after newer words, which it must leave alone.
@@ -605,7 +619,7 @@ public struct Sent: Sendable {
         do { for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, so the rest of it must not run, whether or not it
             // has already arrived.
-            if !pending.isEmpty || stopRequested || speaking || readerTask.isCancelled { break }
+            if !pending.isEmpty || stopRequested || speaking || readerTask.isCancelled || self.run != run { break }
             guard case .line(let line, let arrived) = piece else {
                 if case .first(let at) = piece {
                     emit(LabEvent(.firstDelta, run: run, turn: turn, frameID: frame.id, ms: at - started))
@@ -729,7 +743,8 @@ public struct Sent: Sendable {
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
             if !outcome.ran || wokeEarly { break }
         } } catch { lost = error }
-        let cancelled = readerTask.isCancelled
+        // Speech without words leaves no other trace than a new run.
+        let cancelled = readerTask.isCancelled || self.run != run
         if lost != nil {
             // What already ran must reach the next request, or the model would do it again.
             if commands > 0 { results.append("The connection was lost, so the rest of your reply did not arrive or run.") }

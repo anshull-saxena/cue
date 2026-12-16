@@ -156,10 +156,12 @@ final class FakeAudio: AudioSource, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: AsyncStream<Data>.Continuation?
     private var stopsStorage = 0
+    var startError: Error?
 
     var stops: Int { lock.lock(); defer { lock.unlock() }; return stopsStorage }
 
     func start() throws -> AsyncStream<Data> {
+        if let startError { throw startError }
         let (stream, continuation) = AsyncStream<Data>.makeStream()
         lock.lock()
         self.continuation = continuation
@@ -202,6 +204,7 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
         case hold
         case submit(String, stillSpeaking: Bool, ticket: Int?)
         case stop
+        case release(ticket: Int?)
     }
 
     private let lock = NSLock()
@@ -232,6 +235,13 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
         defer { lock.unlock() }
         ticket += 1
         callsStorage.append(.stop)
+    }
+
+    func release(ticket empty: Int?) {
+        lock.lock()
+        defer { lock.unlock() }
+        ticket += 1
+        callsStorage.append(.release(ticket: empty))
     }
 }
 

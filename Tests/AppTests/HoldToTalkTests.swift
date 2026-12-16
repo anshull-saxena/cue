@@ -1,0 +1,336 @@
+import LiveBrain
+import MacDesktop
+import Providers
+import XCTest
+import SkySteerCore
+@testable import SkySteerApp
+
+/// The talk key from the input monitor to the Mac, offline: real session, voice engine and brain; scripted microphone,
+/// transcription, model, screen and sink.
+@MainActor final class HoldToTalkTests: XCTestCase {
+    private var model: ScriptedModel!, events: EventList!, sink: ListSink!, desk: Desk!, brain: LiveBrain!, bridge: LiveBridge!
+    private var run: LiveBrainRun!, keys: KeyEvents!, allowed: Flag!, folder: String!, log: LiveRunLog!
+
+    override func setUp() async throws {
+        let (model, events, desk, keys, allowed) = (ScriptedModel(), EventList(), Desk(), KeyEvents(), Flag(true))
+        (self.model, self.events, self.desk, self.keys, self.allowed, sink) = (model, events, desk, keys, allowed, ListSink())
+        folder = NSTemporaryDirectory() + "hold-\(UUID().uuidString)"
+        log = try LiveRunLog(folder: folder)
+        brain = LiveBrain(options: LiveOptions(), key: "k", frames: StillScreen(), desktop: PlainDesktop(), sink: sink, log: log,
+                          onEvent: { events.add($0) },
+                          reader: { request, _, first, line in try await model.reply(to: request, first: first, line: line) })
+        brain.start()
+        let brain = self.brain!
+        bridge = LiveBridge(gate: brain.gate) { work in DispatchQueue.main.async { MainActor.assumeIsolated { work(brain) } } }
+        run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
+            VoiceInput(target: target, audio: desk.microphone(), connect: { desk.connect() }, onStatus: status)
+        }
+        run.listenToTalkKey(apiKey: "k", log: log, mayListen: { allowed.isOn }, notify: { keys.add($0) })
+    }
+
+    override func tearDown() async throws {
+        await run.shutdown()
+        try? FileManager.default.removeItem(atPath: folder)
+    }
+
+    /// Holds the key and speaks, then lets go.
+    private func say() async {
+        bridge.talk(.pressed)
+        await until { self.desk.open == 1 }
+        for _ in 0..<6 {
+            desk.feed()
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        bridge.talk(.released)
+    }
+
+    private func startTask() async {
+        brain.submit("Export it")
+        await until { self.events.kinds.contains(.command) }
+    }
+
+    func testHoldingStartsATaskOnlyOnceTheWordsAreBack() async throws {
+        model.script = [["click 20 20"], ["done"]]
+        XCTAssertEqual([desk.sockets.count, desk.open], [0, 0], "a session opens neither connection nor microphone")
+        await say()
+        await until { self.desk.commits == 1 && self.desk.open == 0 }
+        XCTAssertEqual(model.calls, 0)
+        desk.final("a", "Open the report")
+        await until { self.events.kinds.contains(.finished) }
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
+        XCTAssertEqual(keys.statuses, [.speaking, .transcribing, .listening])
+        XCTAssertEqual(desk.sockets.count, 1)
+
+        let names = try String(contentsOfFile: log.path, encoding: .utf8).split(separator: "\n").compactMap {
+            (try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["event"] as? String
+        }
+        let order = ["talk_pressed", "talk_released", "talk_final", "text_submitted"]
+        XCTAssertEqual(names.filter(order.contains), order)
+    }
+
+    func testHeldWordsCorrectTheRunningTask() async {
+        model.script = [["wait 3000", "click 100 60"], ["click 20 20"], ["done"]]
+        await startTask()
+        await say()
+        XCTAssertTrue(brain.gate.isSpeaking)
+        await until { self.desk.commits == 1 }
+        desk.final("a", "No, the folder")
+        await until { self.events.kinds.contains(.finished) }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)])
+        XCTAssertTrue(model.lastInput.contains("New words from the user: No, the folder"))
+        XCTAssertFalse(events.kinds.contains(.stopped), "holding the key is no takeover")
+    }
+
+    func testATapAHoldWithoutWordsAndAShortcutLeaveTheTaskGoing() async {
+        for ending in ["tap", "empty", "shortcut"] {
+            try? await tearDown()
+            try? await setUp()
+            model.script = [["wait 3000", "click 100 60"], ["click 20 20"], ["done"]]
+            await startTask()
+            switch ending {
+            case "tap":
+                bridge.talk(.pressed)
+                await until { self.brain.gate.isSpeaking }
+                bridge.talk(.tapped)
+            case "empty":
+                await say()
+                await until { self.desk.commits == 1 }
+                desk.final("a", "")
+            default:
+                await say(thenCancel: true)
+            }
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], ending)
+            XCTAssertFalse(events.kinds.contains(.stopped), ending)
+            XCTAssertFalse(model.lastInput.contains("New words"), ending)
+            XCTAssertEqual(keys.statuses.contains(.unheard), ending == "empty", ending)
+            XCTAssertEqual(desk.open, 0, ending)
+        }
+    }
+
+    private func say(thenCancel: Bool) async {
+        bridge.talk(.pressed)
+        await until { self.desk.open == 1 }
+        bridge.talk(.cancelled)
+        bridge.talk(.released)
+    }
+
+    func testAShortcutDuringATaskIsStillATakeover() async {
+        model.script = [["wait 3000", "click 100 60"]]
+        await startTask()
+        bridge.talk(.pressed)
+        await until { self.brain.gate.isSpeaking }
+        // As the monitor does it for Command-C: the key first takes over, then ends the hold.
+        bridge.stop(Rejection.takeoverKey.rawValue)
+        bridge.talk(.cancelled)
+        await until { !self.brain.isTaskOpen && self.desk.open == 0 }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(events.all.last?.reason, .takeoverKey)
+        XCTAssertTrue(brain.canContinue)
+        XCTAssertEqual(model.calls, 1)
+    }
+
+    func testWhileHandsFreeIsOnTheKeyOpensNoSecondMicrophone() async throws {
+        try await run.startVoice(apiKey: "k") { _ in }
+        bridge.talk(.pressed)
+        bridge.talk(.released)
+        bridge.talk(.doubleTapped)
+        await until { self.keys.toggles == 1 }
+        XCTAssertEqual(desk.mostOpen, 1)
+        XCTAssertTrue(keys.statuses.isEmpty)
+        run.stopVoice()
+        // Also after hands-free: what it heard is void from here on, what the key hears is not.
+        await until { self.desk.open == 0 }
+        model.script = [["done"]]
+        await say()
+        await until { self.desk.commits == 1 }
+        desk.final("a", "Open Notes")
+        await until { self.model.calls == 1 }
+        XCTAssertEqual(desk.mostOpen, 1)
+    }
+
+    func testHandsFreeThatFailedGivesTheKeyBack() async throws {
+        let failed = Flag(false)
+        try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }
+        desk.sockets[0].drop()
+        await until { failed.isOn }
+        bridge.talk(.pressed)
+        await until { self.desk.open == 1 }
+        bridge.talk(.tapped)
+        await until { self.desk.open == 0 }
+    }
+
+    func testOnlyAHoldAsksForTheMicrophone() async {
+        allowed.isOn = false
+        for gesture in [TalkGesture.pressed, .cancelled, .pressed, .tapped] { bridge.talk(gesture) }
+        bridge.talk(.doubleTapped)
+        await until { self.keys.toggles == 1 }
+        XCTAssertEqual(keys.questions, 0)
+        bridge.talk(.pressed)
+        bridge.talk(.released)
+        await until { self.keys.questions == 1 }
+        XCTAssertEqual(desk.mostOpen, 0)
+        XCTAssertFalse(brain.gate.isSpeaking)
+    }
+
+    func testTheEndOfTheSessionClosesTheHeldMicrophone() async {
+        bridge.talk(.pressed)
+        await until { self.desk.open == 1 }
+        await run.shutdown()
+        XCTAssertEqual(desk.open, 0)
+        bridge.talk(.pressed)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(desk.open, 0)
+    }
+
+    private func until(_ timeout: Double = 5, line: UInt = #line, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { return XCTFail("Condition not met in time", line: line) }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+}
+
+/// The capsule's side of the talk key.
+@MainActor final class TalkKeyModelTests: XCTestCase {
+    private func executing(_ backend: FakeBackend) async -> AppModel {
+        let model = await connectedModel(backend)
+        await model.startExecute()
+        return model
+    }
+
+    func testTheCapsuleTellsHoldingFromHandsFree() async {
+        let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), key = backend.callbacks[0].onTalkKey
+        XCTAssertFalse(model.talking || model.holding, "the microphone is off until the user asks")
+        XCTAssertEqual(backend.runs[0].voiceStarts, 0)
+        XCTAssertTrue(model.talkHint.contains("Hold Right Command"))
+        key(.voice(.speaking))
+        await drainMain()
+        XCTAssertTrue(model.holding && model.isBusy && !model.talking)
+        XCTAssertEqual(model.hud.phase, .listening)
+        key(.voice(.transcribing))
+        key(.voice(.unheard))
+        key(.voice(.listening))
+        await drainMain()
+        XCTAssertFalse(model.holding)
+        XCTAssertEqual(model.hud.phase, .ready)
+        XCTAssertTrue(model.talkHint.contains("No words heard"))
+
+        key(.toggleHandsFree)
+        await drainMain()
+        XCTAssertTrue(model.talking)
+        XCTAssertTrue(model.talkHint.contains("Hands-free is on"))
+        key(.toggleHandsFree)
+        await drainMain()
+        XCTAssertFalse(model.talking)
+        XCTAssertEqual([backend.runs[0].voiceStarts, backend.runs[0].voiceStops], [1, 1])
+    }
+
+    /// A tap reports no more than that the connection listens.
+    func testATapLeavesTheResultOnTheCapsule() async {
+        let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend)
+        model.receive(LabEvent(.finished, run: 1, note: "Saved"), generation: model.generation)
+        backend.callbacks[0].onTalkKey(.voice(.listening))
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .done)
+        XCTAssertEqual(model.hud.detail, "Saved")
+    }
+
+    func testAHoldWithoutPermissionAsksOnceAndSaysWhatToDo() async {
+        for granted in [true, false] {
+            let backend = FakeBackend(grants: granted ? .executeAndTalk : .execute), model = await executing(backend)
+            backend.callbacks[0].onTalkKey(.needsMicrophone)
+            await drainMain()
+            XCTAssertEqual(backend.permissionCalls.filter { $0.0 == .microphone }.map(\.1), [true])
+            XCTAssertTrue(model.notice?.hasPrefix("Microphone access is \(granted ? "on" : "off")") == true)
+            XCTAssertFalse(model.talking)
+        }
+    }
+
+    func testTheKeyOfAnOldSessionChangesNothing() async {
+        let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), old = backend.callbacks[0].onTalkKey
+        old(.voice(.speaking))
+        await drainMain()
+        model.endSession()
+        XCTAssertFalse(model.holding)
+        old(.voice(.speaking))
+        old(.toggleHandsFree)
+        await drainMain()
+        XCTAssertFalse(model.holding || model.talking)
+        XCTAssertEqual(model.hud.phase, .ready)
+    }
+}
+
+// MARK: Scripted parts
+
+/// Hands out microphones and connections, and knows how many microphones are open.
+private final class Desk: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made: [DeskSocket] = [], inputs: [ObjectIdentifier: AsyncStream<Data>.Continuation] = [:], most = 0
+    var sockets: [DeskSocket] { lock.withLock { made } }
+    var open: Int { lock.withLock { inputs.count } }
+    var mostOpen: Int { lock.withLock { most } }
+    var commits: Int { sockets.reduce(0) { $0 + $1.commits } }
+
+    func microphone() -> any AudioSource { DeskMicrophone(desk: self) }
+    func connect() -> any TranscriptionSocket {
+        let socket = DeskSocket()
+        socket.push(#"{"type":"session.updated"}"#)
+        lock.withLock { made.append(socket) }
+        return socket
+    }
+    func set(_ id: ObjectIdentifier, _ input: AsyncStream<Data>.Continuation?) {
+        lock.withLock {
+            inputs[id]?.finish()
+            inputs[id] = input
+            most = max(most, inputs.count)
+        }
+    }
+    /// 50 ms of sound for every open microphone.
+    func feed() { lock.withLock { inputs.values.forEach { $0.yield(Data(repeating: 20, count: 2400)) } } }
+    func final(_ id: String, _ text: String) {
+        sockets.last?.push(#"{"type":"input_audio_buffer.committed","item_id":"\#(id)"}"#)
+        sockets.last?.push(#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"\#(id)","transcript":"\#(text)"}"#)
+    }
+}
+
+private final class DeskMicrophone: AudioSource, @unchecked Sendable {
+    private let desk: Desk
+    init(desk: Desk) { self.desk = desk }
+    func start() throws -> AsyncStream<Data> {
+        let (stream, input) = AsyncStream<Data>.makeStream()
+        desk.set(ObjectIdentifier(self), input)
+        return stream
+    }
+    func stop() { desk.set(ObjectIdentifier(self), nil) }
+}
+
+private final class DeskSocket: TranscriptionSocket, @unchecked Sendable {
+    private let inner = ScriptedSocket(), lock = NSLock()
+    private var count = 0
+    var commits: Int { lock.withLock { count } }
+    func push(_ text: String) { inner.push(text) }
+    func drop() { inner.drop() }
+    func send(_ text: String) async throws { if text.contains("input_audio_buffer.commit") { lock.withLock { count += 1 } } }
+    func receive() async throws -> String { try await inner.receive() }
+    func close() { inner.close() }
+}
+
+private final class KeyEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [TalkKeyEvent] = []
+    func add(_ event: TalkKeyEvent) { lock.withLock { list.append(event) } }
+    private var all: [TalkKeyEvent] { lock.withLock { list } }
+    var statuses: [VoiceStatus] { all.compactMap { if case .voice(let status) = $0 { return status } else { return nil } } }
+    var toggles: Int { all.filter { if case .toggleHandsFree = $0 { return true } else { return false } }.count }
+    var questions: Int { all.filter { if case .needsMicrophone = $0 { return true } else { return false } }.count }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+    init(_ value: Bool) { self.value = value }
+    var isOn: Bool { get { lock.withLock { value } } set { lock.withLock { value = newValue } } }
+}

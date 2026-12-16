@@ -104,6 +104,7 @@ enum TranscriptionProtocol {
     }
 
     static let commit = json(["type": "input_audio_buffer.commit"])
+    static let clear = json(["type": "input_audio_buffer.clear"])
 
     static func json(_ object: [String: Any]) -> String {
         String(decoding: (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
