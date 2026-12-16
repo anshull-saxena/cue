@@ -9,7 +9,7 @@ if (( $# )); then
   exit 2
 fi
 if [[ ! -f Sources/LiveBrain/LiveBrain.swift ]] || grep -q 'SKYSTEER_BRAIN' Sources/SkySteerApp/*.swift; then
-  echo "This checkout predates the single Live CU app. Use the current SkySteer trial checkout." >&2
+  echo "This checkout is too old to build the current SkySteer app. Update it, then run Scripts/try.sh again." >&2
   exit 1
 fi
 

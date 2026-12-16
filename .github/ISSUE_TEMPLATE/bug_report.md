@@ -15,7 +15,7 @@ A clear and concise description of what went wrong.
 - macOS version: (e.g. macOS 14.6 / 15.x)
 - Apple Silicon / Intel:
 - SkySteer commit SHA:
-- Input: (Type a Task / Talk)
+- Input: (Type a Task / hold the talk key / hands-free)
 - OpenAI model: (default `gpt-6.1-terra`)
 
 ## Steps to Reproduce
