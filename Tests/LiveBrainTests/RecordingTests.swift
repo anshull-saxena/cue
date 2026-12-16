@@ -247,6 +247,9 @@ import XCTest
         let reply1Lines = try XCTUnwrap(reply1["lines"] as? [String])
         XCTAssertTrue(reply1Lines.contains("Thinking out loud secret-prose-line"))
         XCTAssertTrue(reply1Lines.contains("note secret-note-text"))
+        XCTAssertEqual(reply1["processed_lines"] as? Int, 5)
+        XCTAssertEqual(reply1["stream_complete"] as? Bool, false)
+        XCTAssertEqual(reply1["cancelled"] as? Bool, true)
 
         // Commands: arguments and outcomes (sent, refused with reason, note, ask_user, answer).
         let commands = recorded.filter { $0["event"] as? String == "command" }
@@ -401,6 +404,123 @@ import XCTest
         XCTAssertEqual(lines.map { $0["build"] as? String }, ["1a2b3c4-dirty", "other"])
         XCTAssertEqual(TraceHistory.load(folder: traces), [], "session_started alone is not a task")
     }
+
+    func testModelReplyKeepsAllReceivedLinesWhenCommandIsRefused() async throws {
+        let toggle = RecordingSwitch()
+        toggle.isOn = true
+        let log = try LiveRunLog(folder: traces)
+        let recorder = SessionRecorder(toggle: toggle, folder: recordings, trace: log.path)
+        let events = Collector(), calls = Counter()
+        let fullReply = ["key cmd+shift+q", "click 20 20", "note after", "done"]
+        let brain = LiveBrain(options: LiveOptions(), key: "k", frames: FakeFrames(makeFrame(id: 1)),
+                              desktop: FakeDesktop(), sink: RecordingSink(), log: log, onEvent: { events.add($0) },
+                              reader: { _, log, first, line in
+            let call = calls.next()
+            log?.write("request_sent")
+            first()
+            for text in call == 1 ? fullReply : ["done"] { line(text) }
+            log?.write("response_done")
+        }, recorder: recorder)
+        brain.start()
+        brain.submit("Do the steps")
+        _ = await waitUntil { !brain.isTaskOpen && events.kinds().contains(.failed) }
+        brain.shutdown()
+
+        let dir = try XCTUnwrap(recorder.path)
+        let recorded = try readJSONLines(dir + "/events.jsonl")
+        let reply = try XCTUnwrap(recorded.first { $0["event"] as? String == "model_reply" && $0["request"] as? Int == 1 })
+        XCTAssertEqual(reply["lines"] as? [String], fullReply)
+        XCTAssertEqual(reply["text"] as? String, fullReply.joined(separator: "\n"))
+        XCTAssertEqual(reply["processed_lines"] as? Int, 1)
+        XCTAssertEqual(reply["stream_complete"] as? Bool, true)
+        XCTAssertNil(reply["cancelled"])
+    }
+
+    func testModelReplyKeepsAllReceivedLinesAndMarksCancelledOnTakeoverAfterStreamFinished() async throws {
+        let toggle = RecordingSwitch()
+        toggle.isOn = true
+        let log = try LiveRunLog(folder: traces)
+        let recorder = SessionRecorder(toggle: toggle, folder: recordings, trace: log.path)
+        let events = Collector()
+        let fullReply = ["wait 800", "click 20 20", "done"]
+        let streamFinished = Flag()
+        let brain = LiveBrain(options: LiveOptions(), key: "k", frames: FakeFrames(makeFrame(id: 1)),
+                              desktop: FakeDesktop(), sink: RecordingSink(), log: log, onEvent: { events.add($0) },
+                              reader: { _, log, first, line in
+            log?.write("request_sent")
+            first()
+            for text in fullReply { line(text) }
+            log?.write("response_done")
+            streamFinished.set()
+        }, recorder: recorder)
+        brain.start()
+        brain.submit("Wait then click")
+        _ = await waitUntil { streamFinished.isSet && events.kinds().contains(.command) }
+        brain.stopTask(.takeoverClick)
+        _ = await waitUntil { !brain.isTaskOpen }
+        brain.shutdown()
+
+        let dir = try XCTUnwrap(recorder.path)
+        let recorded = try readJSONLines(dir + "/events.jsonl")
+        let reply = try XCTUnwrap(recorded.first { $0["event"] as? String == "model_reply" && $0["request"] as? Int == 1 })
+        XCTAssertEqual(reply["lines"] as? [String], fullReply)
+        XCTAssertEqual(reply["text"] as? String, fullReply.joined(separator: "\n"))
+        XCTAssertEqual(reply["processed_lines"] as? Int, 1)
+        XCTAssertEqual(reply["stream_complete"] as? Bool, true)
+        XCTAssertEqual(reply["cancelled"] as? Bool, true)
+    }
+
+    func testMidTaskWordsStoppedBeforeNextRequestAreRecordedWithoutDuplicates() async throws {
+        let toggle = RecordingSwitch()
+        toggle.isOn = true
+        let log = try LiveRunLog(folder: traces)
+        let recorder = SessionRecorder(toggle: toggle, folder: recordings, trace: log.path)
+        let events = Collector(), calls = Counter()
+        let brain = LiveBrain(options: LiveOptions(), key: "k", frames: FakeFrames(makeFrame(id: 1)),
+                              desktop: FakeDesktop(), sink: RecordingSink(), log: log, onEvent: { events.add($0) },
+                              reader: { _, log, first, line in
+            let call = calls.next()
+            log?.write("request_sent")
+            first()
+            line(call == 1 ? "wait 800" : "done")
+            log?.write("response_done")
+        }, recorder: recorder)
+        brain.start()
+
+        // Task 1 starts, wait runs, mid-task words arrive and takeover happens before a second request can consume them.
+        brain.hear(text: "Initial task", sent: Sent(at: nowMs(), waitMs: 1, focusReady: true))
+        _ = await waitUntil { events.kinds().contains(.command) }
+        brain.hear(text: "Also check totals", sent: Sent(at: nowMs(), waitMs: 1, focusReady: true))
+        brain.stopTask(.takeoverClick)
+        _ = await waitUntil { !brain.isTaskOpen }
+
+        // Continue runs Task 2 with the kept ledger.
+        brain.continueTask()
+        _ = await waitUntil { !brain.isTaskOpen && events.saidDone() }
+
+        // Task 3 is stopped immediately before takeWords(first: true) runs: initial instruction must not duplicate in words_added.
+        brain.hear(text: "Stopped before turn", sent: Sent(at: nowMs(), waitMs: 1, focusReady: true))
+        brain.stopTask(.takeoverClick)
+        _ = await waitUntil { !brain.isTaskOpen }
+        brain.shutdown()
+
+        let dir = try XCTUnwrap(recorder.path)
+        let recorded = try readJSONLines(dir + "/events.jsonl")
+        let t1Added = recorded.filter { $0["event"] as? String == "words_added" && $0["task"] as? Int == 1 }
+        XCTAssertEqual(t1Added.count, 1)
+        XCTAssertEqual(t1Added.first?["text"] as? String, "Also check totals")
+        XCTAssertEqual(t1Added.first?["source"] as? String, "typed")
+
+        let t3Added = recorded.filter { $0["event"] as? String == "words_added" && $0["task"] as? Int == 3 }
+        XCTAssertEqual(t3Added.count, 0, "initial task_started words must not duplicate as words_added on early stop")
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
 }
 
 private final class DataBox: @unchecked Sendable {
