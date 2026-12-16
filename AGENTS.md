@@ -2,7 +2,7 @@
 
 ## When someone asks you to install
 
-Work from the trial checkout they provided. Do not switch branches or overwrite an existing app. Confirm that the checkout contains the single Live CU app before packaging. Read `Scripts/try.sh` for the compatibility check. If the sources are missing or another SkySteer is running, stop and tell the user.
+Work from the checkout they provided. Do not switch branches or overwrite an existing app. Confirm that the checkout contains the current menu-bar app before packaging. Read `Scripts/try.sh` for the compatibility check. If the sources are missing or another SkySteer is running, stop and tell the user.
 
 Run these from the repository root on macOS 14 or later with Swift 5.9 or newer.
 
