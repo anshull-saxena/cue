@@ -203,7 +203,32 @@ public enum LiveHardLines {
     public static func isBlocked(_ chord: KeyChord) -> Bool { SafetyPolicy.isBlocked(chord) }
 }
 
+/// Electron apps keep their accessibility tree switched off until a client sets `AXManualAccessibility` on the
+/// app, so their focused field reads as unknown and typing into it is refused. Each app is asked once; the tree
+/// builds a moment later, while the executor still waits for focus after a click.
+final class AccessibilityTreeSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: Set<Int32> = []
+    private let own: Int32
+    private let set: (Int32) -> AXError
+
+    init(own: Int32 = getpid(), set: @escaping (Int32) -> AXError) { (self.own, self.set) = (own, set) }
+
+    func expose(_ pid: Int32) {
+        guard pid > 0, pid != own, lock.withLock({ asked.insert(pid).inserted }) else { return }
+        // An app still starting up, or Accessibility not granted yet, may succeed later. Any other answer,
+        // including the attribute being unsupported by an ordinary Cocoa app, is final.
+        if [.cannotComplete, .apiDisabled].contains(set(pid)) { _ = lock.withLock { asked.remove(pid) } }
+    }
+}
+
 public enum LiveAccessibility {
+    static let tree = AccessibilityTreeSwitch { pid in
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25) // a hung app must not stall the loop
+        return AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+
     private static let system: AXUIElement = {
         let element = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(element, 0.25) // a hung app must not stall the loop
@@ -250,7 +275,10 @@ public enum LiveAccessibility {
         var found: AXUIElement?
         guard AXIsProcessTrusted(), AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success,
               let found else { return LiveTarget() }
-        return describe(found)
+        let target = describe(found)
+        // A click usually comes before typing, so the tree starts building before the field is read.
+        if let pid = target.pid { tree.expose(pid) }
+        return target
     }
 
     public static func focusedElement() -> ElementRef? {
@@ -268,6 +296,7 @@ public enum LiveAccessibility {
 
     /// The focused field, plus the button Return would press in the focused window.
     public static func focus() -> LiveTarget {
+        if AXIsProcessTrusted(), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier { tree.expose(pid) }
         var target = (AXIsProcessTrusted() ? element(system, kAXFocusedUIElementAttribute).map(describe) : nil) ?? LiveTarget()
         if IsSecureEventInputEnabled() { target.isPassword = true }
         if target.label.isEmpty, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
