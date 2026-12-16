@@ -157,6 +157,7 @@ final class FakeAudio: AudioSource, @unchecked Sendable {
     private var continuation: AsyncStream<Data>.Continuation?
     private var stopsStorage = 0
     var startError: Error?
+    var onStop: (() -> Void)?
 
     var stops: Int { lock.lock(); defer { lock.unlock() }; return stopsStorage }
 
@@ -188,6 +189,7 @@ final class FakeAudio: AudioSource, @unchecked Sendable {
         let c = continuation
         continuation = nil
         lock.unlock()
+        onStop?()
         c?.finish()
     }
 }

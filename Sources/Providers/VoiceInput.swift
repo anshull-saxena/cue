@@ -56,7 +56,7 @@ public struct VoiceOptions: Sendable {
     /// Push to talk: nothing is uploaded or shown before the key has been down this long.
     public var holdAfter = TalkKey.holdAfter
     /// Push to talk: the microphone hands over sound in pieces, and the one under way at release still has the end of
-    /// the last word. This is the longest wait for it.
+    /// the last word. So it stays open this long after the release.
     public var releaseTail: TimeInterval = 0.15
     /// Push to talk: a connection unused for longer may be gone without a sign, so the next press opens a new one.
     public var idleLimit: TimeInterval = 60
@@ -358,8 +358,9 @@ actor VoiceEngine {
 
     private func endTalking() {
         releasedAt = nil
-        closeMicrophone()
+        // Closing some microphones takes long, and the transcript need not wait for it.
         commitOrDrop()
+        closeMicrophone()
         drain()
     }
 
@@ -428,7 +429,8 @@ actor VoiceEngine {
         guard continuous else {
             guard openIndex != nil else { return }
             if withheld != nil { withheld?.append(chunk) } else { upload(chunk) }
-            if releasedAt != nil { endTalking() } else if clock() - pressedAt >= options.holdAfter { admit() }
+            // Pieces from before the release may still come in after it, so only the time says when the last word is in.
+            if releasedAt == nil, clock() - pressedAt >= options.holdAfter { admit() }
             return
         }
         switch vad.feed(chunk) {
