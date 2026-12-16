@@ -144,8 +144,9 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     /// Opens no microphone and no connection before the key is held.
     func listenToTalkKey(apiKey: String, log: LiveRunLog?, mayListen: @escaping @Sendable () -> Bool,
                          notify: @escaping @Sendable (TalkKeyEvent) -> Void) {
-        let input = makeVoice(HeldSpeech(bridge: bridge, log: log), apiKey) { notify(.voice($0)) }
-        let hold = HoldToTalk(input: input, mayListen: mayListen, log: log, notify: notify)
+        let speech = HeldSpeech(bridge: bridge, log: log)
+        let input = makeVoice(speech, apiKey) { notify(.voice($0)) }
+        let hold = HoldToTalk(input: input, speech: speech, mayListen: mayListen, log: log, notify: notify)
         self.hold = hold
         bridge.setTalk { [weak hold] in hold?.take($0) }
     }

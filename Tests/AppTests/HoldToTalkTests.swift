@@ -23,7 +23,7 @@ import SkySteerCore
         let brain = self.brain!
         bridge = LiveBridge(gate: brain.gate) { work in DispatchQueue.main.async { MainActor.assumeIsolated { work(brain) } } }
         run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
-            VoiceInput(target: target, audio: desk.microphone(), connect: { desk.connect() }, onStatus: status)
+            VoiceInput(target: target, audio: desk.microphone(), connect: { try desk.connect() }, onStatus: status)
         }
         run.listenToTalkKey(apiKey: "k", log: log, mayListen: { allowed.isOn }, notify: { keys.add($0) })
     }
@@ -114,6 +114,30 @@ import SkySteerCore
         await until { self.desk.open == 1 }
         bridge.talk(.cancelled)
         bridge.talk(.released)
+    }
+
+    func testThePressItselfHoldsInputHoweverLongTheMicrophoneTakes() async {
+        for fails in [false, true] {
+            if fails {
+                try? await tearDown()
+                try? await setUp()
+            }
+            model.script = [["wait 3000", "click 100 60"], ["click 20 20"], ["done"]]
+            await startTask()
+            let stuck = DispatchSemaphore(value: 0)
+            desk.setStuck(stuck, connectFails: fails)
+            let ticket = brain.gate.ticket
+            bridge.talk(.pressed)
+            XCTAssertTrue(brain.gate.isSpeaking, "before the call returns")
+            XCTAssertEqual(brain.gate.ticket, ticket + 1)
+            XCTAssertEqual(desk.open, 0)
+            desk.setStuck(nil, connectFails: fails)
+            stuck.signal()
+            bridge.talk(.tapped)
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "fails: \(fails)")
+            XCTAssertFalse(brain.gate.isSpeaking)
+        }
     }
 
     func testAShortcutDuringATaskIsStillATakeover() async {
@@ -275,7 +299,13 @@ private final class Desk: @unchecked Sendable {
     var commits: Int { sockets.reduce(0) { $0 + $1.commits } }
 
     func microphone() -> any AudioSource { DeskMicrophone(desk: self) }
-    func connect() -> any TranscriptionSocket {
+    private var stuck: DispatchSemaphore?, fails = false
+    /// The next connection waits, and then may not open.
+    func setStuck(_ semaphore: DispatchSemaphore?, connectFails: Bool) { lock.withLock { (stuck, fails) = (semaphore, connectFails) } }
+    func connect() throws -> any TranscriptionSocket {
+        let (stuck, fails) = lock.withLock { (self.stuck, self.fails) }
+        stuck?.wait()
+        if fails { throw ProviderError.network }
         let socket = DeskSocket()
         socket.push(#"{"type":"session.updated"}"#)
         lock.withLock { made.append(socket) }

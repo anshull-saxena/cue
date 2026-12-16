@@ -14,34 +14,39 @@ enum TalkKeyEvent: Sendable {
     case failed(Error)
 }
 
-/// Speaks for the talk key: the microphone is open only while it is held. Works off the main thread, so that pressing
-/// the key holds input and opens the microphone also while the main thread is busy.
+/// Speaks for the talk key: the microphone is open only while it is held. Input is held on the thread of the monitor;
+/// the microphone opens off the main thread, so also while that is busy.
 final class HoldToTalk: @unchecked Sendable {
     private let input: VoiceInput
+    private let speech: HeldSpeech
     private let mayListen: @Sendable () -> Bool
     private let log: LiveRunLog?
     private let notify: @Sendable (TalkKeyEvent) -> Void
-    private let gestures = AsyncStream<(TalkGesture, Double)>.makeStream()
+    private let gestures = AsyncStream<(TalkGesture, Double, Int?)>.makeStream()
     private let lock = NSLock()
     /// The request that turned hands-free on. Its microphone hears everything, so the key opens no second one.
     private var handsFree: Int?
     private var worker: Task<Void, Never>?
 
-    init(input: VoiceInput, mayListen: @escaping @Sendable () -> Bool, log: LiveRunLog?,
+    init(input: VoiceInput, speech: HeldSpeech, mayListen: @escaping @Sendable () -> Bool, log: LiveRunLog?,
          notify: @escaping @Sendable (TalkKeyEvent) -> Void) {
-        (self.input, self.mayListen, self.log, self.notify) = (input, mayListen, log, notify)
+        (self.input, self.speech, self.mayListen, self.log, self.notify) = (input, speech, mayListen, log, notify)
         let stream = gestures.stream
         worker = Task.detached { [weak self] in
             var isOpen = false
-            for await (gesture, at) in stream {
+            for await (gesture, at, ticket) in stream {
                 guard let self else { return }
-                isOpen = await self.handle(gesture, at: at, isOpen: isOpen)
+                isOpen = await self.handle(gesture, at: at, ticket: ticket, isOpen: isOpen)
             }
         }
     }
 
-    /// Called on the thread of the input monitor.
-    func take(_ gesture: TalkGesture) { gestures.continuation.yield((gesture, nowMs())) }
+    /// Called on the thread of the input monitor. Nothing is sent to the Mac from here on, however long the microphone
+    /// and the connection take. Whether the microphone is allowed is looked up later, as that can wait for macOS.
+    func take(_ gesture: TalkGesture) {
+        let ticket = gesture == .pressed && !isHandsFree ? speech.hold() : nil
+        gestures.continuation.yield((gesture, nowMs(), ticket))
+    }
 
     func handsFreeStarts(_ request: Int) { lock.withLock { handsFree = request } }
     /// Without a request, whichever it is.
@@ -51,11 +56,18 @@ final class HoldToTalk: @unchecked Sendable {
     private var isHandsFree: Bool { lock.withLock { handsFree != nil } }
 
     /// Returns whether the microphone is open for the key.
-    private func handle(_ gesture: TalkGesture, at time: Double, isOpen: Bool) async -> Bool {
+    private func handle(_ gesture: TalkGesture, at time: Double, ticket: Int?, isOpen: Bool) async -> Bool {
         switch gesture {
         case .pressed:
-            guard !isHandsFree, mayListen() else { return false }
+            guard let ticket else { return false }
+            guard !isHandsFree, mayListen() else {
+                speech.release(ticket: ticket)
+                return false
+            }
             log?.write("talk_pressed", at: time)
+            speech.prepare(ticket)
+            // A press that never got as far as a sentence.
+            defer { speech.releasePrepared() }
             do { try await input.start(continuous: false) } catch {
                 notify(.failed(error))
                 return false
@@ -90,13 +102,26 @@ final class HoldToTalk: @unchecked Sendable {
 }
 
 /// The way of held speech to the brain. Closing hands-free closes only its own microphone's way.
-final class HeldSpeech: SpeechTarget {
+final class HeldSpeech: SpeechTarget, @unchecked Sendable {
     private let bridge: LiveBridge
     private let log: LiveRunLog?
+    private let lock = NSLock()
+    private var prepared: Int?
     init(bridge: LiveBridge, log: LiveRunLog?) { (self.bridge, self.log) = (bridge, log) }
 
     var speechTicket: Int { bridge.speechTicket }
-    func holdForSpeech() -> Int? { bridge.holdForSpeech(byKey: true) }
+    func hold() -> Int? { bridge.holdForSpeech(byKey: true) }
+    /// The next sentence belongs to the hold its press has already taken.
+    func prepare(_ ticket: Int) { lock.withLock { prepared = ticket } }
+    func releasePrepared() { if let ticket = takePrepared() { release(ticket: ticket) } }
+    private func takePrepared() -> Int? {
+        lock.withLock {
+            defer { prepared = nil }
+            return prepared
+        }
+    }
+
+    func holdForSpeech() -> Int? { takePrepared() ?? hold() }
     func stop(_ reason: String, ticket: Int?) { bridge.stop(reason, ticket: ticket, byKey: true) }
     func release(ticket: Int?) { bridge.release(ticket: ticket, byKey: true) }
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
