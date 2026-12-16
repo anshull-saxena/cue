@@ -4,178 +4,201 @@ import SwiftUI
 
 /// Where the answer bubble goes. AppKit coordinates: origin at the bottom left, y grows upward.
 enum BubbleLayout {
-    static let width: CGFloat = 420
+    static let width: CGFloat = 440
     static let maxTextHeight: CGFloat = 360
-    /// Space between the point and the bubble's body; the tail fills most of it.
-    static let gap: CGFloat = 14, tail: CGFloat = 10, margin: CGFloat = 8
-    /// The tail's base and how close it may come to a corner.
-    static let tailBase: CGFloat = 18, tailInset: CGFloat = 22
-
-    /// The side of the body the tail comes out of.
-    enum Side: Equatable { case left, right, top, bottom }
+    /// Space between the point and the card, and between the card and the screen's edge.
+    static let gap: CGFloat = 14, margin: CGFloat = 8
+    /// Transparent room around the card in its window, for the shadow and the close button over the corner.
+    static let insets = NSEdgeInsets(top: 28, left: 28, bottom: 40, right: 28)
 
     struct Placement: Equatable {
-        /// The whole window: the body plus room for the tail.
-        var frame: CGRect
-        var tail: Side?
-        /// Where the tail meets its side, measured from the body's top (left and right sides) or left edge (top and bottom).
-        var offset: CGFloat = 0
+        /// The card itself.
+        var card: CGRect
+        /// The window: the card with room for its shadow and close button.
+        var frame: CGRect { CGRect(x: card.minX - insets.left, y: card.minY - insets.bottom,
+                                   width: card.width + insets.left + insets.right, height: card.height + insets.top + insets.bottom) }
     }
 
-    /// Beside the point, on the first side where the whole bubble fits: right, left, below, above.
-    /// Where none does, it stays on screen without a tail.
-    static func place(_ body: CGSize, pointingAt point: CGPoint, in visible: CGRect) -> Placement {
+    /// Beside the point, on the first side where the whole card fits: right, left, below, above.
+    /// Where none does, it stays on screen as close to the point as it can.
+    static func place(_ card: CGSize, near point: CGPoint, in visible: CGRect) -> Placement {
         let area = visible.insetBy(dx: margin, dy: margin)
         func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(value, low), max(low, high)) }
-        let midY = clamp(point.y - body.height / 2, area.minY, area.maxY - body.height)
-        let midX = clamp(point.x - body.width / 2, area.minX, area.maxX - body.width)
-        let candidates: [(CGRect, Side)] = [
-            (CGRect(x: point.x + gap, y: midY, width: body.width, height: body.height), .left),
-            (CGRect(x: point.x - gap - body.width, y: midY, width: body.width, height: body.height), .right),
-            (CGRect(x: midX, y: point.y - gap - body.height, width: body.width, height: body.height), .top),
-            (CGRect(x: midX, y: point.y + gap, width: body.width, height: body.height), .bottom),
+        let midY = clamp(point.y - card.height / 2, area.minY, area.maxY - card.height)
+        let midX = clamp(point.x - card.width / 2, area.minX, area.maxX - card.width)
+        let candidates = [
+            CGRect(x: point.x + gap, y: midY, width: card.width, height: card.height),
+            CGRect(x: point.x - gap - card.width, y: midY, width: card.width, height: card.height),
+            CGRect(x: midX, y: point.y - gap - card.height, width: card.width, height: card.height),
+            CGRect(x: midX, y: point.y + gap, width: card.width, height: card.height),
         ]
-        for (rect, side) in candidates where area.contains(rect) {
-            switch side {
-            case .left, .right:
-                let offset = clamp(rect.maxY - point.y, tailInset, body.height - tailInset)
-                let frame = side == .left ? CGRect(x: rect.minX - tail, y: rect.minY, width: rect.width + tail, height: rect.height)
-                    : CGRect(x: rect.minX, y: rect.minY, width: rect.width + tail, height: rect.height)
-                return Placement(frame: frame, tail: side, offset: offset)
-            case .top, .bottom:
-                let offset = clamp(point.x - rect.minX, tailInset, body.width - tailInset)
-                let frame = side == .top ? CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + tail)
-                    : CGRect(x: rect.minX, y: rect.minY - tail, width: rect.width, height: rect.height + tail)
-                return Placement(frame: frame, tail: side, offset: offset)
-            }
-        }
-        return Placement(frame: CGRect(x: midX, y: midY, width: body.width, height: body.height), tail: nil)
+        let rect = candidates.first { area.contains($0) } ?? CGRect(x: midX, y: midY, width: card.width, height: card.height)
+        return Placement(card: rect)
     }
 
     /// Under the capsule, for an answer about nothing on the screen.
-    static func place(_ body: CGSize, below capsule: CGRect, in visible: CGRect) -> Placement {
+    static func place(_ card: CGSize, below capsule: CGRect, in visible: CGRect) -> Placement {
         let area = visible.insetBy(dx: margin, dy: margin)
-        let x = min(max(capsule.midX - body.width / 2, area.minX), max(area.minX, area.maxX - body.width))
-        let y = max(area.minY, capsule.minY - margin - body.height)
-        return Placement(frame: CGRect(x: x, y: y, width: body.width, height: body.height), tail: nil)
+        let x = min(max(capsule.midX - card.width / 2, area.minX), max(area.minX, area.maxX - card.width))
+        let y = max(area.minY, capsule.minY - gap - card.height)
+        return Placement(card: CGRect(x: x, y: y, width: card.width, height: card.height))
     }
 
     /// A point from the brain, origin at the top left of the main display, in AppKit's coordinates.
     static func appKitPoint(_ point: CGPoint, mainHeight: CGFloat) -> CGPoint { CGPoint(x: point.x, y: mainHeight - point.y) }
 }
 
-/// A rounded body with a tail on one side, as one outline so the border has no seam.
-struct BubbleShape: Shape {
-    let tail: BubbleLayout.Side?
-    let offset: CGFloat
-    var radius: CGFloat = 14
+/// The frosted-glass look. Light values are the design's; dark ones mirror them.
+enum BubbleStyle {
+    static let fontSize: CGFloat = 15
+    /// 1.55 line height at 15 points.
+    static let lineSpacing: CGFloat = 5.3
+    static let paragraphSpacing: CGFloat = 8
+    static let radius: CGFloat = 12
+    static let padding = EdgeInsets(top: 16, leading: 20, bottom: 18, trailing: 20)
+    static let close: CGFloat = 24, closeOffset: CGFloat = 10
 
-    func path(in rect: CGRect) -> Path {
-        let length = BubbleLayout.tail, half = BubbleLayout.tailBase / 2
-        var body = rect
-        switch tail {
-        case .left: body.origin.x += length; body.size.width -= length
-        case .right: body.size.width -= length
-        case .top: body.origin.y += length; body.size.height -= length
-        case .bottom: body.size.height -= length
-        case nil: break
-        }
-        let r = min(radius, body.width / 2, body.height / 2)
-        var path = Path()
-        // Clockwise from the top left corner, in SwiftUI's coordinates (y grows downward).
-        path.move(to: CGPoint(x: body.minX + r, y: body.minY))
-        if tail == .top {
-            let x = body.minX + offset
-            path.addLine(to: CGPoint(x: x - half, y: body.minY))
-            path.addLine(to: CGPoint(x: x, y: rect.minY))
-            path.addLine(to: CGPoint(x: x + half, y: body.minY))
-        }
-        path.addLine(to: CGPoint(x: body.maxX - r, y: body.minY))
-        path.addArc(center: CGPoint(x: body.maxX - r, y: body.minY + r), radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
-        if tail == .right {
-            let y = body.minY + offset
-            path.addLine(to: CGPoint(x: body.maxX, y: y - half))
-            path.addLine(to: CGPoint(x: rect.maxX, y: y))
-            path.addLine(to: CGPoint(x: body.maxX, y: y + half))
-        }
-        path.addLine(to: CGPoint(x: body.maxX, y: body.maxY - r))
-        path.addArc(center: CGPoint(x: body.maxX - r, y: body.maxY - r), radius: r, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-        if tail == .bottom {
-            let x = body.minX + offset
-            path.addLine(to: CGPoint(x: x + half, y: body.maxY))
-            path.addLine(to: CGPoint(x: x, y: rect.maxY))
-            path.addLine(to: CGPoint(x: x - half, y: body.maxY))
-        }
-        path.addLine(to: CGPoint(x: body.minX + r, y: body.maxY))
-        path.addArc(center: CGPoint(x: body.minX + r, y: body.maxY - r), radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        if tail == .left {
-            let y = body.minY + offset
-            path.addLine(to: CGPoint(x: body.minX, y: y + half))
-            path.addLine(to: CGPoint(x: rect.minX, y: y))
-            path.addLine(to: CGPoint(x: body.minX, y: y - half))
-        }
-        path.addLine(to: CGPoint(x: body.minX, y: body.minY + r))
-        path.addArc(center: CGPoint(x: body.minX + r, y: body.minY + r), radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        path.closeSubpath()
-        return path
+    static func tint(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 44 / 255, green: 44 / 255, blue: 48 / 255).opacity(0.72)
+            : Color(red: 246 / 255, green: 246 / 255, blue: 248 / 255).opacity(0.72)
+    }
+    static func text(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 245 / 255, green: 245 / 255, blue: 247 / 255) : Color(red: 29 / 255, green: 29 / 255, blue: 31 / 255)
+    }
+    static func ring(_ scheme: ColorScheme) -> Color { scheme == .dark ? .white.opacity(0.14) : .black.opacity(0.14) }
+    static func closeFill(_ scheme: ColorScheme, hovered: Bool) -> Color {
+        scheme == .dark ? Color(red: 72 / 255, green: 72 / 255, blue: 76 / 255).opacity(hovered ? 1 : 0.95) : .white.opacity(hovered ? 1 : 0.9)
+    }
+    static func closeGlyph(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 229 / 255, green: 229 / 255, blue: 234 / 255) : Color(red: 58 / 255, green: 58 / 255, blue: 60 / 255)
     }
 }
 
 @MainActor final class BubbleModel: ObservableObject {
     @Published var text = ""
-    @Published var tail: BubbleLayout.Side?
-    @Published var offset: CGFloat = 0
+    /// The pointer is over the card or its close button.
+    @Published var hovering = false
+}
+
+/// The answer, paragraph by paragraph, as frosted glass. Nothing else: no title, no buttons until the pointer is over it.
+struct AnswerCard: View {
+    let text: String
+    @Environment(\.colorScheme) private var scheme
+
+    /// Blank lines part paragraphs; a single line break stays inside one.
+    static func paragraphs(_ text: String) -> [String] {
+        text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .newlines) }.filter { !$0.isEmpty }
+    }
+
+    /// Bold, italics, code and links from the model; bold is semibold, as in the design. Anything else stays plain text.
+    static func styled(_ text: String) -> AttributedString {
+        var styled = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+        let strong = styled.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }.map(\.range)
+        for range in strong { styled[range].font = .system(size: BubbleStyle.fontSize, weight: .semibold) }
+        return styled
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BubbleStyle.paragraphSpacing) {
+            ForEach(Array(Self.paragraphs(text).enumerated()), id: \.offset) { _, paragraph in
+                Text(Self.styled(paragraph))
+                    .font(.system(size: BubbleStyle.fontSize))
+                    .lineSpacing(BubbleStyle.lineSpacing)
+                    .foregroundStyle(BubbleStyle.text(scheme))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(BubbleStyle.padding)
+        .frame(width: BubbleLayout.width)
+    }
 }
 
 struct AnswerBubbleView: View {
     @ObservedObject var bubble: BubbleModel
     let copy: () -> Void
     let close: () -> Void
-
-    /// Bold, italics, code and links from the model; anything else stays plain text.
-    static func styled(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var closeHovered = false
 
     var body: some View {
-        content.padding(edge, bubble.tail == nil ? 0 : BubbleLayout.tail)
-            .background(.regularMaterial, in: BubbleShape(tail: bubble.tail, offset: bubble.offset))
-            .overlay(BubbleShape(tail: bubble.tail, offset: bubble.offset).stroke(.separator))
+        ZStack(alignment: .topLeading) {
+            card.padding(.top, BubbleStyle.closeOffset).padding(.leading, BubbleStyle.closeOffset)
+            closeButton
+        }
+        // The close button sits outside the card, so both count as the card for hovering.
+        .background(HoverTracker { bubble.hovering = $0 })
+        .padding(EdgeInsets(top: BubbleLayout.insets.top - BubbleStyle.closeOffset, leading: BubbleLayout.insets.left - BubbleStyle.closeOffset,
+                            bottom: BubbleLayout.insets.bottom, trailing: BubbleLayout.insets.right))
     }
 
-    /// The part of the bubble that holds the answer, without its tail.
-    var content: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "text.bubble.fill").foregroundStyle(.green).accessibilityHidden(true)
-                Text("Answer").font(.headline)
-                Spacer(minLength: 4)
-                Button("Copy", action: copy).buttonStyle(CapsuleButtonStyle())
-                    .accessibilityHint("Copies the answer to the clipboard.")
-                Button(action: close) { Image(systemName: "xmark") }.buttonStyle(CapsuleButtonStyle())
-                    .accessibilityLabel("Close answer")
-            }
-            ScrollView {
-                Text(Self.styled(bubble.text)).font(.body)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxHeight: BubbleLayout.maxTextHeight)
-            .fixedSize(horizontal: false, vertical: true)
+    private var card: some View {
+        let shape = RoundedRectangle(cornerRadius: BubbleStyle.radius, style: .continuous)
+        return ScrollView {
+            AnswerCard(text: bubble.text)
         }
-        .padding(14)
         .frame(width: BubbleLayout.width)
+        .frame(maxHeight: BubbleLayout.maxTextHeight + BubbleStyle.padding.top + BubbleStyle.padding.bottom)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(BubbleStyle.tint(scheme), in: shape)
+        .background(.ultraThinMaterial, in: shape)
+        .overlay(shape.strokeBorder(BubbleStyle.ring(scheme), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.22), radius: 12, y: 10)
+        .contextMenu { Button("Copy", action: copy) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Answer")
+        .accessibilityValue(bubble.text)
+        .accessibilityAction(named: "Copy", copy)
     }
 
-    private var edge: Edge.Set {
-        switch bubble.tail {
-        case .left: return .leading
-        case .right: return .trailing
-        case .top: return .top
-        case .bottom: return .bottom
-        case nil: return []
+    private var closeButton: some View {
+        Button(action: close) {
+            Image(systemName: "xmark")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(BubbleStyle.closeGlyph(scheme))
+                .frame(width: BubbleStyle.close, height: BubbleStyle.close)
+                .background(BubbleStyle.closeFill(scheme, hovered: closeHovered), in: Circle())
+                .overlay(Circle().strokeBorder(scheme == .dark ? .white.opacity(0.18) : .black.opacity(0.18), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                .contentShape(Circle())
         }
+        .buttonStyle(.plain)
+        .onHover { closeHovered = $0 }
+        .opacity(bubble.hovering ? 1 : 0)
+        .scaleEffect(bubble.hovering || reduceMotion ? 1 : 0.85)
+        .animation(.easeInOut(duration: 0.15), value: bubble.hovering)
+        .accessibilityLabel("Close answer")
+    }
+}
+
+/// Mouse enter and exit for a window that is never key: SwiftUI's own hover follows the key window only.
+struct HoverTracker: NSViewRepresentable {
+    let changed: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.changed = changed
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) { view.changed = changed }
+
+    final class TrackingView: NSView {
+        var changed: ((Bool) -> Void)?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { changed?(true) }
+        override func mouseExited(with event: NSEvent) { changed?(false) }
+        // Clicks belong to the card and its button above this view.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
@@ -203,10 +226,12 @@ final class BubblePanel: NSPanel {
                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The card draws its own shadow, as the design has it.
+        panel.hasShadow = false
         panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.setAccessibilityLabel("SkySteer answer")
         let view = AnswerBubbleView(bubble: bubble, copy: { [weak self] in self?.copy() }, close: { [weak self] in self?.close() })
@@ -234,6 +259,7 @@ final class BubblePanel: NSPanel {
     private func update(hud: HUDState, live: Bool) {
         guard live, hud.phase == .answered, let text = hud.detail, closedRun != hud.run else {
             panel.orderOut(nil)
+            bubble.hovering = false
             state.answerOpen = false
             return
         }
@@ -242,29 +268,27 @@ final class BubblePanel: NSPanel {
 
     private func show(_ text: String, anchor: CGPoint?) {
         bubble.text = text
-        let size = Self.bodySize(text)
+        let size = Self.cardSize(text)
         let main = NSScreen.screens.first
         let placement: BubbleLayout.Placement
         if let anchor, let main {
             let point = BubbleLayout.appKitPoint(anchor, mainHeight: main.frame.height)
             let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? main
-            placement = BubbleLayout.place(size, pointingAt: point, in: screen.visibleFrame)
+            placement = BubbleLayout.place(size, near: point, in: screen.visibleFrame)
         } else {
             let visible = (NSScreen.main ?? main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
             placement = BubbleLayout.place(size, below: capsule(), in: visible)
         }
-        (bubble.tail, bubble.offset) = (placement.tail, placement.offset)
         panel.setFrame(placement.frame, display: true)
         panel.orderFrontRegardless()
         state.answerOpen = true
     }
 
-    /// How big the answer's body is, without the tail.
-    private static func bodySize(_ text: String) -> CGSize {
-        let probe = BubbleModel()
-        probe.text = text
-        let host = NSHostingController(rootView: AnswerBubbleView(bubble: probe, copy: {}, close: {}).content)
-        let size = host.sizeThatFits(in: CGSize(width: BubbleLayout.width, height: 10_000))
-        return CGSize(width: BubbleLayout.width, height: ceil(size.height))
+    /// How big the card is, without the room around it. Long answers stop at the height where they start to scroll.
+    static func cardSize(_ text: String) -> CGSize {
+        let host = NSHostingController(rootView: AnswerCard(text: text))
+        let height = host.sizeThatFits(in: CGSize(width: BubbleLayout.width, height: 10_000)).height
+        let most = BubbleLayout.maxTextHeight + BubbleStyle.padding.top + BubbleStyle.padding.bottom
+        return CGSize(width: BubbleLayout.width, height: ceil(min(height, most)))
     }
 }

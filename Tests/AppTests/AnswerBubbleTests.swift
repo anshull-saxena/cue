@@ -7,56 +7,47 @@ import SkySteerCore
 /// The answer bubble: where it goes, and that it says the whole answer. No window reaches the screen.
 @MainActor final class AnswerBubbleTests: XCTestCase {
     private let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
-    private let body = CGSize(width: BubbleLayout.width, height: 200)
+    private let card = CGSize(width: BubbleLayout.width, height: 120)
 
-    func testSitsRightOfThePointWhenThereIsRoom() throws {
-        let place = BubbleLayout.place(body, pointingAt: CGPoint(x: 300, y: 500), in: screen)
-        XCTAssertEqual(place.tail, .left)
-        XCTAssertEqual(place.frame.minX, 300 + BubbleLayout.gap - BubbleLayout.tail)
-        XCTAssertEqual(place.frame.width, body.width + BubbleLayout.tail)
-        // The tail meets the body at the point's height, measured from the top.
-        XCTAssertEqual(place.offset, place.frame.maxY - 500)
-        XCTAssertTrue(screen.contains(place.frame))
+    func testSitsRightOfThePointWhenThereIsRoom() {
+        let place = BubbleLayout.place(card, near: CGPoint(x: 300, y: 500), in: screen)
+        XCTAssertEqual(place.card.minX, 300 + BubbleLayout.gap)
+        XCTAssertEqual(place.card.midY, 500, "Level with the point")
+        XCTAssertTrue(screen.contains(place.card))
     }
 
     func testGoesLeftNearTheRightEdge() {
-        let place = BubbleLayout.place(body, pointingAt: CGPoint(x: 1300, y: 500), in: screen)
-        XCTAssertEqual(place.tail, .right)
-        XCTAssertEqual(place.frame.maxX, 1300 - BubbleLayout.gap + BubbleLayout.tail)
-        XCTAssertTrue(screen.contains(place.frame))
+        let place = BubbleLayout.place(card, near: CGPoint(x: 1300, y: 500), in: screen)
+        XCTAssertEqual(place.card.maxX, 1300 - BubbleLayout.gap)
     }
 
     func testGoesBelowOrAboveWhenNeitherSideHasRoom() {
         let narrow = CGRect(x: 0, y: 0, width: 600, height: 875)
-        let high = BubbleLayout.place(body, pointingAt: CGPoint(x: 300, y: 700), in: narrow)
-        XCTAssertEqual(high.tail, .top, "Below the point, tail on top")
-        XCTAssertLessThan(high.frame.maxY, 700)
-        let low = BubbleLayout.place(body, pointingAt: CGPoint(x: 300, y: 100), in: narrow)
-        XCTAssertEqual(low.tail, .bottom, "Above the point, tail underneath")
-        XCTAssertGreaterThan(low.frame.minY, 100)
-        XCTAssertEqual(low.offset, 300 - low.frame.minX)
+        let high = BubbleLayout.place(card, near: CGPoint(x: 300, y: 700), in: narrow)
+        XCTAssertEqual(high.card.maxY, 700 - BubbleLayout.gap, "Below the point")
+        let low = BubbleLayout.place(card, near: CGPoint(x: 300, y: 100), in: narrow)
+        XCTAssertEqual(low.card.minY, 100 + BubbleLayout.gap, "Above the point")
     }
 
-    func testStaysOnScreenWithoutATailWhenNothingFits() {
-        let tiny = CGRect(x: 0, y: 0, width: 500, height: 260)
-        let place = BubbleLayout.place(body, pointingAt: CGPoint(x: 250, y: 130), in: tiny)
-        XCTAssertNil(place.tail)
-        XCTAssertTrue(tiny.insetBy(dx: BubbleLayout.margin, dy: BubbleLayout.margin).contains(place.frame))
+    func testStaysOnScreenWhenNothingFits() {
+        let tiny = CGRect(x: 0, y: 0, width: 500, height: 200)
+        let place = BubbleLayout.place(card, near: CGPoint(x: 250, y: 100), in: tiny)
+        XCTAssertTrue(tiny.insetBy(dx: BubbleLayout.margin, dy: BubbleLayout.margin).contains(place.card))
     }
 
-    func testTheTailNeverLeavesTheBody() {
-        // A point near the top of the screen: the body is pushed down, the tail still starts inside the side.
-        let place = BubbleLayout.place(body, pointingAt: CGPoint(x: 300, y: 870), in: screen)
-        XCTAssertEqual(place.tail, .left)
-        XCTAssertEqual(place.offset, BubbleLayout.tailInset)
+    func testTheWindowLeavesRoomForTheShadowAndTheCloseButton() {
+        let place = BubbleLayout.place(card, near: CGPoint(x: 300, y: 500), in: screen)
+        XCTAssertEqual(place.frame.minX, place.card.minX - BubbleLayout.insets.left)
+        XCTAssertEqual(place.frame.maxY, place.card.maxY + BubbleLayout.insets.top)
+        XCTAssertGreaterThan(BubbleLayout.insets.top, BubbleStyle.closeOffset, "The close button over the corner is not cut off")
+        XCTAssertGreaterThan(BubbleLayout.insets.left, BubbleStyle.closeOffset)
     }
 
     func testWithoutAPointItGoesUnderTheCapsule() {
         let capsule = CGRect(x: 530, y: 800, width: 380, height: 60)
-        let place = BubbleLayout.place(body, below: capsule, in: screen)
-        XCTAssertNil(place.tail)
-        XCTAssertEqual(place.frame.midX, capsule.midX)
-        XCTAssertLessThan(place.frame.maxY, capsule.minY)
+        let place = BubbleLayout.place(card, below: capsule, in: screen)
+        XCTAssertEqual(place.card.midX, capsule.midX)
+        XCTAssertLessThan(place.card.maxY, capsule.minY)
     }
 
     func testBrainPointsAreFlippedIntoAppKit() {
@@ -72,22 +63,39 @@ import SkySteerCore
         XCTAssertNil(hud.anchor, "A new task closes the bubble")
     }
 
-    func testMarkdownIsStyledAndPlainTextKept() {
-        XCTAssertEqual(String(AnswerBubbleView.styled("**Founded** in 1987.\nSecond line").characters), "Founded in 1987.\nSecond line")
-        XCTAssertEqual(String(AnswerBubbleView.styled("a [b").characters), "a [b")
+    func testBlankLinesPartParagraphsAndBoldIsSemibold() {
+        XCTAssertEqual(AnswerCard.paragraphs("One\nstill one\n\nTwo\n\n\n"), ["One\nstill one", "Two"])
+        let styled = AnswerCard.styled("Press **u** to undo.")
+        XCTAssertEqual(String(styled.characters), "Press u to undo.")
+        XCTAssertEqual(styled.runs.filter { $0.font != nil }.count, 1)
+        XCTAssertEqual(String(AnswerCard.styled("a [b").characters), "a [b")
     }
 
-    func testDrawsEveryTailAndALongAnswerScrolls() throws {
-        let long = (1...30).map { "Line \($0) of a long summary about the Harbor Lantern Festival." }.joined(separator: "\n")
-        for (name, tail) in [("left", BubbleLayout.Side.left), ("top", .top), ("none", nil)] as [(String, BubbleLayout.Side?)] {
+    func testALongAnswerStopsGrowingAndScrolls() {
+        let long = (1...40).map { "Line \($0) of a long summary." }.joined(separator: "\n")
+        XCTAssertEqual(AnswerBubbleController.cardSize(long).height,
+                       BubbleLayout.maxTextHeight + BubbleStyle.padding.top + BubbleStyle.padding.bottom)
+        XCTAssertLessThan(AnswerBubbleController.cardSize("Short.").height, 80)
+    }
+
+    /// Drawn over a busy backdrop like the design's. SKYSTEER_RENDER_DIR keeps the pictures.
+    func testDrawsInBothThemesWithTheCloseButtonOnlyOnHover() throws {
+        let vim = "In Vim, press **u** to undo your last change and **Ctrl+R** to redo it.\n\n"
+            + "To undo several changes at once, type a number first: **5u** undoes the last five."
+        for hovering in [false, true] {
             for dark in [false, true] {
                 let bubble = BubbleModel()
-                bubble.text = name == "none" ? long : "**The Harbor Lantern Festival** began in 1987 and drew 41,000 visitors last year."
-                (bubble.tail, bubble.offset) = (tail, 40)
-                let size = try render(AnswerBubbleView(bubble: bubble, copy: {}, close: {}), dark: dark, name: "answer-bubble-\(name)-\(dark)")
-                let expected = BubbleLayout.width + (tail == .left ? BubbleLayout.tail : 0)
-                XCTAssertEqual(size.width, expected, accuracy: 0.5)
-                if name == "none" { XCTAssertLessThan(size.height, BubbleLayout.maxTextHeight + 80, "A long answer scrolls inside") }
+                (bubble.text, bubble.hovering) = (vim, hovering)
+                let view = ZStack {
+                    Color(red: 220 / 255, green: 221 / 255, blue: 224 / 255)
+                    HStack(spacing: 0) {
+                        Color.white
+                        Color(red: 47 / 255, green: 107 / 255, blue: 192 / 255)
+                    }
+                    AnswerBubbleView(bubble: bubble, copy: {}, close: {})
+                }
+                let size = try render(view, dark: dark, name: "answer-bubble-\(hovering ? "hover" : "rest")-\(dark ? "dark" : "light")")
+                XCTAssertEqual(size.width, BubbleLayout.width + BubbleLayout.insets.left + BubbleLayout.insets.right, accuracy: 0.5)
             }
         }
     }
