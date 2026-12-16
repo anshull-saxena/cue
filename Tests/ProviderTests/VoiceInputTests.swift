@@ -450,6 +450,69 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
+    /// Hands-free took the microphone while a sentence was transcribed, and the key is pressed again before it is back.
+    func testARetiredConnectionLivesUntilItsLastSentenceIsSettled() async throws {
+        for lost in [false, true] {
+            resetFakes()
+            let sockets = [FakeSocket(), FakeSocket()], opened = Recorder<Int>(), (clock, statuses) = (self.clock!, self.statuses!)
+            var options = VoiceOptions()
+            options.tick = 3600
+            let voice = VoiceInput(target: target, options: options, audio: audio,
+                                   connect: { opened.add(1); return sockets[opened.all.count - 1] },
+                                   clock: { clock.now }, onStatus: { statuses.add($0) })
+            sockets.forEach { $0.push(Server.updated) }
+            socket = sockets[0]
+            try await hold(voice)
+            await letGo(voice)
+            await voice.retire()
+            weak var old = await voice.currentEngine
+            XCTAssertFalse(sockets[0].closed)
+
+            socket = sockets[1]
+            try await hold(voice)
+            XCTAssertEqual(audio.stops, 1)
+            let running = await old?.tasks.count
+            XCTAssertEqual(running, 3)
+            if lost { sockets[0].drop() } else {
+                sockets[0].push(Server.committed("p1"))
+                sockets[0].push(Server.completed("p1", "Open Notes."))
+            }
+            await waitUntil { sockets[0].closed }
+            let left = await old?.tasks.count ?? 0
+            XCTAssertEqual(left, 0)
+            XCTAssertEqual(audio.stops, 1, "the new microphone stays open")
+            if lost {
+                XCTAssertEqual(target.calls, [.hold, .hold, .stop])
+                XCTAssertEqual(statuses.all.last, .failed)
+            } else {
+                XCTAssertEqual(target.calls, [.hold, .hold, .submit("Open Notes.", stillSpeaking: false, ticket: 2)])
+                XCTAssertEqual(statuses.all.last, .speaking, "what the old one says does not hide the new one")
+                await letGo(voice)
+                socket.push(Server.committed("p2"))
+                socket.push(Server.completed("p2", "Then save."))
+                await waitUntil { self.submits.count == 2 }
+                XCTAssertEqual(submits.last, .submit("Then save.", stillSpeaking: false, ticket: 3))
+            }
+            await voice.abort()
+        }
+    }
+
+    func testTheEndOfTheSessionAlsoClosesARetiredConnection() async throws {
+        let sockets = [FakeSocket(), FakeSocket()], opened = Recorder<Int>(), clock = self.clock!
+        let voice = VoiceInput(target: target, audio: audio, connect: { opened.add(1); return sockets[opened.all.count - 1] },
+                               clock: { clock.now }, onStatus: { _ in })
+        sockets.forEach { $0.push(Server.updated) }
+        socket = sockets[0]
+        try await hold(voice)
+        await voice.finishSpeaking()
+        clock.advance(0.16)
+        await voice.retire()
+        try await voice.start(continuous: false)
+        XCTAssertFalse(sockets[0].closed)
+        await voice.abort()
+        XCTAssertTrue(sockets[0].closed && sockets[1].closed)
+    }
+
     func testAMicrophoneThatCannotOpenReleasesTheHold() async throws {
         audio.startError = ProviderError.invalidConfig("No microphone.")
         let voice = makeVoice()

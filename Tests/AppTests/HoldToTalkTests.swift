@@ -247,6 +247,26 @@ import SkySteerCore
         }
     }
 
+    func testAHeldSentenceOutlivesHandsFreeAndTheNextPress() async throws {
+        model.script = [["done"]]
+        await say()
+        try await run.startVoice(apiKey: "k") { _ in }
+        run.stopVoice()
+        await until { self.desk.open == 0 }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        await say()
+        await until { self.desk.sockets.count == 3 && self.desk.sockets[2].commits == 1 }
+        XCTAssertEqual(model.calls, 0)
+        desk.final("a", "Open the report", on: 0)
+        await until { self.desk.sockets[0].isClosed }
+        desk.final("b", "Then save it", on: 2)
+        await until { self.model.calls == 1 }
+        XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
+        XCTAssertTrue(model.lastInput.contains("New words from the user: Then save it"))
+        XCTAssertFalse(events.kinds.contains(.stopped))
+        XCTAssertEqual(desk.mostOpen, 1)
+    }
+
     func testHandsFreeOnceMoreAfterAFailureKeepsAHeldSentence() async throws {
         let failed = Flag(false)
         try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }

@@ -16,6 +16,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private var onTalk: (@Sendable (TalkGesture) -> Void)?
     /// What the talk key holds while it is down.
     private var keyTicket: Int?
+    /// What hands-free has held for the latest sentence it heard.
+    private var handsFreeTicket: Int?
     private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
 
     init(gate: LiveGate, main: @escaping @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void) {
@@ -77,10 +79,19 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     func holdForSpeech() -> Int? { holdForSpeech(byKey: false) }
     func holdForSpeech(byKey: Bool) -> Int? {
-        guard let next = lock.withLock({ byKey || hearing ? gate.advance(held: true) : nil }) else { return nil }
+        let held = lock.withLock { () -> Int? in
+            guard byKey || hearing else { return nil }
+            let next = gate.advance(held: true)
+            if !byKey { handsFreeTicket = next }
+            return next
+        }
+        guard let next = held else { return nil }
         main { $0.holdForSpeech(ticket: next) }
         return next
     }
+
+    /// A sentence that hands-free has heard is not delivered yet. One said with the talk key does not count.
+    var awaitsHandsFree: Bool { lock.withLock { handsFreeTicket.map(gate.isCurrent) ?? false } }
 
     /// Anything newer than `ticket`, such as a stop or the next sentence, has already decided what happens.
     func release(ticket: Int?) { release(ticket: ticket, byKey: false) }
@@ -256,7 +267,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     func stopVoice() {
         let wasOpen = voice != nil
         closeVoice()
-        if wasOpen, brain.isAwaitingSpeech { end(.speechLost) }
+        if wasOpen, bridge.awaitsHandsFree { end(.speechLost) }
     }
 
     /// Nothing said counts from here on; the microphone itself closes right after.

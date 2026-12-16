@@ -118,6 +118,8 @@ actor VoiceController {
     private let onStatus: @Sendable (VoiceStatus) -> Void
     private let onEvent: @Sendable (VoiceEvent) -> Void
     private(set) var engine: VoiceEngine?
+    /// Replaced, but still waiting for the transcript of their last sentence.
+    private var ending: [VoiceEngine] = []
     /// Also counts the time the Mac was asleep.
     private var lastUsed = ContinuousClock.now
 
@@ -140,8 +142,9 @@ actor VoiceController {
         if let old = engine {
             // A connection that is only waiting for its last finals may finish on its own;
             // one that is still listening is closed so two microphones never run at once.
-            if await !old.isEnding { await old.abort() }
-            engine = nil
+            var waiting: [VoiceEngine] = []
+            for other in ending + [old] where await other.giveWay() { waiting.append(other) }
+            (ending, engine) = (waiting, nil)
         }
         let next = VoiceEngine(target: target, options: options, audio: audio, connect: connect, continuous: continuous,
                                clock: clock, onStatus: onStatus, onEvent: onEvent)
@@ -170,6 +173,8 @@ actor VoiceController {
     }
 
     func abort() async {
+        for other in ending { await other.abort() }
+        ending = []
         await engine?.abort()
         engine = nil
     }
@@ -207,7 +212,7 @@ actor VoiceEngine {
 
     private var socket: (any TranscriptionSocket)?
     private var outbox: AsyncStream<String>.Continuation?
-    private var tasks: [Task<Void, Never>] = []
+    private(set) var tasks: [Task<Void, Never>] = []
     private var vad: EnergyVAD
     private(set) var utterances: [Utterance] = []
     private var settledItems: Set<String> = []
@@ -217,6 +222,8 @@ actor VoiceEngine {
     private(set) var ready = false
     private(set) var isEnding = false
     private(set) var isOver = false
+    /// A newer connection has the microphone.
+    private var isReplaced = false
     private var simplified = false
     private var startedAt: TimeInterval = 0
     private var lastAccepted = false
@@ -395,6 +402,16 @@ actor VoiceEngine {
         }
         if let id = utterances[i].itemID { settledItems.insert(id) }
         (utterances[i].itemID, utterances[i].committed, utterances[i].dropped, utterances[i].result) = (nil, true, true, .empty)
+    }
+
+    /// True when it stays for the transcript of its last sentence. Otherwise it is closed.
+    func giveWay() -> Bool {
+        guard isEnding, !isOver else {
+            abort()
+            return false
+        }
+        isReplaced = true
+        return true
     }
 
     func abort() {
@@ -664,6 +681,7 @@ actor VoiceEngine {
     private func setStatus(_ next: VoiceStatus) {
         guard next != status else { return }
         status = next
-        onStatus(next)
+        // The status is about the microphone, so of an old connection only a loss is news.
+        if !isReplaced || next == .failed { onStatus(next) }
     }
 }
