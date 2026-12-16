@@ -81,13 +81,7 @@ security settings, or start Execute.
 
 **To speak a task**, hold **Right Command**, speak, and let go. The first time, allow microphone access. Letting go ends the sentence. A tap does nothing, and Right Command still works in shortcuts, which drop what you were saying. For **hands-free**, press Right Command twice, or choose **Talk** in the menu bar or the microphone button in the capsule: the microphone then stays open and a short pause ends a sentence. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete. When no words were heard, the task goes on by itself from a new picture.
 
-If another dictation app already uses Right Command, choose a different talk key in Terminal, then quit and reopen SkySteer:
-
-```sh
-defaults write io.github.withalignai.skysteer talkKey rightOption
-```
-
-The other values are `rightControl`, `rightShift`, `leftOption`, `leftControl` and the default, `rightCommand`.
+If another app already uses Right Command, choose **Change** next to **Talk Key** in **Settings…** and press the key you want: the right Command, Option, Control or Shift, or the left Option or Control. It works at once and is remembered.
 
 The task, the microphone and the session end separately:
 

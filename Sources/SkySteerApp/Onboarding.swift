@@ -1,4 +1,6 @@
+import MacDesktop
 import Providers
+import SkySteerCore
 import SwiftUI
 
 /// First screen and Settings in one, read from top to bottom: allow, connect, choose, start. A finished step
@@ -179,12 +181,28 @@ struct ConnectView: View {
 
 }
 
-/// What shapes every task, always in view.
+/// The two choices that shape every task, always in view.
 struct PreferencesCard: View {
     @ObservedObject var model: AppModel
+    @StateObject private var keys = HeldKeys()
+    @State var choosing = false
 
     var body: some View {
         Card {
+            row("Talk Key", "Hold to talk. Press twice for hands-free.") {
+                Button { choosing.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Keycap(key: model.talkKey, isDown: keys.down == model.talkKey)
+                        Text(choosing ? "Cancel" : "Change").font(Theme.label).foregroundStyle(Theme.textSecondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Talk key: \(model.talkKey.name)")
+                .accessibilityHint("Opens the choice of keys.")
+            }
+            if choosing { choices }
+            Divider().overlay(Theme.border)
             row("Execute Speed", model.hasLive ? "Changing it ends this session." : "Quick is faster but less careful.") {
                 Picker("Execute speed", selection: $model.draft.executeSpeed) {
                     Text("Standard").tag(ExecuteSpeed.standard)
@@ -196,6 +214,29 @@ struct PreferencesCard: View {
                 .disabled(!model.canChangeSpeed)
             }
         }
+        .onChange(of: keys.down) { _, key in if choosing, let key { choose(key) } }
+    }
+
+    private var choices: some View {
+        VStack(alignment: .leading, spacing: Theme.medium) {
+            Text("Press the key you want, or click it. Pick one no other app uses.")
+                .font(Theme.body).foregroundStyle(Theme.textSecondary)
+            HStack(spacing: 6) {
+                ForEach(TalkKey.allCases, id: \.self) { key in
+                    Button { choose(key) } label: { Keycap(key: key, isDown: key == model.talkKey) }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(key == model.talkKey ? .isSelected : [])
+                }
+            }
+        }
+        .padding(Theme.medium)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.cardRadius - 4))
+    }
+
+    private func choose(_ key: TalkKey) {
+        model.talkKey = key
+        choosing = false
     }
 
     private func row(_ title: String, _ text: String, @ViewBuilder control: () -> some View) -> some View {
@@ -208,6 +249,24 @@ struct PreferencesCard: View {
             control()
         }
     }
+}
+
+/// The key of the talk keys that is down while SkySteer has the keyboard, so setup can show that the key arrives.
+/// Sees nothing typed into other apps, and needs no permission.
+@MainActor private final class HeldKeys: ObservableObject {
+    @Published private(set) var down: TalkKey?
+    private var monitor: Any?
+
+    init() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let flags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)), code = Int64(event.keyCode)
+            let key = TalkKey.allCases.first { $0.keyCode == code && $0.isDown(flags) }
+            MainActor.assumeIsolated { self?.down = key }
+            return event
+        }
+    }
+
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 }
 
 private struct Card<Content: View>: View {

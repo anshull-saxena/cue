@@ -51,6 +51,15 @@ import XCTest
         XCTAssertFalse(backend.permissionCalls.contains { $0.0 == .microphone && $0.1 })
     }
 
+    func testDrawsTheChoiceOfTalkKeys() async throws {
+        let model = AppModel(backend: FakeBackend())
+        model.talkKey = .rightOption
+        for dark in [false, true] {
+            try render(PreferencesCard(model: model, choosing: true).frame(width: 420).padding(), dark: dark,
+                       name: "talk-key-choice-\(dark ? "dark" : "light")")
+        }
+    }
+
     /// Return checks the model once Mac access is allowed and the key step is open, and never starts a session.
     func testReturnChecksTheModelAndNeverStarts() async throws {
         for checked in [false, true] {

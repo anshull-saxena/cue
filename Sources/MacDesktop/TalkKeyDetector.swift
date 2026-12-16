@@ -100,7 +100,7 @@ extension TalkKey {
     }
 
     /// Some keyboards and remappers leave those bits out, then the key on either side counts.
-    func isDown(_ flags: CGEventFlags) -> Bool {
+    public func isDown(_ flags: CGEventFlags) -> Bool {
         flags.contains(mask) && (flags.rawValue & device.own != 0 || flags.rawValue & device.twin == 0)
     }
 
