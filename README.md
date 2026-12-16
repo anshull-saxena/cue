@@ -4,9 +4,9 @@
 
 Built by the VoiceCursor team as an independent open-source project, not affiliated with OpenAI.
 
-![Replay of two Speed Grid runs side by side. SkySteer on Quick clears ten targets in 8.6 seconds and Skydive clears them in 6.3 seconds. A line below says that, on the same model as SkySteer, Freefall hit 5 of 10 in 30 seconds and OpenSky stopped after 1.](docs/assets/arena-race.gif)
+![Side-by-side replay of two Speed Grid runs. SkySteer, set to Quick, hits ten targets in 8.633 seconds with a 912 ms median gap. Skydive hits ten in 6.333 seconds with a 704 ms median gap. A line below gives the GPT-6.1 Terra retest: Freefall hit 5 of 10 at 30 seconds in 3 runs, and OpenSky stopped at 1 of 10 in 2 valid runs.](docs/assets/arena-race.gif)
 
-<sub>Replay of measured hit times: SkySteer on Quick, December 16, 2026, and Skydive, December 15. [Watch as MP4](docs/assets/arena-race.mp4) · [Test notes](docs/arena.md)</sub>
+<sub>Replay of measured hit times at original speed: SkySteer on Quick, December 16, 2026, and Skydive, December 15. [Watch as MP4](docs/assets/arena-race.mp4) · [Test notes](docs/arena.md)</sub>
 
 **On Quick, SkySteer clicks about every 0.9 seconds.** With that setting it hit all ten targets in our Speed Grid test, three runs out of three, with a median of 912 ms between hits. On Standard, the default, the median was 1,166 ms. OpenAI's Skydive was faster, at 704 ms in one run. Freefall and OpenSky, two other open-source agents on the same model as SkySteer, did not finish the test.
 
@@ -80,6 +80,14 @@ security settings, or start Execute.
 ## Voice and control
 
 **To speak a task**, hold **Right Command**, speak, and let go. The first time, allow microphone access. Letting go ends the sentence. A tap does nothing, and Right Command still works in shortcuts, which drop what you were saying. For **hands-free**, press Right Command twice, or choose **Talk** in the menu bar or the microphone button in the capsule: the microphone then stays open and a short pause ends a sentence. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete. When no words were heard, the task goes on by itself from a new picture.
+
+If another dictation app already uses Right Command, choose a different talk key in Terminal, then quit and reopen SkySteer:
+
+```sh
+defaults write io.github.withalignai.skysteer talkKey rightOption
+```
+
+The other values are `rightControl`, `rightShift`, `leftOption`, `leftControl` and the default, `rightCommand`.
 
 The task, the microphone and the session end separately:
 
