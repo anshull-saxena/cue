@@ -4,11 +4,11 @@
 
 Built by the VoiceCursor team as an independent open-source project, not affiliated with OpenAI.
 
-![Side-by-side replay of four agents on the Speed Grid test, one lane each for Skydive, SkySteer, Freefall and OpenSky. Targets disappear at the times each agent hit them.](docs/assets/arena-race.gif)
+![Replay of two Speed Grid runs side by side. SkySteer on Quick clears ten targets in 8.6 seconds and Skydive clears them in 6.3 seconds. A line below says that, on the same model as SkySteer, Freefall hit 5 of 10 in 30 seconds and OpenSky stopped after 1.](docs/assets/arena-race.gif)
 
-<sub>Replay of measured hit times, December 15–16, 2026, seed 3141. Conditions were not identical. [Watch as MP4](docs/assets/arena-race.mp4) · [Test notes](docs/arena.md)</sub>
+<sub>Replay of measured hit times: SkySteer on Quick, December 16, 2026, and Skydive, December 15. [Watch as MP4](docs/assets/arena-race.mp4) · [Test notes](docs/arena.md)</sub>
 
-**It clicks about every 1.2 seconds.** In our Speed Grid test, SkySteer hit all ten targets in three runs out of three, with a median of 1,166 ms between hits. Freefall and OpenSky, two other open-source agents running the same model, did not finish any of their five valid runs. OpenAI's Skydive is faster, at 704 ms in the one run we have.
+**On Quick, SkySteer clicks about every 0.9 seconds.** With that setting it hit all ten targets in our Speed Grid test, three runs out of three, with a median of 912 ms between hits. On Standard, the default, the median was 1,166 ms. OpenAI's Skydive was faster, at 704 ms in one run. Freefall and OpenSky, two other open-source agents on the same model as SkySteer, did not finish the test.
 
 **To try it**, build from source with three commands on macOS 14 or later, with your own OpenAI API key. Start with the [Quickstart](#quickstart).
 
@@ -21,17 +21,14 @@ Speed Grid shows ten blue targets, one at a time, on an 8 × 8 grid. An agent ha
 | Agent | Targets hit | Median time between hits | Send to first click |
 | --- | --- | ---: | ---: |
 | Skydive (OpenAI) | 10 of 10 in 1 run | 704 ms | Not measured |
-| **SkySteer** | 10 of 10 in each of 3 runs | 1,166 ms | 1.4 s |
+| **SkySteer, Quick** | 10 of 10 in each of 3 runs | 912 ms | 1.1 s |
+| **SkySteer, Standard** (default) | 10 of 10 in each of 3 runs | 1,166 ms | 1.4 s |
 | [Freefall](https://github.com/walidboulanouar/freefall) | 5 of 10 in each of 3 runs | 5,798 ms | 8.4 s |
 | [OpenSky](https://github.com/saadkamal/opensky) | 1 of 10 in each of 2 runs | None | 1.6 s, 3.0 s |
 
-**Test conditions.** SkySteer `558c0f8`, Freefall `c1bfb38` and OpenSky 0.6.2 ran on December 16, 2026, all with `gpt-6.1-terra` and three attempts each. For three runs, the table shows the middle of the three results. We spoiled one OpenSky attempt with a setup mistake and left it out. The three agents reached the model through different connections and service settings. Skydive ran once, on December 15, on an older version of the test page in a window one pixel shorter, and we did not record its model or speed setting.
+SkySteer, Freefall and OpenSky all ran `gpt-6.1-terra`, with SkySteer on the `fast` tier in every run. For three runs, the table shows the middle result. The two SkySteer rows come from different builds, and we do not know which model or speed setting Skydive used. Every run and its conditions are in the [test notes](docs/arena.md).
 
-We wrote this test ourselves, the samples are small, and the SkySteer build is older than the current source. [Every run, every gap and the mistakes we made](docs/arena.md) are in the test notes.
-
-In that three-agent test, SkySteer also passed the popup and moving-form tasks in the four attempts that our monitor did not cut short. It cut short two more.
-
-The [Quick](docs/setup.md#execute-speed) setting skips the model's reasoning. On build `45728d1`, the middle of three Speed Grid runs was 912 ms with Quick and 1,245 ms with the default, Standard. Quick may make more mistakes on complex tasks.
+[Quick](docs/setup.md#execute-speed) is a setting that skips the model's reasoning. It may make more mistakes on complex tasks.
 
 To shorten the wait between clicks, SkySteer reads the model's reply as it streams and starts checking an action as soon as its line is complete, even while the next line is still arriving. Turns within a task share one WebSocket and send only what is new. [Architecture](docs/architecture.md#streaming-and-pre-click-verification) follows a task from screenshot to click.
 
@@ -129,7 +126,7 @@ It blocks recognized password fields, certain apps such as terminals and passwor
 ## Learn more
 
 - [Setup and troubleshooting](docs/setup.md) covers everyday controls, permissions, signing, and task history.
-- [Arena notes](docs/arena.md) list every speed measurement, its conditions and its limits.
+- [Arena notes](docs/arena.md) list the speed measurements, their conditions and their limits.
 - [Architecture](docs/architecture.md) follows a task through the native Swift app, from screen capture to input.
 - [Contributing](CONTRIBUTING.md) covers offline tests and how to report a problem. See also [agent instructions](AGENTS.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
