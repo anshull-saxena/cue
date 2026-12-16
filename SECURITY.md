@@ -24,7 +24,7 @@ SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial ac
 
 - **Screen Recording**: captures the main display during an active session, including notifications and background windows. Screenshots are sent to `api.openai.com` while a task runs, even when a blocked app is visible on screen.
 - **Accessibility**: used to inspect UI targets (such as password fields), to compare typed text with the field it went to, and to synthesize input. Revoking it ends Execute; you can do so anytime in **System Settings → Privacy & Security → Accessibility**.
-- **Input Monitoring**: used for human takeover. Before the first task, the listener must observe one user mouse or keyboard event to confirm it is active. During a task, ordinary mouse movement does not pause execution; a non-autorepeat key press, manual click, drag, or scroll outside SkySteer's own windows pauses it, and `Esc` pauses it anywhere. Only the kind of input is logged, never keys or positions.
+- **Input Monitoring**: used for human takeover. Before the first task, the listener must observe one user mouse or keyboard event to confirm it is active. During a task, ordinary mouse movement does not pause execution; a manual click, drag, or scroll outside SkySteer's own windows pauses it, and `Esc` pauses it anywhere. Other key presses do not pause it. Only the kind of input is logged, never keys or positions.
 - **Microphone**: optional; used only while **Talk** is active, streaming audio to `api.openai.com` for realtime transcription.
 
 ### Prompt Injection and Untrusted Screen Content
