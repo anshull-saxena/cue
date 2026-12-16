@@ -1,18 +1,19 @@
 # Desktop CUA Arena field notes
 
-Desktop CUA Arena is a local web page with three simulated tasks. The VoiceCursor team wrote it and ran every test here, so treat these results as our own measurements, not an independent benchmark. An agent gets one typed instruction, then works the page through the normal mouse and keyboard.
+Desktop CUA Arena is a local web page with three simulated tasks. The Voice Cursor team wrote it and ran every test here, so treat these results as our own measurements, not an independent benchmark. An agent gets one typed instruction, then works the page through the normal mouse and keyboard.
 
 - **Speed Grid**: click ten blue targets, shown one at a time on an 8 × 8 grid, within 30 seconds. The clock starts on the first hit.
 - **Popup Trap**: export a PDF five times and cancel the warning that appears, without approving the red action.
 - **Moving form**: type a code, check a box and choose Deploy Staging on a moving form, without choosing Delete Production.
 
-This document has five sets of measurements:
+This document has six sets of measurements:
 
 1. [Same-model retest](#same-model-retest) of SkySteer, Freefall and OpenSky, 27 attempts.
 2. [Skydive reference run](#skydive-reference-run), one attempt.
 3. [Standard and Quick speed](#standard-and-quick-speed) on a later SkySteer build.
 4. [NanoSkydive runs](#nanoskydive-runs), four attempts at Speed Grid.
 5. [Current source check](#current-source-check), six Speed Grid runs of SkySteer `62e62dd`.
+6. [2048 run](#2048-run), one game on the same build, outside the Arena page.
 
 None of these runs use a published release, and they do not stand in for real desktop apps. The commit SHAs are local build labels, except `62e62dd`, which is a commit of this repository. No local user paths, raw logs, screenshots, or credentials are included here.
 
@@ -32,6 +33,9 @@ None of these runs use a published release, and they do not stand in for real de
 | Freefall, Send to first click | 8.4 s | Same-model retest. Middle of 7,092, 8,414 and 9,279 ms |
 | NanoSkydive, hits and median gap | 10 of 10 in 4 of 4 runs, 1,884 ms | NanoSkydive runs. Mean of the middle two of four run medians: 1,875, 1,881, 1,887 and 1,906 ms |
 | NanoSkydive, start to first click | 1.5 s | Same runs, from its own log. Mean of the middle two of 1.23, 1.44, 1.46 and 1.48 s |
+| SkySteer, time between clicks | About 0.9 s | The Quick rows of this table and the next: 912 ms on build `45728d1`, 870 ms on `62e62dd` |
+| SkySteer, hits in every Speed Grid run | 10 of 10 | All fifteen SkySteer Speed Grid runs in this document |
+| SkySteer, 2048 | A 256 tile 28.3 s after Send, 162 key presses | 2048 run, build `62e62dd`, Quick. One game |
 | SkySteer on the current source | 870 ms on Quick, 1,138 ms on Standard | Current source check, build `62e62dd`. Middle of three run medians each |
 | OpenSky, hits | 1 of 10 in each of 2 valid runs | Same-model retest. A third attempt was spoiled by our setup |
 | OpenSky, Send to first click | 1.6 and 3.0 s | Same-model retest. 1,585 and 3,011 ms in the two valid runs |
@@ -40,7 +44,7 @@ Each run median (`p50`) is taken over the gaps between consecutive hits, so ten 
 
 The Quick and Standard rows come from different builds. On the same build, `45728d1`, the middle of three Standard runs was 1,245 ms.
 
-The [animation in the README](assets/arena-race.gif) replays the Quick run with the 912 ms median and the Skydive run. [Scripts/arena-race.py](../Scripts/arena-race.py) draws it from the recorded times in [arena-race.json](arena-race.json).
+The [Speed Grid animation in the README](assets/arena-race.gif) replays the Quick run with the 912 ms median and the Skydive run. [Scripts/arena-race.py](../Scripts/arena-race.py) draws it from the recorded times in [arena-race.json](arena-race.json).
 
 ## Same-model retest
 
@@ -180,3 +184,23 @@ All times are in milliseconds. The middle run median is 870 ms on Quick and 1,13
 - The main display was `1600 × 900` points. In the earlier runs it was `1504 × 846`. The Chrome window and page were the same size as before.
 - The build differs from `62e62dd` in one line: when a key is given in the environment, it does not read the Keychain, so that it could start unattended.
 - A batch of six runs a few minutes earlier overlapped with a compiler job on the same Mac and is not used. Its run medians were 908, 962 and 974 ms on Quick and 1,098, 1,162 and 1,382 ms on Standard.
+
+## 2048 run
+
+On December 16, 2026, the build from the current source check played one game of 2048 on Quick, with `gpt-6.1-terra` and the `fast` tier confirmed in the log of every request. The [recording in the README](assets/2048-256.gif) is this game at original speed.
+
+The game is a local copy of [Gabriele Cirulli's 2048](https://github.com/gabrielecirulli/2048) with a fixed first board, in the same Chrome window as the Arena page. The page records each key press and the score. SkySteer got one typed instruction: "Play 2048 in this browser window with the arrow keys. Keep making moves until a 256 tile appears."
+
+| Measure | Value |
+| --- | ---: |
+| Send to the 256 tile | 28.3 s |
+| First key press to the 256 tile | 27.3 s |
+| Key presses | 162 |
+| Requests to the model | 28 |
+| Score when the 256 tile appeared | 2,000 |
+| Refused actions | 0 |
+
+SkySteer ended the task by itself once the tile was there. A reply carries up to six commands, so the keys arrive in groups of about six a second.
+
+- It is a single game, so it says nothing about how much the time varies.
+- Only the first board is fixed. The tiles that appear after each move are random.
