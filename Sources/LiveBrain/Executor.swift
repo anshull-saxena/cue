@@ -73,6 +73,12 @@ public final class LiveGate: @unchecked Sendable {
         lock.withLock { epoch == ticket && speaking && !closed ? step(held: false, stop: false) : nil }
     }
 
+    /// The sound of `ticket` was let go of and has words after all. Voids older posts and holds like new speech. Nil when
+    /// a stop or typed words have replaced it since.
+    public func hold(again ticket: Int) -> Int? {
+        lock.withLock { closed || ticket < max(lastStop, lastDiscard) ? nil : step(held: true, stop: false) }
+    }
+
     /// Nothing is sent through this gate ever again. The session has lost the screen or is over.
     public func close() {
         lock.withLock {
