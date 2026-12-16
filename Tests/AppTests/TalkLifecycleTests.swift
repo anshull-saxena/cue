@@ -174,7 +174,7 @@ import SkySteerCore
         let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil)
         run.submit("Open Notes")
         bridge.setHearing(true)
-        let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        let sentence = try XCTUnwrap(bridge.holdForSpeech())
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(model.calls, 0, "waits for the rest")
         XCTAssertTrue(bridge.submit("Then write hello", stillSpeaking: false, ticket: sentence))

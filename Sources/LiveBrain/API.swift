@@ -9,7 +9,7 @@ public struct LiveOptions: Sendable {
     /// Wait after the last input before taking the next frame.
     public var settle = 120.0
     public var maxTurns = 30
-    /// How often a running request is checked against the screen, and how recent a check must be after a wait.
+    /// How recent a check of the screen must be after a wait, as checks a second.
     /// Slower than the capture on purpose: `LiveScreen` takes up to 30 pictures a second for the look after a click.
     public var fps = 10.0
     public var maxCommandsPerTurn = 6
@@ -36,11 +36,10 @@ enum LiveAPI {
     }()
 
     static func body(options: LiveOptions, history: [[String: Any]], words: [String: Any]?, frame: LiveFrame,
-                     speakerStillTalking: Bool, focus: String = "", detail: FrameDetail? = nil) -> [String: Any] {
+                     focus: String = "", detail: FrameDetail? = nil) -> [String: Any] {
         let size = frame.geometry.pixels
-        let note = speakerStillTalking ? "The speaker may still be talking. Give only commands that are already certain, and do not write done. " : ""
         var content: [[String: Any]] = [
-            ["type": "input_text", "text": note + "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:" + focus],
+            ["type": "input_text", "text": "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:" + focus],
             ["type": "input_image", "image_url": frame.dataURL, "detail": "high"]]
         if let detail {
             let region = detail.region

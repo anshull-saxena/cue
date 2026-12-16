@@ -53,7 +53,7 @@ security settings, or start Execute.
 
 ## Voice and control
 
-**To speak a task**, choose **Talk** in the menu bar or the microphone button in the capsule, then allow microphone access. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. SkySteer may start planning while you speak, but sends nothing to your Mac before your sentence is complete.
+**To speak a task**, choose **Talk** in the menu bar or the microphone button in the capsule, then allow microphone access. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete.
 
 The task, the microphone and the session end separately:
 

@@ -41,33 +41,39 @@ import SkySteerCore
         return brain
     }
 
-    func testAnOldWatcherDoesNotCancelTheNextRequest() async {
+    func testAWaitThatEndedEarlyLeavesTheNextRequestAlone() async {
         let brain = start { call, line, server in
             if call == 1 { line("wait 5000") } else { try await server.hold(call, ms: 250); line("done") }
         }
         brain.submit("Close the warning")
         _ = await waitUntil { self.events.kinds().contains(.command) }
         try? await Task.sleep(nanoseconds: 30_000_000)
-        // Ends the wait and starts the next request at once, while the watcher of the first is still around.
+        // Ends the wait and starts the next request at once.
         frames.latest = makeFrame(id: 2, signature: Self.changed)
         _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(server.inputs.count, 2)
         XCTAssertEqual(server.cancelled, [])
     }
 
-    func testLinesOfARequestCancelledByTheScreenDoNotRun() async {
-        let brain = start { call, line, server in
-            guard call == 1 else { return line("done") }
-            line("type " + String(repeating: "word ", count: 120))
-            line("click 100 60")
-            try await server.hold(call, ms: 2000)
+    /// The change came while the reply was still arriving. Its click is judged by its own target, its key by the screen.
+    func testAChangeDuringTheReplyCancelsNothingButStopsWhatItConcerns() async {
+        for (changed, line, runs) in [(Self.changed, "click 100 60", true), ([UInt8](repeating: 200, count: 2560), "key return", false)] {
+            let frames = frames, before = server.inputs.count, sent = sink.actions.count, ends = events.kinds().filter { $0 == .finished }.count
+            frames.latest = makeFrame(id: 1, signature: Self.calm)
+            let brain = start { call, reply, server in
+                guard call == before + 1 else { return reply("done") }
+                reply("click 20 20")
+                try await server.hold(call, ms: 100)
+                frames.latest = makeFrame(id: 2, signature: changed)
+                reply(line)
+            }
+            brain.submit("Fill in the form")
+            _ = await waitUntil { self.events.kinds().filter { $0 == .finished }.count > ends }
+            XCTAssertEqual(server.cancelled, [], line)
+            XCTAssertEqual(server.inputs.count, before + 2, line)
+            XCTAssertEqual(sink.actions.count, sent + (runs ? 2 : 1), line)
+            brain.shutdown()
         }
-        brain.submit("Fill in the form")
-        _ = await waitUntil { self.sink.actions.count > 3 }
-        frames.latest = makeFrame(id: 2, signature: Self.changed)
-        _ = await waitUntil { self.events.saidDone() }
-        XCTAssertEqual(server.cancelled, [1])
-        XCTAssertFalse(sink.actions.contains { if case .click = $0 { return true } else { return false } })
     }
 
     func testWhatRanBeforeALostConnectionIsToldNextTimeAndNotSentAgain() async {
@@ -125,7 +131,7 @@ import SkySteerCore
         brain.holdForSpeech(ticket: ticket)
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(server.inputs.count, 1)
-        brain.hear(text: "And close it", utterance: ticket, final: true, ticket: brain.gate.advance())
+        brain.hear(text: "And close it", ticket: brain.gate.advance())
         _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(server.inputs.count, 2)
     }

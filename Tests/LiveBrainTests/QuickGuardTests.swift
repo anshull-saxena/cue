@@ -163,7 +163,7 @@ final class RequestShapeTests: XCTestCase {
     func testRequestUsesFastTierLowEffortHighDetailAndNoStorage() throws {
         let frame = makeFrame(id: 1)
         let history: [[String: Any]] = [["role": "user", "content": "Instruction: open the File menu"]]
-        let body = LiveAPI.body(options: LiveOptions(), history: history, words: nil, frame: frame, speakerStillTalking: false)
+        let body = LiveAPI.body(options: LiveOptions(), history: history, words: nil, frame: frame)
         XCTAssertEqual(body["service_tier"] as? String, "fast")
         XCTAssertEqual(body["store"] as? Bool, false)
         XCTAssertEqual(body["stream"] as? Bool, true)
@@ -182,7 +182,7 @@ final class RequestShapeTests: XCTestCase {
     func testTasksUseTheChosenSpeed() throws {
         func body(_ speed: ExecuteSpeed) throws -> [String: Any] {
             let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", apiKey: "k", executeSpeed: speed))
-            return LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1), speakerStillTalking: false)
+            return LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1))
         }
         func effort(_ body: [String: Any]) -> String? { (body["reasoning"] as? [String: String])?["effort"] }
         var quick = try body(.quick), standard = try body(.standard)
@@ -199,13 +199,6 @@ final class RequestShapeTests: XCTestCase {
         let data = try XCTUnwrap(LiveBrain.primeRequest(options: options, key: "k").httpBody)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "low")
-    }
-
-    func testSpeakerNoteOnlyWhileTalking() throws {
-        let body = LiveAPI.body(options: LiveOptions(), history: [], words: nil, frame: makeFrame(id: 1), speakerStillTalking: true)
-        let input = try XCTUnwrap(body["input"] as? [[String: Any]])
-        let text = ((input.last?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
-        XCTAssertTrue(text.hasPrefix("The speaker may still be talking"))
     }
 
     func testPrimeUsesOnlyTheSyntheticImage() {

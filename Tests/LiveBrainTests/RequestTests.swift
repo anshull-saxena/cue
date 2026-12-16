@@ -11,7 +11,7 @@ import SkySteerCore
     override func tearDown() async throws { TierMemory.reset() }
 
     private func tier(_ options: LiveOptions) -> String? {
-        LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1), speakerStillTalking: false)["service_tier"] as? String
+        LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1))["service_tier"] as? String
     }
 
     func testTheFastTierIsDroppedOnlyWhereItWasRefused() {

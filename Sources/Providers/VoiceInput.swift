@@ -12,8 +12,6 @@ public enum VoiceEvent: Sendable, Equatable {
     /// The user started speaking again while an earlier sentence was pending or had just started a run.
     case bargeIn
     case partial(String)
-    /// A stable partial was handed to `prepare` at a confirmed pause; carries the ticket kept for the final.
-    case prepared(ticket: Int?)
     case final(String, accepted: Bool)
     case empty
     /// A fragment or final arrived for an already-settled or unknown sentence; it was ignored.
@@ -25,10 +23,9 @@ public enum VoiceEvent: Sendable, Equatable {
 /// What voice input drives. The app connects it to the live brain; tests use a recorder.
 public protocol SpeechTarget: AnyObject, Sendable {
     var speechTicket: Int { get }
-    /// Speech started, or with `ticket` went on after its words were prepared. Voids whatever is running and
-    /// returns the ticket the words now belong to. Nil when `ticket` is no longer current: then nothing changes.
-    func holdForSpeech(ticket: Int?) -> Int?
-    @discardableResult func prepare(_ text: String, ticket: Int?) -> Int?
+    /// Speech started. Voids whatever is running and returns the ticket its words belong to. Nil when nothing said counts.
+    func holdForSpeech() -> Int?
+    /// The whole sentence. Partial transcripts are only shown; nothing is planned on them.
     @discardableResult func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool
     /// Words that began with `ticket` were lost. Whatever runs must not go on by itself, unless something newer has
     /// already replaced them.
@@ -40,14 +37,6 @@ public struct VoiceOptions: Sendable {
     public var endpoint = OpenAITranscriptionSocket.endpoint
     /// Optional transcription prompt; omitted by default so language detection stays unbiased.
     public var prompt: String? = nil
-    /// A partial that stays unchanged this long may be used to start planning (once per sentence).
-    public var steadyFor: TimeInterval = 0.1
-    /// A short pause inside a sentence, before it is committed, after which a steady partial may be
-    /// prepared. If the sentence goes on, the plan is voided at once and may be prepared again.
-    public var prepareAfterQuiet: TimeInterval = 0.25
-    /// After a confirmed pause, hand a stable partial to `SpeechTarget.prepare`, which may execute at once,
-    /// instead of waiting for the final transcript. The final still follows with the same ticket.
-    public var prepareAtPause = true
     /// Quiet that ends a sentence in continuous mode.
     public var pauseAfter: TimeInterval = 0.3
     public var threshold = 0.012
@@ -67,7 +56,7 @@ public struct VoiceOptions: Sendable {
 }
 
 /// Real-time voice input: local energy VAD, streaming transcription over WebSocket,
-/// stable-partial planning and ordered finals tied to the target's tickets.
+/// and ordered finals tied to the target's tickets.
 public final class VoiceInput: Sendable {
     private let controller: VoiceController
 
@@ -160,9 +149,6 @@ actor VoiceEngine {
         var committed = false
         var committedAt: TimeInterval = 0
         var partial = ""
-        var changedAt: TimeInterval
-        /// The partial the target started on. Nil once the speaker went on.
-        var prepared: String?
         var result: Outcome?
         var audioBytes = 0
     }
@@ -343,9 +329,6 @@ actor VoiceEngine {
         case nil:
             if openIndex != nil {
                 upload(chunk)
-                // Sound again within the short pause: the sentence is not over, and the VAD reports no new start.
-                if vad.quietFor == 0 { speechWentOn() }
-                prepareAtPause()
             } else {
                 preroll.append(chunk)
                 let limit = Int(options.preroll * VoiceOptions.bytesPerSecond)
@@ -364,19 +347,11 @@ actor VoiceEngine {
         let bargeIn = lastAccepted || !utterances.isEmpty
         lastAccepted = false
         // Hold first, without waiting for the network.
-        let ticket = target.holdForSpeech(ticket: nil)
-        utterances.append(Utterance(ticket: ticket, changedAt: clock()))
+        let ticket = target.holdForSpeech()
+        utterances.append(Utterance(ticket: ticket))
         if bargeIn { onEvent(.bargeIn) }
         onEvent(.speechStarted)
         setStatus(.speaking)
-    }
-
-    /// The newest sentence continues after its first words were prepared. Those words are no longer the
-    /// instruction, so their plan is voided now instead of when the final arrives.
-    private func speechWentOn() {
-        guard let i = utterances.indices.last, utterances[i].prepared != nil else { return }
-        utterances[i].prepared = nil
-        if let ticket = target.holdForSpeech(ticket: utterances[i].ticket) { utterances[i].ticket = ticket }
     }
 
     private func upload(_ pcm: Data) {
@@ -396,27 +371,8 @@ actor VoiceEngine {
         utterances[i].committedAt = clock()
         if ready { enqueue(TranscriptionProtocol.commit) } else { backlog.append(.commit) }
         setStatus(.transcribing)
-        prepareAtPause()
         // A final may already have arrived for this sentence before the commit was recorded.
         drain()
-    }
-
-    /// After a pause (a short one inside continuous speech, or the commit at VAD silence or push-to-talk
-    /// release), the oldest sentence whose live partial has stayed unchanged for `steadyFor` is handed to
-    /// `prepare`, which may start executing at once. Only the head is eligible, so sentences reach the
-    /// target in spoken order. A sentence is prepared again only after its words changed or the speaker went
-    /// on. The returned ticket is kept for its final, which confirms the plan when it says the same thing and
-    /// corrects it otherwise.
-    private func prepareAtPause() {
-        guard options.prepareAtPause, let u = utterances.first, u.result == nil, u.prepared == nil else { return }
-        let shortPause = continuous && utterances.count == 1 && !u.committed && vad.speaking
-            && vad.quietFor >= options.prepareAfterQuiet
-        guard u.committed || shortPause else { return }
-        let text = u.partial.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, clock() - u.changedAt >= options.steadyFor else { return }
-        utterances[0].prepared = text
-        if let ticket = target.prepare(text, ticket: u.ticket) { utterances[0].ticket = ticket }
-        onEvent(.prepared(ticket: utterances[0].ticket))
     }
 
     private func enqueue(_ text: String) {
@@ -448,11 +404,7 @@ actor VoiceEngine {
         case prefix + "delta":
             guard let id = event.item_id, let i = index(for: id) else { return onEvent(.droppedLate) }
             utterances[i].partial += event.delta ?? ""
-            utterances[i].changedAt = clock()
-            if i == utterances.indices.last {
-                if let earlier = utterances[i].prepared, !Transcript.isSame(earlier, utterances[i].partial) { speechWentOn() }
-                onEvent(.partial(utterances[i].partial))
-            }
+            if i == utterances.indices.last { onEvent(.partial(utterances[i].partial)) }
         case prefix + "completed":
             let transcript = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             settle(event.item_id, transcript.isEmpty ? .empty : .text(transcript))
@@ -523,19 +475,16 @@ actor VoiceEngine {
         switch outcome {
         case .text(let text):
             let stillSpeaking = continuous && openIndex != nil
-            // The ticket was taken right after this sentence's hold (or returned by its preparation).
-            // The session deduplicates a same-ticket final and replans only on a real change; a stop or
-            // newer sentence in between makes it refuse the ticket.
+            // The ticket was taken at this sentence's hold. A stop or newer words in between make the target refuse it.
             let accepted = target.submit(text, stillSpeaking: stillSpeaking, ticket: u.ticket)
             lastAccepted = accepted
             onEvent(.final(text, accepted: accepted))
         case .empty:
             onEvent(.empty)
-            // Also when a partial was prepared: without a final nobody knows what was really said. A newer
-            // sentence has already voided this one and goes on by itself.
+            // Without words nobody knows what was really said. A newer sentence goes on by itself.
             if utterances.isEmpty { target.stop("Speech without recognizable words.", ticket: u.ticket) }
         case .failed:
-            // The lost words may have been a correction or a stop, so nothing prepared from them goes on.
+            // The lost words may have been a correction or a stop, so what was running does not go on.
             onEvent(.failed(.invalidResponse("A sentence could not be transcribed.")))
             target.stop("A sentence could not be transcribed.", ticket: u.ticket)
         }
@@ -547,7 +496,6 @@ actor VoiceEngine {
         guard !isOver else { return }
         let now = clock()
         if !ready, now - startedAt > options.readyTimeout { return fail(.timeout) }
-        prepareAtPause()
         drain()
     }
 

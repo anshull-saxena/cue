@@ -12,9 +12,6 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     let gate: LiveGate
     private let lock = NSLock()
     private var hearing = true
-    private var prepared: (ticket: Int, text: String)?
-    /// Which sentence a ticket belongs to, named by the ticket the sentence began with.
-    private var sentences: [Int: Int] = [:]
     private var stopReason = Rejection.cancelled
     private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
 
@@ -23,18 +20,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         self.main = main
     }
 
-    /// Off while voice is being closed: nothing said then can act any more. True when a plan has started on a sentence
-    /// whose end has not come, also when the brain has not heard of it yet.
-    @discardableResult
-    func setHearing(_ on: Bool) -> Bool {
-        lock.withLock {
-            defer { hearing = on }
-            let isWaiting = prepared.map { gate.isCurrent($0.ticket) } ?? false
-            prepared = nil
-            sentences = [:]
-            return isWaiting
-        }
-    }
+    /// Off while voice is being closed: nothing said then can act any more.
+    func setHearing(_ on: Bool) { lock.withLock { hearing = on } }
 
     var lastStop: Rejection { lock.withLock { stopReason } }
     func note(_ reason: Rejection) { lock.withLock { stopReason = reason } }
@@ -57,7 +44,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private func halt(_ reason: Rejection, _ move: () -> Int?) {
         let stopped = lock.withLock { () -> Int? in
             guard let next = move() else { return nil }
-            (prepared, stopReason) = (nil, reason)
+            stopReason = reason
             return next
         }
         if let stopped { main { $0.stopTask(reason, advance: false, ticket: stopped) } }
@@ -67,63 +54,25 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     var speechTicket: Int { gate.ticket }
 
-    func holdForSpeech(ticket: Int?) -> Int? {
-        let next: Int? = lock.withLock {
-            guard hearing else { return nil }
-            guard let ticket else {
-                let next = gate.advance(held: true)
-                sentences = sentences.filter { $0.key > next - 100 }
-                sentences[next] = next
-                prepared = nil
-                return next
-            }
-            guard let next = gate.advance(from: ticket, held: true) else { return nil }
-            sentences[next] = sentences[ticket] ?? ticket
-            prepared = nil
-            return next
-        }
-        guard let next else { return nil }
+    func holdForSpeech() -> Int? {
+        guard let next = lock.withLock({ hearing ? gate.advance(held: true) : nil }) else { return nil }
         main { $0.holdForSpeech(ticket: next) }
         return next
     }
 
-    /// A steady partial at a pause. The plan may start on it; its final confirms or corrects it.
-    func prepare(_ text: String, ticket: Int?) -> Int? {
-        let started: (ticket: Int, sentence: Int)? = lock.withLock {
-            guard hearing, let ticket, let next = gate.advance(from: ticket, accept: true) else { return nil }
-            let sentence = sentences[ticket] ?? ticket
-            sentences[next] = sentence
-            prepared = (next, text)
-            return (next, sentence)
-        }
-        guard let started else { return nil }
-        main { $0.hear(text: text, utterance: started.sentence, final: false, ticket: started.ticket) }
-        return started.ticket
-    }
-
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
-        enum Action { case ignore, same(Int), earlier(Int, Int), words(Int, Int) }
+        enum Action { case ignore, earlier(Int), words(Int) }
         let action: Action = lock.withLock {
             guard hearing, let ticket else { return .ignore }
-            let sentence = sentences[ticket] ?? ticket
-            // The same words as the partial the plan already started on: nothing is redone.
-            if gate.isCurrent(ticket), let earlier = prepared, earlier.ticket == ticket, Transcript.isSame(earlier.text, text) {
-                prepared = nil
-                return .same(ticket)
-            }
-            if let next = gate.advance(from: ticket, accept: true) {
-                prepared = nil
-                return .words(sentence, next)
-            }
+            if let next = gate.advance(from: ticket, accept: true) { return .words(next) }
             // Stopped or replaced since: gone, and the user has been told then. Otherwise the user is already saying the
             // next sentence, and both count.
-            return gate.isDiscarded(ticket) ? .ignore : .earlier(sentence, ticket)
+            return gate.isDiscarded(ticket) ? .ignore : .earlier(ticket)
         }
         switch action {
         case .ignore: return false
-        case .same(let ticket): main { $0.confirmSpeech(ticket: ticket) }
-        case .earlier(let sentence, let ticket): main { $0.hearEarlier(text: text, utterance: sentence, ticket: ticket) }
-        case .words(let sentence, let next): main { $0.hear(text: text, utterance: sentence, final: true, ticket: next) }
+        case .earlier(let ticket): main { $0.hearEarlier(text: text, ticket: ticket) }
+        case .words(let next): main { $0.hear(text: text, ticket: next) }
         }
         return true
     }
@@ -212,10 +161,10 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
                 // Newer typed words speak for themselves; a stop has to be shown.
                 if brain.gate.wasStopped(since: ticket) { brain.reportDropped(bridge.lastStop, sent: sent) }
                 // The user pressed Talk right after Send and is already speaking: both count.
-                else { brain.hearEarlier(text: text, utterance: ticket, ticket: ticket, sent: sent) }
+                else { brain.hearEarlier(text: text, ticket: ticket, sent: sent) }
                 return
             }
-            brain.hear(text: text, utterance: nil, final: true, ticket: next, sent: sent)
+            brain.hear(text: text, ticket: next, sent: sent)
         }
     }
 
@@ -252,24 +201,22 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     /// Closing the microphone in the middle of a sentence loses its end, which may have been a correction,
     /// so the task it would have changed waits until the user goes on.
     func stopVoice() {
-        let wasOpen = voice != nil, isWaiting = closeVoice()
-        if wasOpen, isWaiting || brain.isAwaitingSpeech { end(.speechLost) }
+        let wasOpen = voice != nil
+        closeVoice()
+        if wasOpen, brain.isAwaitingSpeech { end(.speechLost) }
     }
 
-    /// Nothing said counts from here on; the microphone itself closes right after. True when a plan still waits for the
-    /// end of its sentence.
-    @discardableResult
-    private func closeVoice() -> Bool {
+    /// Nothing said counts from here on; the microphone itself closes right after.
+    private func closeVoice() {
         voiceRequest += 1
-        let isWaiting = bridge.setHearing(false)
-        guard let input = voice else { return isWaiting }
+        bridge.setHearing(false)
+        guard let input = voice else { return }
         voice = nil
         let earlier = closing
         closing = Task {
             await earlier?.value
             await input.abort()
         }
-        return isWaiting
     }
 
     func shutdown() async {

@@ -23,7 +23,7 @@ import XCTest
 
     private func request(_ chain: LiveSocket.Chain? = nil) -> LiveRequest {
         LiveRequest(options: LiveOptions(), history: [["role": "user", "content": "Instruction: x"]], frame: makeFrame(id: 1),
-                    speakerStillTalking: false, chain: chain)
+                    chain: chain)
     }
 
     private typealias Running = Task<LiveSocket.Chain?, Error>

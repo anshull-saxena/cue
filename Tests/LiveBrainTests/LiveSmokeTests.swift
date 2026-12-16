@@ -11,7 +11,7 @@ final class LiveSmokeTests: XCTestCase {
         let frame = SyntheticScreen.frame()
         let options = LiveOptions()
         let body = LiveAPI.body(options: options, history: [["role": "user", "content": "Instruction: click the blue button."]],
-                                words: nil, frame: frame, speakerStillTalking: false)
+                                words: nil, frame: frame)
         let request = try LiveAPI.request(options: options, key: key, body: body)
         let start = nowMs()
         let first = FirstBox()

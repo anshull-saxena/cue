@@ -106,40 +106,6 @@ import SkySteerCore
         XCTAssertEqual(sink.actions.count, 1)
     }
 
-    func testHalfASentenceCanPlanButNeitherActsNorCancels() async {
-        for reply in ["click 100 60", "cancel_current_task"] {
-            for corrected in [false, true] {
-                let before = ends.count, acted = sink.actions.count
-                let other = Server(), events = events
-                let live = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: sink, log: nil,
-                                     onEvent: { events.add($0) }, reader: { request, _, first, line in
-                    let call = other.add(request)
-                    first()
-                    line(call == 1 ? reply : call == 2 && corrected ? "click 20 20" : "done")
-                })
-                live.start()
-                let ticket = live.gate.advance()
-                live.hear(text: "Para", utterance: ticket, final: false, ticket: ticket)
-                _ = await waitUntil { other.count == 1 }
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                XCTAssertEqual(sink.actions.count, acted, reply)
-                XCTAssertEqual(ends.count, before, reply)
-                if corrected {
-                    live.hear(text: "Para Juan escribe hola", utterance: ticket, final: true, ticket: live.gate.advance())
-                } else { live.confirmSpeech(ticket: ticket) }
-                await ended(live, before + 1)
-                if corrected {
-                    XCTAssertEqual(ends.last?.kind, .finished, reply)
-                    XCTAssertEqual(sink.actions.last, .click(CGPoint(x: 20, y: 20), count: 1))
-                    XCTAssertEqual(sink.actions.count, acted + 1, "only what was planned for the whole sentence")
-                } else {
-                    XCTAssertEqual(ends.last?.kind, reply == "click 100 60" ? .finished : .stopped, reply)
-                }
-                live.shutdown()
-            }
-        }
-    }
-
     // MARK: Taking over and going on
 
     func testContinueSeesTheNewScreenAndWhatWasSentAndRepeatsNothing() async {
@@ -266,8 +232,8 @@ import SkySteerCore
             brain.submit("Go on")
             brain.continueTask()
             let ticket = brain.holdForTyping()
-            brain.hear(text: "Typed", utterance: nil, final: true, ticket: gate.advance(from: ticket, accept: true) ?? ticket)
-            brain.hearEarlier(text: "Earlier", utterance: ticket, ticket: ticket)
+            brain.hear(text: "Typed", ticket: gate.advance(from: ticket, accept: true) ?? ticket)
+            brain.hearEarlier(text: "Earlier", ticket: ticket)
             XCTAssertThrowsError(try gate.post(.text("x"), run: gate.ticket, sink: sink))
             XCTAssertThrowsError(try gate.start(run: gate.ticket, sink: sink) { XCTFail("no app is opened") })
             try? await Task.sleep(nanoseconds: 80_000_000)
@@ -423,28 +389,52 @@ import SkySteerCore
         XCTAssertTrue((screen?.first?["text"] as? String)?.contains("In front: com.example.editor. Keyboard focus: AXTextField.") == true)
     }
 
-    func testAnAnimationCancelsARequestOnceAndANewWindowAlways() async {
+    /// What moves on the screen while the model thinks costs no request. The commands themselves are checked.
+    func testNothingOnTheScreenCancelsARequest() async {
         func moving(_ level: UInt8, cells: Range<Int>) -> [UInt8] { Self.calm.enumerated().map { cells.contains($0) ? level : $1 } }
-        let brain = start([], before: { _ in try await Task.sleep(nanoseconds: 450_000_000) })
-        brain.submit("Read it")
-        _ = await waitUntil { self.server.count == 1 }
-        // A video in the corner of the app: every new frame differs from the one the model saw.
+        let brain = start([["click 20 20"], ["key cmd+s"]], before: { _ in try await Task.sleep(nanoseconds: 250_000_000) })
         let video = Task { @MainActor in
             for id in 2..<200 {
-                frames.latest = makeFrame(id: id, signature: moving(id % 2 == 0 ? 200 : 20, cells: 0..<30))
-                try await Task.sleep(nanoseconds: 60_000_000)
+                frames.latest = makeFrame(id: id, signature: moving(id % 2 == 0 ? 200 : 20, cells: 0..<600))
+                try await Task.sleep(nanoseconds: 30_000_000)
             }
         }
+        brain.submit("Save it")
+        _ = await waitUntil { self.server.count == 1 }
+        // A window of another app, away from the target, as a notification would be.
+        desktop.windowList.insert(WindowStamp(id: 77, pid: 90, bounds: CGRect(x: 150, y: 0, width: 50, height: 30), isOwn: false, layer: 8), at: 0)
         await ended(brain)
-        XCTAssertEqual(server.count, 2)
         video.cancel()
+        XCTAssertEqual(ends.last?.kind, .finished)
+        XCTAssertEqual(server.count, 3)
+        XCTAssertEqual(sink.actions.count, 2)
+    }
 
-        brain.submit("Read it again")
-        _ = await waitUntil { self.server.count == 3 }
-        desktop.windowList.insert(WindowStamp(id: 77, pid: 90, bounds: CGRect(x: 0, y: 0, width: 50, height: 50), isOwn: false, layer: 8), at: 0)
-        frames.latest = makeFrame(id: 300, signature: moving(250, cells: 100..<140))
-        await ended(brain, 2)
-        XCTAssertEqual(server.count, 4)
+    private static let another = [UInt8](repeating: 220, count: 2560)
+
+    func testDoneOnAScreenThatIsGoneIsLookedAtAgain() async {
+        // Nothing done yet: another look, which may act.
+        let frames = frames
+        var brain = start([["done"], ["click 20 20"], ["done"]], before: { if $0 == 1 { frames.latest = makeFrame(id: 2, signature: Self.another) } })
+        brain.submit("Close the warning if there is one")
+        await ended(brain)
+        XCTAssertEqual(ends.last?.kind, .finished)
+        XCTAssertEqual(sink.actions.count, 1)
+        XCTAssertEqual(server.count, 3)
+        brain.shutdown()
+
+        // A screen that never rests is not called done, and not asked about for ever.
+        for script in [[], [["click 20 20"]]] as [[[String]]] {
+            let calls = server.count, count = ends.count
+            brain = start(Array(repeating: [], count: calls) + script, before: { call in
+                if call > calls + script.count { frames.latest = makeFrame(id: 10 + call, signature: (call - calls) % 2 == 0 ? Self.another : Self.calm) }
+            })
+            brain.submit("Read it")
+            await ended(brain, count + 1)
+            XCTAssertEqual(ends.last?.kind, script.isEmpty ? .finishedWithoutAction : .finishedUnverified)
+            XCTAssertLessThanOrEqual(server.count - calls, 3)
+            brain.shutdown()
+        }
     }
 
     func testALongTaskSendsASummaryInsteadOfEverything() async {

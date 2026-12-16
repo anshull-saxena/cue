@@ -42,7 +42,7 @@ import SkySteerCore
         // The warm-up belongs to no task.
         log.write("prime_done", ["first_output_ms": 900])
         let sentAt = nowMs() - 150
-        brain.hear(text: "Open it", utterance: nil, final: true, sent: Sent(at: sentAt, waitMs: 150, focusReady: true))
+        brain.hear(text: "Open it", sent: Sent(at: sentAt, waitMs: 150, focusReady: true))
         _ = await waitUntil { !brain.isTaskOpen && events.saidDone() }
         brain.submit("Wait for it")
         _ = await waitUntil { events.kinds().filter { $0 == .command }.count == 3 }
@@ -114,7 +114,7 @@ import SkySteerCore
         _ = await waitUntil { !brain.isTaskOpen && events.saidDone() }
         let sentence = brain.gate.advance()
         brain.holdForSpeech(ticket: brain.gate.advance())
-        brain.hearEarlier(text: "Open the report", utterance: sentence, ticket: sentence)
+        brain.hearEarlier(text: "Open the report", ticket: sentence)
         XCTAssertTrue(brain.isTaskOpen)
         brain.stopTask(.takeoverClick)
         _ = await waitUntil { !brain.isTaskOpen }

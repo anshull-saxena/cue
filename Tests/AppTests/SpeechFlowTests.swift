@@ -49,7 +49,7 @@ import SkySteerCore
         socket.push(#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"\#(id)","transcript":"\#(text)"}"#)
     }
 
-    /// Says `text` and pauses 250 ms. The plan for it starts although the sentence has not ended.
+    /// Says `text` and pauses 250 ms, too short to end the sentence.
     private func sayWithShortPause(_ id: String, _ text: String) async {
         let before = brain.gate.ticket
         audio.feed(loud: true, chunks: 4)
@@ -59,84 +59,70 @@ import SkySteerCore
         audio.feed(loud: false, chunks: 5)
     }
 
-    func testPlansAtAShortPauseAndActsOnAnEqualFinalWithoutPlanningAgain() async {
-        model.script = [["click 100 60"], ["done"]]
-        await sayWithShortPause("a", "Open the report")
-        await until { self.events.kinds.contains(.command) }
-        XCTAssertEqual(model.calls, 1)
-        XCTAssertTrue(sink.actions.isEmpty)
-        audio.feed(loud: false, chunks: 1)
-        final("a", "Open the report.")
-        await until { self.sink.actions.count == 1 }
-        await until { self.events.kinds.contains(.finished) }
-        XCTAssertEqual(sink.actions.count, 1)
-        XCTAssertFalse(events.kinds.contains(.instruction), "the same words are not a new instruction")
-    }
-
-    func testChangedDigitInTheFinalIsACorrection() async {
-        model.script = [["type ALPHA-42"], ["type ALPHA-43"], ["done"]]
+    func testNothingIsAskedBeforeTheFinalAndThenOnce() async {
+        model.script = [["type ALPHA-43"], ["done"]]
         await sayWithShortPause("a", "Type ALPHA-42")
-        await until { self.events.kinds.contains(.command) }
-        audio.feed(loud: false, chunks: 1)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        audio.feed(loud: true, chunks: 2)
+        audio.feed(loud: false, chunks: 6)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(model.calls, 0, "a partial is no instruction")
         final("a", "Type ALPHA-43")
         await until { self.events.kinds.contains(.finished) }
-        XCTAssertEqual(sink.actions, [.text("ALPHA-43")], "the first reading is never typed")
-        XCTAssertTrue(model.lastInput.contains("The speaker went on. The whole instruction is now: Type ALPHA-43"))
+        XCTAssertEqual(sink.actions, [.text("ALPHA-43")])
+        XCTAssertEqual(model.calls, 2)
+        XCTAssertFalse(model.lastInput.contains("ALPHA-42"))
     }
 
-    func testSpeakingOnVoidsTheOldPlanBeforeItsNextAction() async {
-        model.script = [["wait 400", "click 100 60"], ["click 20 20", "done"]]
-        await sayWithShortPause("a", "Open the report")
+    /// Speaking stops a running task at once, also its request, and the words then correct it.
+    func testSpeakingStopsTheRunningPlanBeforeItsNextAction() async {
+        model.script = [["wait 400", "click 100 60"], ["click 20 20"], ["done"]]
+        brain.submit("Open the report")
         await until { self.events.kinds.contains(.command) }
-        let old = brain.gate.ticket
-        audio.feed(loud: true, chunks: 1)
-        await until { self.brain.gate.ticket > old }
-        XCTAssertTrue(brain.gate.isSpeaking)
+        audio.feed(loud: true, chunks: 4)
+        await until { self.brain.gate.isSpeaking }
         try? await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertTrue(sink.actions.isEmpty, "the old click never lands, with no final yet")
         XCTAssertEqual(model.calls, 1, "and nothing is planned while the user talks")
-
-        delta("a", " folder")
         audio.feed(loud: false, chunks: 6)
-        final("a", "Open the report folder")
+        final("a", "No, the folder")
         await until { self.events.kinds.contains(.finished) }
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)])
     }
 
-    func testEmptyFinalStopsThePreparedPlan() async {
-        model.script = [["wait 400", "click 100 60"]]
-        await sayWithShortPause("a", "Open the report")
-        await until { self.events.kinds.contains(.command) }
-        audio.feed(loud: false, chunks: 1)
-        final("a", "")
-        await until { self.events.kinds.contains(.stopped) && !self.brain.isTaskOpen }
-        XCTAssertFalse(brain.isAwaitingSpeech)
-        try? await Task.sleep(nanoseconds: 450_000_000)
-        XCTAssertTrue(sink.actions.isEmpty)
+    func testAnEmptyFinalOrALostConnectionPausesTheRunningTask() async {
+        for dropped in [false, true] {
+            if dropped {
+                try? await tearDown()
+                try? await setUp()
+            }
+            model.script = [["wait 400", "click 100 60"]]
+            brain.submit("Open the report")
+            await until { self.events.kinds.contains(.command) }
+            audio.feed(loud: true, chunks: 4)
+            await until { self.brain.gate.isSpeaking }
+            if dropped { socket.drop() } else {
+                audio.feed(loud: false, chunks: 6)
+                final("a", "")
+            }
+            await until { self.events.kinds.contains(.stopped) && !self.brain.isTaskOpen }
+            XCTAssertFalse(brain.isAwaitingSpeech)
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            XCTAssertTrue(sink.actions.isEmpty)
+            XCTAssertEqual(events.all.last?.reason, .speechLost)
+            XCTAssertTrue(brain.canContinue)
+        }
     }
 
-    func testLostConnectionStopsThePreparedPlan() async {
-        model.script = [["wait 400", "click 100 60"]]
+    func testEscapeDropsTheFinalThatFollows() async {
         await sayWithShortPause("a", "Open the report")
-        await until { self.events.kinds.contains(.command) }
-        socket.drop()
-        await until { self.events.kinds.contains(.stopped) && !self.brain.isTaskOpen }
-        XCTAssertFalse(brain.isAwaitingSpeech)
-        XCTAssertTrue(sink.actions.isEmpty)
-    }
-
-    func testTakeoverDropsTheFinalThatFollows() async {
-        model.script = [["wait 400", "click 100 60"]]
-        await sayWithShortPause("a", "Open the report")
-        await until { self.events.kinds.contains(.command) }
-        bridge.stop(Rejection.takeoverClick.rawValue)
+        bridge.stop(Rejection.takeoverEscape.rawValue)
         audio.feed(loud: false, chunks: 1)
         final("a", "Open the report from Friday")
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertTrue(sink.actions.isEmpty)
         XCTAssertFalse(brain.isTaskOpen)
-        XCTAssertEqual(model.calls, 1)
-        XCTAssertTrue(events.all.filter { $0.kind == .stopped }.allSatisfy { $0.reason == .noInstruction }, "half a sentence is nothing to continue")
+        XCTAssertEqual(model.calls, 0)
     }
 
     func testTwoSentencesInARowAreBothHeard() async {
@@ -166,9 +152,9 @@ import SkySteerCore
         final("a", "Open the report")
         await until { self.brain.isTaskOpen }
         let typed = brain.holdForTyping()
-        brain.hearEarlier(text: "Then delete it", utterance: 2, ticket: 2)
+        brain.hearEarlier(text: "Then delete it", ticket: 2)
         let next = brain.gate.advance(from: typed)
-        brain.hear(text: "Open Notes", utterance: nil, final: true, ticket: next)
+        brain.hear(text: "Open Notes", ticket: next)
         await until { self.events.kinds.contains(.finishedWithoutAction) }
         XCTAssertEqual(model.lastInput, "Instruction: Open Notes")
     }
@@ -181,7 +167,7 @@ import SkySteerCore
             audio.feed(loud: true, chunks: 4)
             await until { self.brain.gate.ticket > ticket }
             let typed = brain.holdForTyping()
-            brain.hear(text: "Open Notes", utterance: nil, final: true, ticket: brain.gate.advance(from: typed))
+            brain.hear(text: "Open Notes", ticket: brain.gate.advance(from: typed))
             audio.feed(loud: false, chunks: 6)
             final("late\(ending.count)", ending)
             await until { self.events.kinds.filter { $0 == .finished }.count == finals + 1 }
@@ -209,8 +195,7 @@ import SkySteerCore
 
     func testClosedHearingIgnoresLateSpeech() async {
         bridge.setHearing(false)
-        XCTAssertNil(bridge.holdForSpeech(ticket: nil))
-        XCTAssertNil(bridge.prepare("Open the report", ticket: nil))
+        XCTAssertNil(bridge.holdForSpeech())
         XCTAssertFalse(bridge.submit("Open the report", stillSpeaking: false, ticket: brain.gate.ticket))
         XCTAssertEqual(brain.gate.ticket, 0)
     }

@@ -197,8 +197,8 @@ import SkySteerCore
         }
     }
 
-    /// A finished first message does not mean the reply is over: a changed screen and a stop still void what follows.
-    func testAfterTheFirstOfTwoMessagesAChangedScreenOrAStopStillCancels() async throws {
+    /// A finished first message does not mean the reply is over: new words and a stop still void what follows.
+    func testAfterTheFirstOfTwoMessagesNewWordsOrAStopStillCancel() async throws {
         for stops in [false, true] {
             server = FakeServer()
             let already = sink.actions.count
@@ -213,7 +213,7 @@ import SkySteerCore
             brain.submit("Open the report")
             _ = await waitUntil { self.sink.actions.count == already + 1 }
             if stops { brain.stopTask() } else {
-                frames.latest = makeFrame(id: 2, signature: Self.changed)
+                brain.submit("No, the other one")
                 _ = await waitUntil { self.server.requests.count == 2 }
                 XCTAssertEqual(server.requests.count, 2)
                 XCTAssertNil(server.requests.last?.body["previous_response_id"])
@@ -284,17 +284,22 @@ import SkySteerCore
         XCTAssertFalse(brain.isTaskOpen)
     }
 
-    func testAChangedScreenStartsOverWithTheWholeContext() async throws {
+    func testAChangedScreenLeavesTheReplyAlone() async throws {
         let brain = try start { request, _ in
             if request.number == 1 { request.begin() } else { request.answer(["done"]) }
         }
         brain.submit("Open the report")
         _ = await waitUntil { self.server.requests.count == 1 }
         frames.latest = makeFrame(id: 2, signature: Self.changed)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(server.requests.count, 1)
+        server.requests[0].say("click 100 60")
+        server.requests[0].end()
         _ = await waitUntil { self.events.saidDone() }
+        XCTAssertEqual(sink.actions.count, 1)
         XCTAssertEqual(server.requests.count, 2)
-        XCTAssertNil(server.requests[1].body["previous_response_id"])
-        XCTAssertEqual(try logged("stream_cancelled").map { $0.word("reason") }, ["screen"])
+        XCTAssertEqual(server.requests[1].body["previous_response_id"] as? String, "resp-1")
+        XCTAssertEqual(try logged("stream_cancelled").count, 0)
     }
 
     func testASlowUploadDoesNotHoldUpACorrectionOrTheMainThread() async throws {
@@ -422,7 +427,7 @@ import SkySteerCore
     // MARK: The connection alone
 
     private func request(_ options: LiveOptions = LiveOptions()) -> LiveRequest {
-        LiveRequest(options: options, history: [["role": "user", "content": "Instruction: x"]], frame: makeFrame(id: 1), speakerStillTalking: false, chain: nil)
+        LiveRequest(options: options, history: [["role": "user", "content": "Instruction: x"]], frame: makeFrame(id: 1), chain: nil)
     }
 
     private func socket(_ change: (inout LiveSocket.Timeouts) -> Void = { _ in }) -> LiveSocket {

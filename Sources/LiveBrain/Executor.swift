@@ -223,6 +223,8 @@ struct StepContext {
     let frame: LiveFrame
     /// Windows at every layer when the turn started; the quick guard compares against these.
     let windows: [WindowStamp]
+    /// The app in front and what had the keyboard when the model looked.
+    var front: Int32?, focus: ElementRef?
 }
 
 @MainActor final class Executor {
@@ -232,10 +234,6 @@ struct StepContext {
     let frames: LiveFrameSource
     /// Throws when the user stopped, took over, or a newer instruction arrived.
     var checkUser: () throws -> Void = {}
-    /// False while the sentence behind the command is still being spoken.
-    var isInstructionComplete: () -> Bool = { true }
-    /// Waits for the end of the sentence. False when its end was never heard.
-    var waitForInstruction: () async throws -> Bool = { true }
     var onGuard: (Double) -> Void = { _ in }
     /// Real input the latest command sent, also when it was refused halfway.
     private(set) var posted: (first: Double, count: Int)?
@@ -310,19 +308,11 @@ struct StepContext {
         try await waitForFocus(step, turn: context.turn)
         let inspected = try inspect(step, points, turn: context.turn)
         let target = inspected.targets.first ?? LiveTarget()
-        var fronts = inspected.fronts
-        // A plan may start on half a sentence, but nothing is sent to the Mac before its end: what it will turn out to
-        // ask for cannot be told from a command or a label. New words cancel this wait together with the command.
-        if step.command.sendsInput, !isInstructionComplete() {
-            guard try await waitForInstruction() else {
-                throw Refusal(code: "half_heard", message: "the end of the sentence was not heard; the user must say it again; do not retry",
-                              reason: .cancelled)
-            }
-            fronts = try inspectAgain(step, points, context, expecting: inspected).fronts
-        }
+        let fronts = inspected.fronts
         try user()
         // Without a picture of the screen nothing can be checked.
         if step.command.sendsInput, frames.latest == nil { throw Rejection.streamStalled }
+        if step.command.usesKeyboard { try checkKeyboard(context, has: target.element) }
         // Something may have opened over the target since the last accessibility query: a menu, alert or popover.
         if !points.isEmpty, !holding {
             let now = desktop.windows()
@@ -343,6 +333,7 @@ struct StepContext {
         try await inject(step.command, points, target: target, seen: context.frame, run: context.run)
         if case .wait = step.command {} else { earlyWakes = 0 }
         if let typed { evidence = typed }
+        noteKeyboard(step.command, context, sentTo: target.element)
         switch step.command {
         case .click(_, _, let kind):
             if kind == .left, target.isTextInput { evidence = .focusing }
@@ -363,7 +354,63 @@ struct StepContext {
     private var lastClick: Click?
 
     /// A new task starts from whatever the user focused in the meantime.
-    func forgetClick() { (lastClick, earlyWakes) = (nil, 0) }
+    func forgetClick() { (lastClick, earlyWakes, keyboard, heldBack) = (nil, 0, nil, 0) }
+
+    /// Where keys of one reply are meant to go: what the model saw, then what the reply's own commands made of it.
+    /// Nil for what one of those commands may rightly have changed.
+    private struct Keyboard { let turn: Int; var front: Int32??, focus: ElementRef?? }
+    private var keyboard: Keyboard?
+    /// Keys in a row that were held back because much of the screen had changed. The brain gives up after a few: a screen
+    /// that never rests is no reason to press one blindly.
+    private(set) var heldBack = 0
+
+    /// Much of the screen is different: another page, or a dialog over a good part of it.
+    func hasChangedMuch(since frame: LiveFrame) -> Bool {
+        (frames.latest?.changedCells(since: frame) ?? 0) >= Signature.columns * Signature.rows / 4
+    }
+
+    private func expected(_ context: StepContext) -> Keyboard {
+        if let keyboard, keyboard.turn == context.turn { return keyboard }
+        return Keyboard(turn: context.turn, front: .some(context.front), focus: .some(context.focus))
+    }
+
+    /// A click is checked against the pixels and the window at its point. A key has no point, so what counts is what would
+    /// take it now, and that the screen is still the one it was planned on. Looked at once, right before it is sent.
+    private func checkKeyboard(_ context: StepContext, has focus: ElementRef?) throws {
+        let expected = expected(context)
+        if let front = expected.front, desktop.frontApp()?.pid != front {
+            throw Refusal(code: "front_app", message: "another app came to the front; look at the new image", reason: .focusChanged)
+        }
+        if let seen = expected.focus, let focus, focus != seen {
+            throw Refusal(code: "focus_changed", message: "something else has the keyboard now; look at the new image", reason: .focusChanged)
+        }
+        // A small dialog may take the key although the same field is still said to have the keyboard. Windows of other apps
+        // cannot: those come and go without meaning anything here.
+        let seen = Set(context.windows.map(\.id)), front = desktop.frontApp()?.pid
+        if desktop.windows().contains(where: { $0.pid == front && !$0.isOwn && !seen.contains($0.id) }) {
+            throw Refusal(code: "window_changed", message: "a new window opened; look at the new image", reason: .windowChanged)
+        }
+        if hasChangedMuch(since: context.frame) {
+            heldBack += 1
+            throw Refusal(code: "stale", message: "much of the screen changed; look at the new image", reason: .staleTarget)
+        }
+    }
+
+    /// What the next key of the reply may expect after `command`.
+    private func noteKeyboard(_ command: LiveCommand, _ context: StepContext, sentTo focus: ElementRef?) {
+        var next = expected(context)
+        let stays: Bool
+        switch command {
+        case .wait, .scroll, .move: return
+        case .key(let chord): stays = LiveKeys.keepsFocus(chord)
+        case .type(let text): stays = !text.contains { $0.isNewline || $0 == "\t" }
+        default: stays = false
+        }
+        if command.usesKeyboard { (heldBack, next.front) = (0, .some(desktop.frontApp()?.pid)) } else { next.front = nil }
+        // What took this key takes the next one too, also after a click: anything else has come in between.
+        next.focus = stays && focus != nil ? .some(focus) : nil
+        keyboard = next
+    }
 
     /// Why the keyboard is not where the last click should have put it. Nil when it is, or when no click says otherwise.
     private func focusDoubt(_ step: Step, focus: LiveTarget, turn: Int) -> String? {
@@ -399,17 +446,6 @@ struct StepContext {
             try await Task.sleep(nanoseconds: 10_000_000)
             try user()
         }
-    }
-
-    /// Waiting for the end of the sentence took time: the same app, window and element must still be there, at both
-    /// ends of a drag.
-    private func inspectAgain(_ step: Step, _ points: [CGPoint], _ context: StepContext, expecting first: Inspection) throws -> Inspection {
-        let again = try inspect(step, points, turn: context.turn)
-        guard again.targets == first.targets, again.app == first.app else {
-            throw Refusal(code: "target_changed", message: "the target changed while waiting", reason: .staleTarget)
-        }
-        if step.command.isPointer { _ = try guardPoint(step, context) }
-        return again
     }
 
     /// The quick stale check: newest frame in memory versus the one the model saw, plus the window under the point.

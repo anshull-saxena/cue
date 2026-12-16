@@ -12,8 +12,6 @@ public struct EnergyVAD: Sendable {
     /// Quiet must last this long before speech counts as paused.
     public var pauseAfter: TimeInterval
     public private(set) var speaking = false
-    /// How long it has been quiet inside the current stretch of speech; 0 when not speaking.
-    public var quietFor: TimeInterval { speaking ? quiet : 0 }
     private var loud: TimeInterval = 0
     private var quiet: TimeInterval = 0
 
@@ -64,34 +62,5 @@ public struct EnergyVAD: Sendable {
         speaking = false
         loud = 0
         quiet = 0
-    }
-}
-
-/// Compares the live transcript a plan started on with a later one. Only spacing, the capital of the first
-/// letter and trailing neutral closing punctuation may differ; digits, signs, accents and `!`/`?` still count.
-public enum Transcript {
-    public static func isSame(_ a: String, _ b: String) -> Bool { key(a) == key(b) }
-
-    static func key(_ text: String) -> String {
-        var scalars = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").unicodeScalars
-        while let last = scalars.last, last.properties.isWhitespace || isTrailingClosingPunctuation(last) {
-            scalars.removeLast()
-        }
-        let trimmed = String(scalars)
-        return trimmed.prefix(1).lowercased() + trimmed.dropFirst()
-    }
-
-    /// True when every NFKC-mapped scalar is neutral closing punctuation (sentence terminal, ellipsis or comma),
-    /// excluding question and exclamation marks because they can change the meaning.
-    private static func isTrailingClosingPunctuation(_ scalar: Unicode.Scalar) -> Bool {
-        let mapped = String(scalar).precomposedStringWithCompatibilityMapping.unicodeScalars
-        guard !mapped.isEmpty else { return false }
-        return mapped.allSatisfy { s in
-            if s == "!" || s == "?" { return false }
-            let name = s.properties.name ?? ""
-            if name.contains("QUESTION") || name.contains("EXCLAMATION") || name.contains("INTERROBANG") { return false }
-            if s.properties.isSentenceTerminal { return true }
-            return s.properties.generalCategory == .otherPunctuation && name.contains("COMMA")
-        }
     }
 }

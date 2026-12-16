@@ -6,7 +6,6 @@ struct LiveRequest: @unchecked Sendable {
     let options: LiveOptions
     let history: [[String: Any]]
     let frame: LiveFrame
-    let speakerStillTalking: Bool
     /// The reply this request goes on from, when nothing happened that the model does not know of.
     let chain: LiveSocket.Chain?
     /// What is in front and has the keyboard, in fixed technical names.
@@ -16,13 +15,13 @@ struct LiveRequest: @unchecked Sendable {
     /// The whole context over HTTPS.
     func http(key: String) throws -> URLRequest {
         try LiveAPI.request(options: options, key: key, body: LiveAPI.body(options: options, history: history, words: nil, frame: frame,
-                                                                           speakerStillTalking: speakerStillTalking, focus: focus, detail: detail))
+                                                                           focus: focus, detail: detail))
     }
 
     /// One `response.create`. With a chain it carries only what is new since that reply.
     func message(chain: LiveSocket.Chain?, lane: String) throws -> Data {
         var body = LiveAPI.body(options: options, history: chain.map { Array(history[$0.from...]) } ?? history, words: nil, frame: frame,
-                                speakerStillTalking: speakerStillTalking, focus: focus, detail: detail)
+                                focus: focus, detail: detail)
         body["stream"] = nil
         body["type"] = "response.create"
         body["stream_id"] = lane

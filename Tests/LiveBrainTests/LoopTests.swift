@@ -182,7 +182,7 @@ import SkySteerCore
             let sink = MonitoredSink(), events = Collector()
             sink.listening = false
             let (brain, calls) = self.brain(lines: [["click 20 20", "done"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
-            if spoken { _ = hear(brain, "Open the", nil, final: false) } else { brain.submit("Open the File menu") }
+            if spoken { brain.hear(text: "Open the File menu", ticket: brain.gate.advance()) } else { brain.submit("Open the File menu") }
             let stopped = await waitUntil { events.kinds().contains(.stopped) && !brain.isTaskOpen }
             XCTAssertTrue(stopped)
             XCTAssertEqual(events.events.last?.reason, .listeningLost)
@@ -269,53 +269,16 @@ import SkySteerCore
         XCTAssertTrue(closed)
     }
 
-    // MARK: Unfinished sentences
-
-    private func hear(_ brain: LiveBrain, _ text: String, _ utterance: Int?, final: Bool) -> Int {
-        let ticket = brain.gate.advance()
-        brain.hear(text: text, utterance: utterance ?? ticket, final: final, ticket: ticket)
-        return utterance ?? ticket
-    }
-
-    func testPartialIsPlannedEarlyButActsOnlyOnceTheSentenceIsWhole() async {
-        let sink = RecordingSink(), events = Collector()
-        let (brain, calls) = self.brain(lines: [["click 100 60", "done"], ["done"]], frames: FakeFrames(makeFrame(id: 1)),
-                                        sink: sink, events: events)
-        _ = hear(brain, "Open the report", nil, final: false)
-        _ = await waitUntil { events.kinds().contains(.command) }
-        try? await Task.sleep(nanoseconds: 80_000_000)
-        XCTAssertEqual(calls.count, 1, "planning has started")
-        XCTAssertTrue(sink.actions.isEmpty)
-        XCTAssertFalse(events.saidDone(), "done means nothing while the sentence is open")
-        brain.confirmSpeech()
-        let finished = await waitUntil { events.saidDone() }
-        XCTAssertTrue(finished)
-        XCTAssertEqual(sink.actions.count, 1)
-    }
-
-    func testEmptyReplyToAPartialWaitsInsteadOfFailing() async {
-        let sink = RecordingSink(), events = Collector()
-        let (brain, calls) = self.brain(lines: [[], ["click 100 60", "done"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
-        let sentence = hear(brain, "Open the", nil, final: false)
-        _ = await waitUntil { calls.count == 1 }
-        try? await Task.sleep(nanoseconds: 80_000_000)
-        XCTAssertFalse(events.kinds().contains(.rejected))
-        _ = hear(brain, "Open the report", sentence, final: true)
-        let finished = await waitUntil { events.saidDone() }
-        XCTAssertTrue(finished)
-        XCTAssertEqual(sink.actions.count, 1)
-    }
-
-    func testStopAfterAPartialEndsItAndLateWordsStayDropped() async {
+    func testWordsFromBeforeAStopStayDropped() async {
         let sink = RecordingSink(), events = Collector()
         let (brain, _) = self.brain(lines: [["wait 2000", "click 100 60"]], frames: FakeFrames(makeFrame(id: 1)), sink: sink, events: events)
-        let sentence = hear(brain, "Open the report", nil, final: false)
+        brain.submit("Open the report")
         let late = brain.gate.ticket
         _ = await waitUntil { events.kinds().contains(.command) }
         brain.gate.advance(stop: true)
         brain.stopTask(.takeoverClick, advance: false)
-        brain.hear(text: "Open the report now", utterance: sentence, final: true, ticket: late)
-        brain.hearEarlier(text: "Open the report now", utterance: sentence, ticket: late)
+        brain.hear(text: "Open the report now", ticket: late)
+        brain.hearEarlier(text: "Open the report now", ticket: late)
         let closed = await waitUntil { !brain.isTaskOpen }
         XCTAssertTrue(closed)
         XCTAssertFalse(brain.isAwaitingSpeech)

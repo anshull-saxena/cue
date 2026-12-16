@@ -11,13 +11,13 @@ public struct Sent: Sendable {
 }
 
 /// Streams /v1/responses and runs each line the moment its newline arrives, without waiting for a new frame.
-/// A request cannot take in anything new once it is sent, so new words, the user starting to speak, or a
-/// materially changed screen cancel the stream and start another with the latest frame and the results so far.
+/// A request cannot take in anything new once it is sent, so new words or the user starting to speak cancel the stream
+/// and start another with the latest frame and the results so far. A changed screen does not: each command is checked
+/// right before it is sent, and one that no longer fits drops the rest of the reply.
 /// Every post goes through `gate`; stop, takeover, speech and new words advance it, which voids older posts.
 @MainActor public final class LiveBrain {
     struct Words {
         let utterance: Int, text: String
-        var final = true, heard = true
         let at: Double
         var sent: Sent?
         /// The user's Continue, which brings no words.
@@ -57,17 +57,14 @@ public struct Sent: Sendable {
     private var socketFailed = false
 
     private var history: [[String: Any]] = []
-    private var pending: [Words] = [], told: Set<Int> = []
+    private var pending: [Words] = []
     private let wake = AsyncStream<Void>.makeStream()
-    private var taskOpen = false, stopRequested = false, halfHeard = false, speaking = false
-    private var unfinished: Int?
-    /// The unfinished sentence a request has already used, and where the history was before it.
-    private var half: (utterance: Int, start: Int)?
+    private var taskOpen = false, stopRequested = false, speaking = false
     /// The ticket of the newest words taken in. A stop from before it is about something older.
     private var heardAt = 0
-    private var streaming = false, screenReplans = 0, turnCount = 0, emptyReplies = 0
+    private var streaming = false, turnCount = 0, emptyReplies = 0
     private var readerTask: Task<Void, Never>?, running: Task<Outcome, Never>?, loop: Task<Void, Never>?
-    private var current: (utterance: Int, partialAt: Double?) = (0, nil)
+    private var utterance = 0
     private var ended: Set<Int> = []
     private var lastGuardMs: Double?
     /// Whether the open task has done anything, and why its last action was refused. A task whose every
@@ -89,10 +86,6 @@ public struct Sent: Sendable {
     private var interrupted: (ledger: Ledger, reason: String)?
     /// The part of the screen the model asked to see closely, for the next request.
     private var closeUp: CGRect?
-    /// Parts of the screen that move by themselves, such as a video. They cancel a reply once, not again and again.
-    private var restless: Set<Int> = []
-    /// The windows there were when the request was made.
-    private var seenWindows: [Int] = []
     /// The run the open task reports under. Changes with every instruction or correction.
     public private(set) var run = 0
 
@@ -106,11 +99,6 @@ public struct Sent: Sendable {
             try await LiveAPI.read(request, log: log, onFirst: first, onLine: line)
         }
         executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
-        executor.isInstructionComplete = { [weak self] in self?.unfinished == nil }
-        executor.waitForInstruction = { [weak self] in
-            while self?.unfinished != nil { try await Task.sleep(nanoseconds: 10_000_000) }
-            return self?.halfHeard == false
-        }
         executor.checkUser = { [weak self] in
             guard let self else { throw CancellationError() }
             if self.stopRequested { throw Refusal(code: "stopped", message: "the user stopped", reason: .cancelled) }
@@ -133,7 +121,7 @@ public struct Sent: Sendable {
 
     /// Typed text, or a voice transcript that is already final.
     public func submit(_ text: String) {
-        hear(text: text, utterance: nil, final: true)
+        hear(text: text)
     }
 
     /// The user gives control back. The task goes on from a new picture and from what it has really done; nothing that was
@@ -148,7 +136,7 @@ public struct Sent: Sendable {
               let ticket = gate.replaceSpeech(held: false) else { return }
         log?.write("task_continued")
         (run, heardAt, speaking, emptyReplies) = (ticket, ticket, false, 0)
-        (unfinished, halfHeard, pending) = (nil, false, [Words(utterance: ticket, text: "", at: nowMs())])
+        pending = [Words(utterance: ticket, text: "", at: nowMs())]
         emit(LabEvent(.preparing, run: run))
         // An open task has used none of this yet: it is the old one winding up, which starts this by itself, or one that
         // speech has opened, which takes this up instead.
@@ -158,24 +146,16 @@ public struct Sent: Sendable {
         }
     }
 
-    /// Words that start a task, continue an unfinished sentence, or correct the open task.
-    /// Pass the utterance of an earlier partial to say the speaker went on. Utterances are named by the gate
-    /// ticket they began with, so a larger one was spoken later. `ticket` is a gate ticket the caller already
-    /// took; when the gate has moved past it, something newer happened and the words are dropped.
-    public func hear(text raw: String, utterance: Int?, final: Bool, heard: Bool = true, ticket: Int? = nil, sent: Sent? = nil) {
+    /// Words that start a task or correct the open one: typed, or a whole spoken sentence. `ticket` is a gate ticket the
+    /// caller already took; when the gate has moved past it, something newer happened and the words are dropped.
+    public func hear(text raw: String, ticket: Int? = nil, sent: Sent? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let ticket = ticket ?? gate.advance()
         guard gate.accept(ticket) else { return }
-        let id = utterance ?? ticket
-        let words = Words(utterance: id, text: text, final: final, heard: heard, at: nowMs(), sent: sent)
-        log?.write(final ? "text_submitted" : "partial_submitted", at: words.at, ["utterance": id])
-        if words.final, words.heard { halfHeard = false }
-        settleUnfinished(with: id)
-        if !words.final { unfinished = id }
-        if !words.heard { halfHeard = true }
+        let words = Words(utterance: ticket, text: text, at: nowMs(), sent: sent)
+        log?.write("text_submitted", at: words.at, ["utterance": ticket])
         speaking = false
-        pending.removeAll { $0.utterance == id }
         pending.append(words)
         if taskOpen && !stopRequested {
             replan("words")
@@ -183,7 +163,7 @@ public struct Sent: Sendable {
         }
         (run, heardAt) = (ticket, ticket)
         emptyReplies = 0
-        emit(LabEvent(final ? .instruction : .preparing, run: run, note: text))
+        emit(LabEvent(.instruction, run: run, note: text))
         if !taskOpen {
             openTask()
             wake.continuation.yield()
@@ -192,50 +172,28 @@ public struct Sent: Sendable {
 
     /// The end of a sentence that a newer sentence has already interrupted. It becomes part of what the user
     /// asked for, but nothing runs until the newer words arrive.
-    public func hearEarlier(text raw: String, utterance id: Int, ticket: Int, sent: Sent? = nil) {
+    public func hearEarlier(text raw: String, ticket: Int, sent: Sent? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if gate.isDiscarded(ticket) { return logDropped(sent, .superseded) }
-        log?.write("text_submitted", ["utterance": id])
+        log?.write("text_submitted", ["utterance": ticket])
         heardAt = max(heardAt, ticket)
-        if unfinished == id { unfinished = nil }
-        pending.removeAll { $0.utterance == id }
-        pending.append(Words(utterance: id, text: text, at: nowMs(), sent: sent))
+        pending.append(Words(utterance: ticket, text: text, at: nowMs(), sent: sent))
         if !taskOpen {
             openTask()
             wake.continuation.yield()
         }
     }
 
-    /// Later words settle an earlier sentence. One whose end never came stays half heard, so nothing risky
-    /// runs on it.
-    private func settleUnfinished(with id: Int) {
-        guard let open = unfinished else { return }
-        if open < id { halfHeard = true }
-        unfinished = nil
-    }
-
-    /// The final transcript said nothing new: whatever is running goes on, and nothing is redone.
-    public func confirmSpeech(ticket: Int? = nil) {
-        if let ticket, !gate.isCurrent(ticket) { return }
-        if let sentence = unfinished {
-            for index in pending.indices where pending[index].utterance == sentence { pending[index].final = true }
-            ledger.confirm(sentence)
-            half = nil
-        }
-        unfinished = nil
-        speaking = false
-    }
-
     /// True while a spoken sentence has begun and its end has not been delivered.
-    public var isAwaitingSpeech: Bool { speaking || unfinished != nil || gate.isSpeaking }
+    public var isAwaitingSpeech: Bool { speaking || gate.isSpeaking }
 
     /// The user started typing over whatever was said or running. Old posts and spoken words that no request
     /// has used yet are void from here on; the returned ticket belongs to the typed words.
     public func holdForTyping() -> Int {
         guard let ticket = gate.replaceSpeech(held: true) else { return gate.ticket }
         socket?.open()
-        (unfinished, halfHeard, pending) = (nil, false, [])
+        pending = []
         holdForSpeech(ticket: ticket)
         return ticket
     }
@@ -319,8 +277,8 @@ public struct Sent: Sendable {
         if advance { gate.advance(stop: true) }
         // Words that came in after an earlier stop and have no task yet.
         if stopRequested { pending.forEach { logDropped($0.sent, reason) } }
-        let waiting = pending.filter { $0.final && !$0.isContinue }
-        (unfinished, pending, speaking) = (nil, [], gate.isSpeaking)
+        let waiting = pending.filter { !$0.isContinue }
+        (pending, speaking) = ([], gate.isSpeaking)
         guard taskOpen, !stopRequested else {
             // Without the monitor no later task can act either, so this is worth saying even when idle.
             // Words that were dropped before they became a task were the user's doing, and should not just vanish.
@@ -331,14 +289,12 @@ public struct Sent: Sendable {
         }
         taskLog?.write("task_stopped", ["reason": reason.rawValue])
         // Words no request has used yet still belong to the task, but speech does not join one that was already paused.
-        waiting.filter { interrupted == nil || $0.sent != nil }.forEach { ledger.told($0.utterance, $0.text) }
+        waiting.filter { interrupted == nil || $0.sent != nil }.forEach { ledger.told($0.text) }
         keep(reason.isPause || reason == .listeningLost ? reason.text : nil)
         stopRequested = true
         replan("stop")
         running?.cancel()
-        // A pause without a complete instruction leaves nothing to go on with.
-        let shown = reason.isPause && interrupted == nil ? .noInstruction : reason
-        end(run, LabEvent(.stopped, run: run, reason: shown, note: shown.text))
+        end(run, LabEvent(.stopped, run: run, reason: reason, note: reason.text))
     }
 
     public func shutdown() {
@@ -358,7 +314,7 @@ public struct Sent: Sendable {
         var options = options
         options.effort = ExecuteSpeed.standard.effort
         let body = LiveAPI.body(options: options, history: [], words: ["role": "user", "content": "Instruction: none yet. Write done."],
-                                frame: SyntheticScreen.frame(), speakerStillTalking: false)
+                                frame: SyntheticScreen.frame())
         return try LiveAPI.request(options: options, key: key, body: body)
     }
 
@@ -374,18 +330,7 @@ public struct Sent: Sendable {
 
     /// Remembers the open task for later, or forgets it when there is no reason to go on with it.
     private func keep(_ reason: String?) {
-        let ledger = ledger.confirmed
         interrupted = reason.flatMap { ledger.instructions.isEmpty ? nil : (ledger, $0) }
-    }
-
-    /// Takes a sentence that lost its end out of what the model is told, with the plan it made for it. Nothing was sent
-    /// to the Mac for it.
-    private func forgetHalfSentence() {
-        guard let half else { return }
-        history.removeSubrange(min(half.start, history.count)...)
-        ledger = ledger.confirmed
-        told.remove(half.utterance)
-        (self.half, chain) = (nil, nil)
     }
 
     private func runLoop() async {
@@ -394,9 +339,8 @@ public struct Sent: Sendable {
                 try await task()
             } catch is CancellationError {
             } catch { fail(error) }
-            forgetHalfSentence()
             closeTask("replaced")
-            (unfinished, halfHeard, stopRequested) = (pending.last { !$0.final }?.utterance, pending.contains { !$0.heard }, false)
+            stopRequested = false
             // Words that came in while the last task was ending start the next one.
             if pending.isEmpty {
                 taskOpen = false
@@ -431,17 +375,16 @@ public struct Sent: Sendable {
     }
 
     private func task() async throws {
-        screenReplans = 0
         emptyReplies = 0
         executor.forgetClick()
-        (acted, refusal, unseen, closeUp, restless, verifying) = (false, nil, [], nil, [], false)
+        (acted, refusal, unseen, closeUp, verifying) = (false, nil, [], nil, false)
         posted = ledger.hasSent
         // Going on: what was sent before still has to be seen.
         if posted { unseen = [(0, .none)] }
         // A task starts from the text of earlier ones, never from their pictures.
         (chain, socketFailed) = (nil, false)
         history = Array(history.suffix(12))
-        var lookAt = posted ? lastInputAt.map { $0 + options.settle } : nil, click: ClickResult?, first = true
+        var lookAt = posted ? lastInputAt.map { $0 + options.settle } : nil, click: ClickResult?, first = true, outdated = 0
         for _ in 0..<options.maxTurns {
             try Task.checkCancellation()
             var frame: LiveFrame?
@@ -468,10 +411,6 @@ public struct Sent: Sendable {
             let result = try await turn(frame)
             click = result.pacing.click
             lookAt = result.pacing.lookAt(settle: options.settle, interval: 1000 / max(1, options.fps))
-            // Until the sentence ends there is nothing more to do, unless the screen changed under the plan.
-            if !result.cut {
-                while unfinished != nil, pending.isEmpty, !stopRequested { try await Task.sleep(nanoseconds: 10_000_000) }
-            }
             if stopRequested { break }
             if result.cancelled {
                 // Only while these are still the newest words: a stop or a new instruction since then has moved the gate on.
@@ -480,8 +419,16 @@ public struct Sent: Sendable {
                 continue
             }
             if let ending = result.ending, pending.isEmpty, !stopRequested {
-                if case .done = ending, !unseen.isEmpty {
-                    if await isConfirmed() {} else if !isNew {
+                // The screen became another one while the model called it done on the old one.
+                let isOutdated = executor.hasChangedMuch(since: frame)
+                if case .done = ending, isOutdated, verifying || !acted {
+                    outdated += 1
+                    if verifying || outdated > 2 { return conclude(.unverified("")) }
+                    history.append(["role": "user", "content": "Much of the screen changed while you replied. Look at the new image: is it done?"])
+                    continue
+                }
+                if case .done = ending, !unseen.isEmpty || isOutdated {
+                    if !isOutdated, await isConfirmed() {} else if !isNew {
                         // The capture has stalled, so there is nothing to check with.
                         return conclude(.unverified(""))
                     } else {
@@ -499,6 +446,7 @@ public struct Sent: Sendable {
                 return conclude(ending)
             }
             if stopRequested { break }
+            if executor.heldBack >= 3, pending.isEmpty { return conclude(.stuck("The screen kept changing, so no key was pressed.")) }
             if verifying, pending.isEmpty {
                 looks += 1
                 if looks > 2 { return conclude(.unverified("")) }
@@ -509,7 +457,6 @@ public struct Sent: Sendable {
             }
         }
         if stopRequested {
-            forgetHalfSentence()
             if interrupted == nil { history.append(["role": "user", "content": "The user stopped this task. Do not continue it."]) }
         } else if pending.isEmpty {
             keep(Rejection.maxTurns.text)
@@ -562,8 +509,7 @@ public struct Sent: Sendable {
 
     /// A long task keeps its words, what it has done and the latest steps; the pictures were never in here.
     private func compact() {
-        // The place where half a sentence began must stay where it is.
-        guard history.count > 40, half == nil else { return }
+        guard history.count > 40 else { return }
         history = [["role": "user", "content": "The task so far.\n" + ledger.summary]] + history.suffix(12)
         chain = nil
     }
@@ -572,8 +518,6 @@ public struct Sent: Sendable {
     private var mustHold: Bool { !stopRequested && (speaking || gate.isSpeaking || gate.wasStopped(since: heardAt)) }
 
     private func takeWords(first: Bool) {
-        // Newer words came instead of the end of an older sentence.
-        if let half, !pending.isEmpty, unfinished != half.utterance, !pending.contains(where: { $0.utterance == half.utterance }) { forgetHalfSentence() }
         if first, let old = interrupted {
             history.append(["role": "user", "content": "The task before this was interrupted: \(old.reason)\n\(old.ledger.summary)\n"
                 + "Commands that were not done are gone. The user may have changed things since, so only the new image counts. "
@@ -581,19 +525,15 @@ public struct Sent: Sendable {
         }
         for (index, words) in pending.enumerated() {
             let continues = words.isContinue
-            if !words.final, half == nil { half = (words.utterance, history.count) }
-            else if words.final, half?.utterance == words.utterance { half = nil }
             verifying = false
             let lead = continues ? "The user gives control back: go on with that task."
-                : told.contains(words.utterance) ? "The speaker went on. The whole instruction is now: "
                 : first && index == 0 && interrupted == nil ? "Instruction: " : "New words from the user: "
             history.append(["role": "user", "content": lead + words.text])
             // A different instruction is judged by its own actions.
-            if !told.contains(words.utterance) { (acted, refusal) = (false, nil) }
+            (acted, refusal) = (false, nil)
             // Going on is judged by the whole task.
-            if continues { acted = posted } else { ledger.told(words.utterance, words.text, whole: words.final) }
-            told.insert(words.utterance)
-            current = (words.utterance, words.final ? nil : words.at)
+            if continues { acted = posted } else { ledger.told(words.text) }
+            utterance = words.utterance
             var fields: [String: Any] = ["utterance": words.utterance, "sent_ms": words.sent?.at ?? words.at, "typed": words.sent != nil]
             fields["wait_ms"] = words.sent?.waitMs
             fields["focus_ready"] = words.sent?.focusReady
@@ -603,15 +543,12 @@ public struct Sent: Sendable {
         interrupted = nil
     }
 
-    /// `cancelled`: the words say to drop the task. `cut`: the screen cancelled the stream.
-    private func turn(_ frame: LiveFrame) async throws -> (ending: Ending?, cancelled: Bool, pacing: Pacing, cut: Bool) {
-        // While the speaker may still be talking the prompt allows an empty reply; it is not a failure.
-        let talking = unfinished != nil
-        var request = LiveRequest(options: options, history: history, frame: frame, speakerStillTalking: talking, chain: chain)
+    /// `cancelled`: the words say to drop the task.
+    private func turn(_ frame: LiveFrame) async throws -> (ending: Ending?, cancelled: Bool, pacing: Pacing) {
+        var request = LiveRequest(options: options, history: history, frame: frame, chain: chain)
         chain = nil
-        if let front = desktop.frontApp()?.bundleID {
-            request.focus = " In front: \(front)." + (desktop.focusedElement().map { " Keyboard focus: \($0.role)." } ?? "")
-        }
+        let front = desktop.frontApp(), focus = desktop.focusedElement()
+        if let app = front?.bundleID { request.focus = " In front: \(app)." + (focus.map { " Keyboard focus: \($0.role)." } ?? "") }
         if let region = closeUp {
             do {
                 request.detail = try frame.detail(x: region.minX, y: region.minY, width: region.width, height: region.height)
@@ -619,9 +556,8 @@ public struct Sent: Sendable {
             } catch { request.focus += " The part you asked for could not be shown." }
         }
         closeUp = nil
-        let utterance = current.utterance, partialAt = current.partialAt
+        let utterance = utterance
         let windows = desktop.windows()
-        seenWindows = Self.others(windows)
         let (pieces, continuation) = AsyncThrowingStream<Piece, Error>.makeStream()
         turnCount += 1
         let log = taskLog?.scoped(["request": turnCount]), read = reader
@@ -656,16 +592,15 @@ public struct Sent: Sendable {
             continuation.finish(throwing: Task.isCancelled ? nil : failure)
         }
         self.readerTask = readerTask
-        let watcher = Task { [weak self] in await self?.watchScreen(since: frame, turn: turn) }
         // A button the reply left held is let go here, however the reply ends.
-        defer { readerTask.cancel(); watcher.cancel(); streaming = false; gate.release(run: self.run) }
+        defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
         var lineCount = 0, skipped = 0, refused = false, invalid: String?
         var lost: Error?
         do { for try await piece in pieces {
-            // The user changed the plan, started speaking or stopped, or the screen changed under it, so the rest
-            // of it must not run, whether or not it has already arrived.
+            // The user changed the plan, started speaking or stopped, so the rest of it must not run, whether or not it
+            // has already arrived.
             if !pending.isEmpty || stopRequested || speaking || readerTask.isCancelled { break }
             guard case .line(let line, let arrived) = piece else {
                 if case .first(let at) = piece {
@@ -693,14 +628,11 @@ public struct Sent: Sendable {
             }
             switch step.command {
             case .cancelCurrentTask:
-                // Half a sentence cannot end the task either: wait until it is whole, and let newer words decide.
-                while unfinished != nil, pending.isEmpty, !stopRequested, !speaking, !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 10_000_000)
-                }
-                isCancelled = unfinished == nil && pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
+                // Newer words decide instead.
+                isCancelled = pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
             case .done, .finish, .askUser:
-                // Nothing is finished while the sentence goes on, or when the reply explained instead of acting.
-                if talking || (step.command == .done && commands == 0 && skipped > 0) { break }
+                // Nothing is finished when the reply explained instead of acting.
+                if step.command == .done, commands == 0, skipped > 0 { break }
                 func short(_ text: String, _ length: Int = 200) -> String { String(text.trimmingCharacters(in: .whitespaces).prefix(length)) }
                 switch step.command {
                 case .askUser(let question): ending = .asked(short(question, 300))
@@ -729,9 +661,9 @@ public struct Sent: Sendable {
             log?.write("command_ready", at: arrived, ["name": step.name, "frame_ms": frame.capturedAt, "utterance": utterance])
             emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb))
             let latest = frames.latest
-            let action = step.name == "wait" ? nil : ledger.queue(step.name, revision: run, frame: frame.id)
+            let action = step.name == "wait" ? nil : ledger.queue(step.name)
             lastGuardMs = nil
-            let context = StepContext(run: run, turn: turn, frame: frame, windows: windows)
+            let context = StepContext(run: run, turn: turn, frame: frame, windows: windows, front: front?.pid, focus: focus)
             let task = Task { [executor] in await executor.perform(step, context) }
             running = task
             let outcome = await task.value
@@ -745,12 +677,12 @@ public struct Sent: Sendable {
             if let action {
                 ledger.settle(action, state)
                 // A pause in the middle of this command has already put the task aside.
-                interrupted?.ledger = ledger.confirmed
+                interrupted?.ledger = ledger
                 if state == .sent || state == .partial { unseen.append((action, state == .sent ? executor.evidence : .none)) }
             }
             if executor.posted != nil { lastInputAt = nowMs() }
             log?.command(step, outcome, on: frame, current: latest, position: commands, readyAt: arrived, action: action, state: state,
-                         utterance: utterance, partialAt: partialAt, guardMs: lastGuardMs, posted: executor.posted, wokeEarly: executor.wokeEarly)
+                         utterance: utterance, guardMs: lastGuardMs, posted: executor.posted, wokeEarly: executor.wokeEarly)
             if executor.posted != nil { posted = true }
             switch outcome {
             case .executed:
@@ -772,7 +704,6 @@ public struct Sent: Sendable {
             results.append((action.map { "#\($0) " } ?? "") + "\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
                                               : outcome.forModel))
             commands += 1
-            screenReplans = 0
             if outcome.ran, step.name == "wait" { (pacing.wait, pacing.click) = (nowMs(), nil) }
             // Text that was only partly typed changed the screen too.
             else if outcome.ran || executor.posted != nil {
@@ -789,7 +720,7 @@ public struct Sent: Sendable {
         if lost != nil {
             // What already ran must reach the next request, or the model would do it again.
             if commands > 0 { results.append("The connection was lost, so the rest of your reply did not arrive or run.") }
-        } else if ending == nil, !isCancelled, commands == 0, !cancelled, pending.isEmpty, !stopRequested, !speaking, !(talking && invalid == nil) {
+        } else if ending == nil, !isCancelled, commands == 0, !cancelled, pending.isEmpty, !stopRequested, !speaking {
             // A reply with nothing to run is not an answer, and never counts as done.
             emptyReplies += 1
             let reason = invalid ?? (lineCount == 0 ? "empty_reply" : skipped > 0 ? "text_only" : "no_command")
@@ -804,50 +735,18 @@ public struct Sent: Sendable {
         if !said.isEmpty { history.append(["role": "assistant", "content": said.joined(separator: "\n")]) }
         if box.fellBack { socketFailed = true }
         // The next request may carry only what is new if the model's own memory of this turn is exactly what happened:
-        // a whole reply, every line of it run, and no half sentence behind it.
-        if commands > 0, commands == lineCount, !refused, !talking, lost == nil, !cancelled, var next = box.chain, next.lines == lineCount {
+        // a whole reply, and every line of it run.
+        if commands > 0, commands == lineCount, !refused, lost == nil, !cancelled, var next = box.chain, next.lines == lineCount {
             next.from = history.count
             chain = next
         }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
         try Task.checkCancellation()
         if let lost, ending == nil, !isCancelled { throw lost }
-        let cut = cancelled && ending == nil && !isCancelled && pending.isEmpty && !stopRequested && !speaking
-        return (ending, isCancelled, pacing, cut)
+        return (ending, isCancelled, pacing)
     }
 
     private func readerEnded(_ turn: Int) { if turn == turnCount { streaming = false } }
-
-    /// A screen that never rests must not cancel every stream: after two in a row without a command, one runs to the end.
-    private func watchScreen(since frame: LiveFrame, turn: Int) async {
-        while screenReplans < 2 {
-            // Cancelled here means its request is over; another one may already be streaming.
-            do { try await Task.sleep(nanoseconds: UInt64(1_000_000_000 / max(1, options.fps))) } catch { return }
-            guard turn == turnCount else { return }
-            guard streaming, let latest = frames.latest, matters(latest, since: frame) else { continue }
-            screenReplans += 1
-            return replan("screen")
-        }
-    }
-
-    private static func others(_ windows: [WindowStamp]) -> [Int] { windows.filter { !$0.isOwn }.map(\.id) }
-
-    /// Whether a change concerns the task: another window came or went, or something moved in the window in front that does
-    /// not move all the time. A click is still checked against the pixels around it, whatever this says.
-    private func matters(_ latest: LiveFrame, since frame: LiveFrame) -> Bool {
-        guard latest.differsMaterially(from: frame) else { return false }
-        let windows = desktop.windows(), front = desktop.frontApp()?.pid
-        if Self.others(windows) != seenWindows { restless = []; return true }
-        let changed = latest.changes(since: frame).filter { cell in
-            guard let front, let point = frame.geometry.point((Double(cell % Signature.columns) + 0.5) * frame.geometry.pixels.width / Double(Signature.columns),
-                                                              (Double(cell / Signature.columns) + 0.5) * frame.geometry.pixels.height / Double(Signature.rows)),
-                  let window = WindowList.front(at: point, in: windows) else { return true }
-            return window.pid == front || window.layer != 0
-        }
-        guard changed.count >= 6, Set(changed).subtracting(restless).count >= 6 else { return false }
-        restless.formUnion(changed)
-        return true
-    }
 
     // MARK: Events
 

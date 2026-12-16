@@ -16,8 +16,7 @@ flowchart TD
     L --> G["Check target and local policy"]
     F -->|latest pixels| G
     G -->|rejected| C
-    G -->|passed| W["Wait for the end of a spoken sentence, check again"]
-    W --> B["Check task is still active"]
+    G -->|passed| B["Check task is still active"]
     S["Stop, takeover or new words"] -->|cancel| B
     B -->|active| E["macOS input"]
     E --> M
@@ -36,14 +35,15 @@ flowchart TD
 - `gpt-live-transcribe` only transcribes, with automatic language detection. Nothing in the app looks for stop words or judges a language.
 - The task model decides what words mean. `cancel_current_task` ends the work, is bound to the newest words, and is ignored when anything newer has happened. Clicking a Cancel button is ordinary work.
 - Local control needs no model: the start of speech holds input at once, and Esc, Stop and input in another app end or pause a task.
-- A plan may start on a steady partial transcript. Input waits for the final one. Lost or empty transcripts pause the task instead of letting old input go on. A sentence that lost its end is taken out of the context together with its plan; without a complete instruction the user is asked to give it again.
+- The model gets only whole sentences. Partial transcripts are never planned on. Lost or empty transcripts pause the task instead of letting old input go on.
 - Words are open to takeover from the moment `LiveGate` takes them, before the main thread hears of them. **Continue** and typed words void everything said before, in the same step that voids old input. That includes speech already queued in `LiveBrain`: until a request has used a paused task, the paused task is what Continue goes on with.
 
 ### Interruptions and results
 
-- `Ledger` lists each command with its own number, the words it was for and the picture it was planned on, and whether it is queued, sent, partly sent, refused, cancelled or verified. `sent` only means that macOS took the input.
+- `Ledger` lists each command with its own number and whether it is queued, sent, partly sent, refused, cancelled or verified. `sent` only means that macOS took the input.
 - A pause keeps the ledger. **Continue** makes a new request from a new picture with that list; the instruction is not submitted again and old commands are gone.
 - A `done` that comes with unseen input is checked once more on a newer picture, or against the very field the text was typed into. During that check no input is sent. A stalled capture or an unclear picture ends as not verified.
+- Nothing on the screen cancels a request. Each turn takes the newest picture, asks once and runs the reply as it streams. What has changed since the picture is looked at right before each command is sent, and a refused command drops the rest of the reply. A click is checked against the window and the pixels at its point. A key is checked against the app in front, the element that has the keyboard, new windows of that app, and whether a quarter or more of the screen is different. After three keys in a row held back for that last reason the task stops and says so.
 - The context holds the instructions, the ledger and recent steps, the app in front and the role of the focused element, and the newest picture. Long tasks are summarized. No Accessibility tree is sent.
 - When the screen capture fails, its own thread drops the picture and closes the gate for good. The app then ends the session and Talk, and only **Start Execute** begins again.
 - `inspect` adds a region cut from the original capture, because the model's overview has a long edge of 1280 pixels.

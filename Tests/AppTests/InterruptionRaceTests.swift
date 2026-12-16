@@ -45,10 +45,9 @@ import SkySteerCore
     // MARK: Taking over before anything runs
 
     func testEscapeDropsWordsThatAreStillBeingSaidOrTranscribed() async throws {
-        let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        let sentence = try XCTUnwrap(bridge.holdForSpeech())
         bridge.stop(Rejection.takeoverEscape.rawValue)
         XCTAssertFalse(brain.gate.isSpeaking, "at once, on the thread of the monitor")
-        XCTAssertNil(bridge.prepare("Open", ticket: sentence))
         XCTAssertFalse(bridge.submit("Open the report", stillSpeaking: false, ticket: sentence))
         deliver()
         await pause()
@@ -61,7 +60,7 @@ import SkySteerCore
     func testUsingTheMacWhileDictatingIntoAnIdleSessionDropsNothing() async throws {
         for reason in Self.takeovers.dropFirst() {
             start()
-            let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+            let sentence = try XCTUnwrap(bridge.holdForSpeech())
             bridge.stop(reason.rawValue)
             XCTAssertTrue(bridge.submit("Open the report", stillSpeaking: false, ticket: sentence), "\(reason)")
             deliver()
@@ -75,29 +74,26 @@ import SkySteerCore
 
     func testEveryTakeoverCountsFromTheMomentWordsAreAccepted() async throws {
         for reason in Self.takeovers {
-            for final in [false, true] {
-                start()
-                let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
-                if final { XCTAssertTrue(bridge.submit("Open the report", stillSpeaking: false, ticket: sentence)) }
-                else { XCTAssertNotNil(bridge.prepare("Open the report", ticket: sentence)) }
-                // The main thread has not heard of the words yet.
-                bridge.stop(reason.rawValue)
-                deliver()
-                await pause()
-                XCTAssertEqual(model.calls, 0, "\(reason) \(final)")
-                XCTAssertFalse(brain.isTaskOpen)
-                XCTAssertFalse(brain.gate.isWorking)
+            start()
+            let sentence = try XCTUnwrap(bridge.holdForSpeech())
+            XCTAssertTrue(bridge.submit("Open the report", stillSpeaking: false, ticket: sentence))
+            // The main thread has not heard of the words yet.
+            bridge.stop(reason.rawValue)
+            deliver()
+            await pause()
+            XCTAssertEqual(model.calls, 0, "\(reason)")
+            XCTAssertFalse(brain.isTaskOpen)
+            XCTAssertFalse(brain.gate.isWorking)
 
-                model.script = [["click 100 60"], ["done"]]
-                let next = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
-                XCTAssertTrue(bridge.submit("Open Notes", stillSpeaking: false, ticket: next))
-                deliver()
-                await until { self.events.kinds.contains(.finished) && !self.brain.isTaskOpen }
-                XCTAssertEqual(sink.actions.count, 1)
-                let ticket = brain.gate.ticket
-                bridge.stop(Rejection.takeoverClick.rawValue)
-                XCTAssertEqual(brain.gate.ticket, ticket, "the task is over, so a click is just a click")
-            }
+            model.script = [["click 100 60"], ["done"]]
+            let next = try XCTUnwrap(bridge.holdForSpeech())
+            XCTAssertTrue(bridge.submit("Open Notes", stillSpeaking: false, ticket: next))
+            deliver()
+            await until { self.events.kinds.contains(.finished) && !self.brain.isTaskOpen }
+            XCTAssertEqual(sink.actions.count, 1)
+            let ticket = brain.gate.ticket
+            bridge.stop(Rejection.takeoverClick.rawValue)
+            XCTAssertEqual(brain.gate.ticket, ticket, "the task is over, so a click is just a click")
         }
     }
 
@@ -107,7 +103,7 @@ import SkySteerCore
         await until { self.events.kinds.contains(.command) }
         bridge.stop(Rejection.takeoverClick.rawValue)
         deliver()
-        let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        let sentence = try XCTUnwrap(bridge.holdForSpeech())
         XCTAssertTrue(bridge.submit("Open Notes", stillSpeaking: false, ticket: sentence))
         await until { !self.brain.isTaskOpen }
         bridge.stop(Rejection.takeoverKey.rawValue)
@@ -117,26 +113,26 @@ import SkySteerCore
         XCTAssertFalse(brain.isTaskOpen)
     }
 
-    func testClosingTheMicrophoneEndsAPlanWhoseSentenceWillNeverEnd() async throws {
+    func testClosingTheMicrophoneInTheMiddleOfASentencePausesWhatItMayHaveChanged() async throws {
         let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
             VoiceInput(target: target, audio: SilentMicrophone(), connect: { ScriptedSocket() }, onStatus: status)
         }
+        model.script = [["wait 3000", "click 100 60"], ["wait 200", "click 100 60"], ["done"]]
         try await run.startVoice(apiKey: "k") { _ in }
-        let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
-        XCTAssertNotNil(bridge.prepare("Open the", ticket: sentence))
-        run.stopVoice()
-        deliver()
-        await pause()
-        XCTAssertEqual(model.calls, 0)
-        XCTAssertFalse(brain.isTaskOpen)
-
-        // A half sentence that something newer has replaced is no reason to stop that.
-        model.script = [["wait 200", "click 100 60"], ["done"]]
-        try await run.startVoice(apiKey: "k") { _ in }
-        let half = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
-        XCTAssertNotNil(bridge.prepare("Open the", ticket: half))
         run.submit("Open Notes")
         await until { self.events.kinds.contains(.command) }
+        XCTAssertNotNil(bridge.holdForSpeech())
+        deliver()
+        run.stopVoice()
+        await until { !self.brain.isTaskOpen }
+        XCTAssertEqual(events.all.last?.reason, .speechLost)
+        XCTAssertTrue(sink.actions.isEmpty)
+
+        // Typed words that have replaced the open sentence are not stopped by closing the microphone.
+        try await run.startVoice(apiKey: "k") { _ in }
+        XCTAssertNotNil(bridge.holdForSpeech())
+        run.submit("Open Mail")
+        await until { self.model.calls == 2 && self.events.kinds.filter { $0 == .command }.count == 2 }
         run.stopVoice()
         deliver()
         await until { self.events.kinds.contains(.finished) }
@@ -144,95 +140,71 @@ import SkySteerCore
         await run.shutdown()
     }
 
-    // MARK: Half a sentence
+    // MARK: A sentence without its end
 
-    /// Every way to lose the end of a sentence the model is already planning for.
     private var losses: [(String, (LiveBridge, Int) -> Void)] {
-        Self.takeovers.map { reason in ("\(reason)", { bridge, _ in bridge.stop(reason.rawValue) }) }
-            + [("empty", { $0.stop("Speech without recognizable words.", ticket: $1) }), ("failed", { $0.stop("Voice input failed.", ticket: $1) })]
+        [("escape", { bridge, _ in bridge.stop(Rejection.takeoverEscape.rawValue) }),
+         ("empty", { $0.stop("Speech without recognizable words.", ticket: $1) }), ("failed", { $0.stop("Voice input failed.", ticket: $1) })]
     }
 
-    func testHalfASentenceThatLostItsEndIsNeverCarriedOn() async throws {
+    /// The model never hears of half a sentence, so nothing of it can run or come back.
+    func testALostSentenceReachesNoRequest() async throws {
         for (name, lose) in losses {
             start()
-            model.script = [["click 100 60", "done"], ["click 100 60", "done"], ["done"]]
-            let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
-            let plan = try XCTUnwrap(bridge.prepare("Delete the", ticket: sentence))
+            let sentence = try XCTUnwrap(bridge.holdForSpeech())
             deliver()
-            await until { self.events.kinds.contains(.command) }
-            XCTAssertTrue(model.lastInput.contains("Delete the"), "planning has begun")
-            lose(bridge, plan)
+            lose(bridge, sentence)
             deliver()
-            await until { !self.brain.isTaskOpen }
-            XCTAssertFalse(brain.canContinue, name)
-            XCTAssertEqual(events.all.last?.reason, .noInstruction, "the user has to say it again: \(name)")
-
+            XCTAssertFalse(bridge.submit("Delete the", stillSpeaking: false, ticket: sentence), name)
             brain.continueTask()
-            XCTAssertFalse(bridge.submit("Delete the", stillSpeaking: false, ticket: plan))
             deliver()
             await pause()
-            XCTAssertEqual(model.calls, 1, name)
-            XCTAssertTrue(sink.actions.isEmpty, name)
-
-            // Nor does the next task hear of it.
-            model.script = [[], ["done"]]
-            brain.submit("Open Notes")
-            await until { self.model.calls == 2 }
-            XCTAssertFalse(model.lastInput.contains("Delete the"), name)
-            XCTAssertFalse(model.lastInput.contains("click 100 60"), name)
+            XCTAssertEqual(model.calls, 0, name)
+            XCTAssertFalse(brain.canContinue || brain.isTaskOpen || brain.isAwaitingSpeech, name)
         }
     }
 
     func testALostInterjectionLeavesTheTaskAsItWas() async throws {
-        for (name, lose) in losses {
+        for (name, lose) in losses + Self.takeovers.map({ reason in ("\(reason)", { bridge, _ in bridge.stop(reason.rawValue) }) }) {
             start()
-            model.script = [["click 20 20", "wait 3000"], ["click 100 60", "done"], ["done"]]
+            model.script = [["click 20 20", "wait 3000"], ["done"]]
             brain.submit("Export it")
             await until { self.events.kinds.filter { $0 == .command }.count == 2 }
-            let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
-            let plan = try XCTUnwrap(bridge.prepare("and delete the", ticket: sentence))
+            let sentence = try XCTUnwrap(bridge.holdForSpeech())
             deliver()
-            await until { self.model.calls == 2 }
-            XCTAssertTrue(model.lastInput.contains("and delete the"))
             await pause(30)
-            lose(bridge, plan)
+            XCTAssertEqual(model.calls, 1, "nothing is planned while the user speaks")
+            lose(bridge, sentence)
             deliver()
             await until { !self.brain.isTaskOpen }
             XCTAssertTrue(brain.canContinue, name)
             XCTAssertEqual(sink.actions.count, 1, name)
 
             brain.continueTask()
+            XCTAssertFalse(bridge.submit("and delete the rest", stillSpeaking: false, ticket: sentence), name)
+            deliver()
             await until { self.events.kinds.contains(.finished) }
-            XCTAssertEqual(model.calls, 3, name)
+            XCTAssertEqual(model.calls, 2, name)
             XCTAssertTrue(model.lastInput.contains("Instruction: Export it"), name)
             XCTAssertTrue(model.lastInput.contains("Sent to the Mac: #1 click."), name)
-            XCTAssertFalse(model.lastInput.contains("delete the"), name)
-            XCTAssertFalse(model.lastInput.contains("click 100 60"), "nor the plan made for it: \(name)")
+            XCTAssertFalse(model.lastInput.contains("delete"), name)
             XCTAssertEqual(sink.actions.count, 1, name)
         }
     }
 
-    func testAConfirmedSentenceCountsAlsoAfterAPause() async throws {
-        for early in [false, true] {
-            start()
-            model.script = [["wait 3000", "click 100 60"], ["done"]]
-            let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
-            let plan = try XCTUnwrap(bridge.prepare("Open the report", ticket: sentence))
-            if !early {
-                deliver()
-                await until { self.events.kinds.contains(.command) }
-            }
-            XCTAssertTrue(bridge.submit("Open the report.", stillSpeaking: false, ticket: plan))
-            deliver()
-            await until { self.events.kinds.contains(.command) }
-            bridge.stop(Rejection.takeoverClick.rawValue)
-            deliver()
-            await until { !self.brain.isTaskOpen }
-            XCTAssertTrue(brain.canContinue)
-            brain.continueTask()
-            await until { self.model.calls == 2 }
-            XCTAssertTrue(model.lastInput.contains("Open the report"))
-        }
+    func testAWholeSentenceCountsAlsoAfterAPause() async throws {
+        model.script = [["wait 3000", "click 100 60"], ["done"]]
+        let sentence = try XCTUnwrap(bridge.holdForSpeech())
+        XCTAssertTrue(bridge.submit("Open the report", stillSpeaking: false, ticket: sentence))
+        deliver()
+        await until { self.events.kinds.contains(.command) }
+        bridge.stop(Rejection.takeoverClick.rawValue)
+        deliver()
+        await until { !self.brain.isTaskOpen }
+        XCTAssertTrue(brain.canContinue)
+        brain.continueTask()
+        await until { self.model.calls == 2 }
+        XCTAssertTrue(model.lastInput.contains("Open the report"))
     }
 
     // MARK: Continue
@@ -246,14 +218,12 @@ import SkySteerCore
         bridge.stop(Rejection.takeoverClick.rawValue)
         deliver()
         await until { !self.brain.isTaskOpen }
-        return try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        return try XCTUnwrap(bridge.holdForSpeech())
     }
 
     func testNothingSaidBeforeContinueReachesTheContinuedTask() async throws {
         let late: [(String, (LiveBridge, Int) -> Void)] = [
             ("final", { XCTAssertFalse($0.submit("Delete it", stillSpeaking: false, ticket: $1)) }),
-            ("partial", { XCTAssertNil($0.prepare("Delete it", ticket: $1)) }),
-            ("went on", { XCTAssertNil($0.holdForSpeech(ticket: $1)) }),
             ("empty", { $0.stop("Speech without recognizable words.", ticket: $1) }),
             ("failed", { $0.stop("Voice input failed.", ticket: $1) }),
         ]
@@ -278,7 +248,7 @@ import SkySteerCore
     }
 
     /// Speech of the pause that has already reached the brain, but no request yet.
-    private enum Queued: CaseIterable { case partial, final, firstOfTwo, both }
+    private enum Queued: CaseIterable { case final, firstOfTwo, both }
 
     /// Pauses "Export it" and brings speech to the brain, while the old task is still ending or once it is gone.
     /// Returns the tickets whose end may still arrive.
@@ -291,13 +261,12 @@ import SkySteerCore
         deliver()
         if !ending { await until { !self.brain.isTaskOpen } }
         // From here to the return the main thread does nothing else, so the old task cannot end in between.
-        let first = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        let first = try XCTUnwrap(bridge.holdForSpeech())
         var open = [first]
         switch queued {
-        case .partial: open = [try XCTUnwrap(bridge.prepare("Delete the", ticket: first))]
         case .final: XCTAssertTrue(bridge.submit("Delete the report", stillSpeaking: false, ticket: first))
         case .firstOfTwo, .both:
-            let second = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+            let second = try XCTUnwrap(bridge.holdForSpeech())
             XCTAssertTrue(bridge.submit("Delete the report", stillSpeaking: true, ticket: first))
             if queued == .both { XCTAssertTrue(bridge.submit("Delete the rest", stillSpeaking: false, ticket: second)) }
             open = [second]
@@ -347,7 +316,7 @@ import SkySteerCore
                 let name = "\(queued), ending: \(ending)"
                 _ = try await pausedWithQueued(queued, ending: ending)
                 brain.continueTask()
-                let one = try XCTUnwrap(bridge.holdForSpeech(ticket: nil)), two = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+                let one = try XCTUnwrap(bridge.holdForSpeech()), two = try XCTUnwrap(bridge.holdForSpeech())
                 XCTAssertTrue(bridge.submit("As a PDF", stillSpeaking: true, ticket: one), name)
                 deliver()
                 XCTAssertTrue(bridge.submit("in colour", stillSpeaking: false, ticket: two), name)
@@ -425,7 +394,7 @@ import SkySteerCore
     func testContinueRightAfterSendKeepsTheTypedWords() async throws {
         for arrived in [false, true] {
             for ending in [true, false] {
-                for queued in [Queued.partial, .firstOfTwo] {
+                for queued in [Queued.final, .firstOfTwo] {
                     let open = try await pausedWithQueued(queued, ending: ending)
                     let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil)
                     run.submit("As a PDF")
@@ -451,7 +420,7 @@ import SkySteerCore
     func testNewWordsAfterContinueStillCorrectTheTask() async throws {
         let old = try await pausedWhileSpeaking()
         brain.continueTask()
-        let new = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        let new = try XCTUnwrap(bridge.holdForSpeech())
         XCTAssertFalse(bridge.submit("Delete it", stillSpeaking: true, ticket: old))
         XCTAssertTrue(bridge.submit("As a PDF", stillSpeaking: false, ticket: new))
         deliver()
@@ -464,7 +433,7 @@ import SkySteerCore
         model.script = [["wait 3000", "click 100 60"]]
         brain.submit("Export it")
         await until { self.events.kinds.contains(.command) }
-        let sentence = try XCTUnwrap(bridge.holdForSpeech(ticket: nil))
+        let sentence = try XCTUnwrap(bridge.holdForSpeech())
         bridge.stop("Speech without recognizable words.", ticket: sentence)
         deliver()
         await until { !self.brain.isTaskOpen }

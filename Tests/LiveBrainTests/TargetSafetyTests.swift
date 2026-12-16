@@ -25,7 +25,8 @@ import SkySteerCore
 
     @discardableResult
     private func perform(_ line: String, windows: [WindowStamp]? = nil) async throws -> Rejection? {
-        let context = StepContext(run: gate.ticket, turn: turn, frame: makeFrame(id: 1), windows: windows ?? desktop.windowList)
+        let context = StepContext(run: gate.ticket, turn: turn, frame: makeFrame(id: 1), windows: windows ?? desktop.windowList,
+                                  front: desktop.front?.pid, focus: desktop.focused.element)
         let outcome = await executor.perform(try Step(line: line), context)
         if case .refused(_, _, let reason, _) = outcome { return reason }
         return nil
@@ -194,47 +195,85 @@ import SkySteerCore
         }
     }
 
-    // MARK: While the sentence goes on
+    // MARK: Keys and what the model saw
 
-    /// Nothing is sent before the sentence is whole, whatever the command or the label is.
-    func testInputWaitsForTheEndOfTheSentenceAndChecksTheTargetAgain() async throws {
-        let button = known("Open")
-        for line in ["click 100 60", "type hola", "key return", "scroll 100 60 down", "drag 10 10 150 90", "open_app Notes", "move 100 60"] {
-            use(RecordingSink())
-            desktop.opened = []
-            desktop.targets = Array(repeating: button, count: 8)
-            var waited = false
-            executor.isInstructionComplete = { waited }
-            executor.waitForInstruction = { [unowned self] in
-                XCTAssertTrue(self.sink.actions.isEmpty && self.desktop.opened.isEmpty, line)
-                waited = true
-                return true
-            }
-            let refused = try await perform(line)
-            XCTAssertNil(refused, line)
-            XCTAssertTrue(waited, line)
-            XCTAssertFalse(sink.actions.isEmpty && desktop.opened.isEmpty, line)
+    /// Several commands of one reply, planned on one picture.
+    private func reply(_ lines: [String], frame: LiveFrame = makeFrame(id: 1, signature: [UInt8](repeating: 100, count: 2560)),
+                       before: (Int) -> Void = { _ in }) async throws -> [Rejection?] {
+        turn += 1
+        let windows = desktop.windowList, front = desktop.front?.pid, focus = desktop.focused.element
+        var results: [Rejection?] = []
+        for (index, line) in lines.enumerated() {
+            before(index)
+            let context = StepContext(run: gate.ticket, turn: turn, frame: frame, windows: windows, front: front, focus: focus)
+            let outcome = await executor.perform(try Step(line: line), context)
+            if case .refused(_, _, let reason, _) = outcome { results.append(reason); break }
+            results.append(nil)
         }
-        use(RecordingSink())
-        executor.isInstructionComplete = { false }
-        executor.waitForInstruction = { false }
-        let unheard = try await perform("click 100 60")
-        XCTAssertEqual(unheard, .cancelled)
-        XCTAssertTrue(sink.actions.isEmpty)
+        return results
     }
 
-    func testATargetOrFocusThatChangedDuringTheWaitIsRefused() async throws {
-        executor.isInstructionComplete = { false }
-        desktop.targets = [known("Export"), known("Delete")]
-        let click = try await perform("click 100 60")
-        XCTAssertEqual(click, .staleTarget)
-        desktop.targets = [known("", role: "AXCell"), known("", role: "AXCell"), known("", role: "AXCell"), known("", role: "AXCell")]
-        let drag = try await perform("drag 10 10 150 90")
-        XCTAssertEqual(drag, .staleTarget)
-        executor.waitForInstruction = { [unowned self] in self.desktop.focused = self.field(); return true }
-        let type = try await perform("type hello")
-        XCTAssertEqual(type, .staleTarget)
-        XCTAssertTrue(sink.actions.isEmpty)
+    func testAKeyGoesOnlyWhereTheModelSawTheKeyboard() async throws {
+        for line in ["key return", "type hello", "key escape", "key cmd+s"] {
+            use(RecordingSink())
+            desktop.focused = field()
+            let moved = try await reply([line]) { _ in self.desktop.focused = self.field() }
+            XCTAssertEqual(moved, [.focusChanged], line)
+            desktop.front = (77, "com.example.other")
+            desktop.focused = known("", role: "AXTextField", pid: 77)
+            let same = try await reply([line])
+            XCTAssertEqual(same, [nil], line)
+            let switched = try await reply([line]) { _ in self.desktop.front = (42, "com.example.editor"); self.desktop.focused = self.field() }
+            XCTAssertEqual(switched, [.focusChanged], line)
+            XCTAssertEqual(sink.actions.count, 1, line)
+        }
+    }
+
+    func testADialogBetweenTwoKeysOfAReplyStopsTheSecond() async throws {
+        let clicked = field()
+        for lines in [["type hello", "key return"], ["click 100 60", "type hello", "key return"], ["key cmd+l", "type hello", "key return"]] {
+            for small in [false, true] {
+                use(RecordingSink())
+                desktop.windowList = [WindowStamp(id: 1, pid: 42, bounds: CGRect(x: 0, y: 0, width: 200, height: 120), isOwn: false)]
+                desktop.focused = clicked
+                desktop.targets = [clicked]
+                let results = try await reply(lines) { index in
+                    guard index == lines.count - 1 else { return }
+                    // Either it takes the keyboard, or it is a small window and the field is still said to have it.
+                    if small { self.desktop.windowList.insert(self.popup(layer: 0, pid: 42), at: 0) } else { self.desktop.focused = known("OK") }
+                }
+                XCTAssertEqual(results.last, small ? .windowChanged : .focusChanged, "\(lines)")
+                XCTAssertFalse(sink.actions.contains(.key(KeyChord("return")!)), "\(lines)")
+            }
+        }
+    }
+
+    func testWindowsThatCannotTakeTheKeyDoNotHoldItBack() async throws {
+        let results = try await reply(["type hello", "key return"]) { index in
+            if index == 1 { self.desktop.windowList.append(self.popup(layer: 8, pid: 90)); self.desktop.windowList.append(self.popup(layer: 25, pid: getpid())) }
+        }
+        XCTAssertEqual(results, [nil, nil])
+    }
+
+    func testKeysOfAReplyMayMoveTheKeyboardThemselves() async throws {
+        let first = field(), second = field()
+        desktop.focused = first
+        let results = try await reply(["type Ana", "key tab", "type Núñez", "key return"]) { index in if index == 2 { self.desktop.focused = second } }
+        XCTAssertEqual(results, [nil, nil, nil, nil])
+    }
+
+    func testAnotherScreenHoldsEveryKeyBack() async throws {
+        let frames = FakeFrames(makeFrame(id: 2, signature: [UInt8](repeating: 220, count: 700) + [UInt8](repeating: 100, count: 1860)))
+        executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
+        for count in 1...3 {
+            let results = try await reply(["key return"])
+            XCTAssertEqual(results, [.staleTarget])
+            XCTAssertEqual(executor.heldBack, count)
+        }
+        frames.latest = makeFrame(id: 3, signature: [UInt8](repeating: 220, count: 300) + [UInt8](repeating: 100, count: 2260))
+        let part = try await reply(["key return"])
+        XCTAssertEqual(part, [nil], "a part of the page that moves is no other screen")
+        XCTAssertEqual(executor.heldBack, 0)
     }
 
     // MARK: Holding the button
@@ -348,7 +387,7 @@ import SkySteerCore
         executor.checkUser = { [unowned self] in
             if self.sink.actions.count == 1 { throw Refusal(code: "speaking", message: "the user started speaking", reason: .superseded) }
         }
-        let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1), windows: desktop.windowList)
+        let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1), windows: desktop.windowList, front: desktop.front?.pid, focus: desktop.focused.element)
         let part = await executor.perform(try Step(line: "type abcdefghijkl"), context)
         XCTAssertTrue(part.forModel.contains("first 8 of 12 characters"))
 
@@ -357,7 +396,7 @@ import SkySteerCore
             if self.sink.actions.count == 1 { throw Refusal(code: "speaking", message: "the user started speaking", reason: .superseded) }
         }
         let whole = await executor.perform(try Step(line: "type ALPHA-42"), StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1),
-                                                                                       windows: desktop.windowList))
+                                                                                       windows: desktop.windowList, front: desktop.front?.pid, focus: desktop.focused.element))
         XCTAssertEqual(whole.forModel, "sent")
     }
 

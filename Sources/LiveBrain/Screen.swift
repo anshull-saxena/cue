@@ -56,11 +56,8 @@ public struct LiveFrame: Sendable {
 
     public var dataURL: String { "data:image/jpeg;base64," + jpeg.base64EncodedString() }
 
-    public func changedCells(since old: LiveFrame) -> Int { changes(since: old).count }
-
-    /// Indices into the thumbnail.
-    func changes(since old: LiveFrame) -> [Int] {
-        zip(signature, old.signature).enumerated().compactMap { abs(Int($1.0) - Int($1.1)) > 12 ? $0 : nil }
+    public func changedCells(since old: LiveFrame) -> Int {
+        zip(signature, old.signature).reduce(0) { $0 + (abs(Int($1.0) - Int($1.1)) > 12 ? 1 : 0) }
     }
 
     /// Six cells is about one small button. A blinking caret or the menu bar clock stays below it.

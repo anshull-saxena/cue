@@ -312,8 +312,6 @@ public enum LivePrompt {
     Instructions often come from speech recognition. Words may be misheard: use the screen to tell what was meant.
     The instruction may be in any language or a mix. Command names and their fixed words stay exactly as listed. In type, \
     write the text in the language and characters the user gave it in: do not translate it, drop accents, or change the script.
-    You may be told that the speaker is still talking. Then give only the commands that are certain whatever comes next, \
-    or nothing at all, and do not write done.
     In type, write a line break as \\n.
     If a command is reported as not done because the screen changed, look at the new image before trying again.
     Commands:

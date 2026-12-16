@@ -200,7 +200,6 @@ func pcm(loud: Bool, seconds: Double) -> Data {
 final class RecordingTarget: SpeechTarget, @unchecked Sendable {
     enum Call: Equatable {
         case hold
-        case prepare(String, ticket: Int?)
         case submit(String, stillSpeaking: Bool, ticket: Int?)
         case stop
     }
@@ -213,20 +212,11 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
     var calls: [Call] { lock.lock(); defer { lock.unlock() }; return callsStorage }
     var speechTicket: Int { lock.lock(); defer { lock.unlock() }; return ticket }
 
-    func holdForSpeech(ticket: Int?) -> Int? {
+    func holdForSpeech() -> Int? {
         lock.lock()
         defer { lock.unlock() }
-        if let ticket, ticket != self.ticket { return nil }
         self.ticket += 1
         callsStorage.append(.hold)
-        return self.ticket
-    }
-
-    func prepare(_ text: String, ticket: Int?) -> Int? {
-        lock.lock()
-        defer { lock.unlock() }
-        callsStorage.append(.prepare(text, ticket: ticket))
-        self.ticket += 1
         return self.ticket
     }
 

@@ -18,7 +18,7 @@ import SkySteerCore
     private func perform(_ line: String, frame: LiveFrame? = nil) async throws -> Outcome {
         let gate = LiveGate()
         let executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
-        let context = StepContext(run: gate.ticket, turn: 1, frame: frame ?? makeFrame(id: 1), windows: desktop.windowList)
+        let context = StepContext(run: gate.ticket, turn: 1, frame: frame ?? makeFrame(id: 1), windows: desktop.windowList, front: desktop.front?.pid, focus: desktop.focused.element)
         return await executor.perform(try Step(line: line), context)
     }
 
@@ -101,7 +101,7 @@ import SkySteerCore
                                               isOwn: true), at: 0)
         let gate = LiveGate()
         let executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
-        let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1), windows: desktop.windowList)
+        let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1), windows: desktop.windowList, front: desktop.front?.pid, focus: desktop.focused.element)
         let outcome = await executor.perform(try Step(line: "click 100 60"), context)
         XCTAssertEqual(reason(outcome), .ownWindow)
     }
@@ -115,7 +115,7 @@ import SkySteerCore
     func testAdvancedGateVoidsPost() async throws {
         let gate = LiveGate()
         let executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
-        let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1), windows: desktop.windowList)
+        let context = StepContext(run: gate.ticket, turn: 1, frame: makeFrame(id: 1), windows: desktop.windowList, front: desktop.front?.pid, focus: desktop.focused.element)
         gate.advance()
         let outcome = await executor.perform(try Step(line: "click 100 60"), context)
         XCTAssertEqual(reason(outcome), .superseded)
