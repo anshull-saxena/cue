@@ -8,8 +8,9 @@ public struct LiveOptions: Sendable {
     public var baseURL = "https://api.openai.com/v1"
     /// Wait after the last input before taking the next frame.
     public var settle = 120.0
-    public var maxTurns = 30
-    /// A turn that writes a note gives the task one more, up to here: reading a long page takes a turn per screen.
+    /// How many requests one task may take. Nil, the default, is no limit.
+    public var maxTurns: Int?
+    /// With a limit, a turn that writes a note gives the task one more, up to here: reading a long page takes a turn per screen.
     public var maxTurnsWithNotes = 80
     /// How recent a check of the screen must be after a wait, as checks a second.
     /// Slower than the capture on purpose: `LiveScreen` takes up to 30 pictures a second for the look after a click.

@@ -24,7 +24,7 @@ public struct ElementRef: Hashable, @unchecked Sendable {
 }
 
 /// What the Accessibility API says about the place a command would act on.
-/// `element == nil` means the API could not tell; that is never treated as safe for real input.
+/// `element == nil` means the API could not tell. Commands run on such a target too, and the log counts them.
 public struct LiveTarget: Equatable, Sendable {
     public var label = ""
     /// Nil when unknown.
@@ -204,7 +204,7 @@ public enum LiveHardLines {
 }
 
 /// Electron and Chromium Embedded apps keep their accessibility tree switched off until a client asks for it, so their
-/// focused field reads as unknown and typing into it is refused. Each app is asked once; the tree
+/// focused field reads as unknown and a password field in them is not recognized. Each app is asked once; the tree
 /// builds a moment later, while the executor still waits for focus after a click.
 final class AccessibilityTreeSwitch: @unchecked Sendable {
     private let lock = NSLock()
@@ -214,11 +214,15 @@ final class AccessibilityTreeSwitch: @unchecked Sendable {
 
     init(own: Int32 = getpid(), set: @escaping (Int32) -> AXError) { (self.own, self.set) = (own, set) }
 
-    func expose(_ pid: Int32) {
-        guard pid > 0, pid != own, lock.withLock({ asked.insert(pid).inserted }) else { return }
+    /// True when the app was asked by this very call and need not be asked again.
+    @discardableResult
+    func expose(_ pid: Int32) -> Bool {
+        guard pid > 0, pid != own, lock.withLock({ asked.insert(pid).inserted }) else { return false }
         // An app still starting up, or Accessibility not granted yet, may succeed later. Any other answer,
         // including the attribute being unsupported by an ordinary Cocoa app, is final.
-        if [.cannotComplete, .apiDisabled].contains(set(pid)) { _ = lock.withLock { asked.remove(pid) } }
+        guard [.cannotComplete, .apiDisabled].contains(set(pid)) else { return true }
+        _ = lock.withLock { asked.remove(pid) }
+        return false
     }
 }
 
