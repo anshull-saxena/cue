@@ -69,10 +69,13 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     var speechTicket: Int { gate.ticket }
 
     func holdForSpeech() -> Int? { holdForSpeech(byKey: false) }
-    func holdForSpeech(byKey: Bool) -> Int? {
+    func holdForSpeech(byKey: Bool) -> Int? { hold(byKey: byKey) { gate.advance(held: true) } }
+    func holdAgain(ticket: Int?) -> Int? { holdAgain(ticket: ticket, byKey: false) }
+    func holdAgain(ticket: Int?, byKey: Bool) -> Int? { hold(byKey: byKey) { ticket.flatMap(gate.hold(again:)) } }
+
+    private func hold(byKey: Bool, _ move: () -> Int?) -> Int? {
         let held = lock.withLock { () -> Int? in
-            guard byKey || hearing else { return nil }
-            let next = gate.advance(held: true)
+            guard byKey || hearing, let next = move() else { return nil }
             if !byKey { handsFreeTicket = next }
             return next
         }

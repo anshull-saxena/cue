@@ -34,6 +34,9 @@ public protocol SpeechTarget: AnyObject, Sendable {
     func stop(_ reason: String, ticket: Int?)
     /// What started at `ticket` held no words at all, not even partly: music, a cough, typing. What it held goes on.
     func heardNothing(ticket: Int?)
+    /// What `heardNothing` let go of goes on, and words have come after all. Holds like `holdForSpeech` and returns the new
+    /// ticket. Nil when a stop, typed words or the end of the session have replaced what began with `ticket`.
+    func holdAgain(ticket: Int?) -> Int?
 }
 
 public struct VoiceOptions: Sendable {
@@ -49,6 +52,8 @@ public struct VoiceOptions: Sendable {
     /// Shortest audio worth committing on release (seconds).
     public var minCommit: TimeInterval = 0.1
     public var readyTimeout: TimeInterval = 5
+    /// Without any words for this long, none are expected: neither of a finished sentence nor, hands-free, of sound that
+    /// goes on and on, such as music.
     public var finalTimeout: TimeInterval = 5
     /// Audio buffered before the service is ready, at most.
     public var maxBacklog: TimeInterval = 30
@@ -197,6 +202,11 @@ actor VoiceEngine {
         var confirmed = false
         /// Never committed: a tap, a shortcut or too short a sound.
         var dropped = false
+        var startedAt: TimeInterval
+        /// It went on for long without words, so what it held goes on. Words that come after all hold it again.
+        var isReleased = false
+
+        var hasWords: Bool { !partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     private enum Outgoing { case audio(Data), commit, clear }
@@ -504,7 +514,7 @@ actor VoiceEngine {
         lastAccepted = false
         // Hold first, without waiting for the network.
         let ticket = target.holdForSpeech()
-        utterances.append(Utterance(ticket: ticket))
+        utterances.append(Utterance(ticket: ticket, startedAt: clock()))
         if bargeIn { onEvent(.bargeIn) }
         onEvent(.speechStarted)
         if continuous { setStatus(.speaking) }
@@ -561,6 +571,11 @@ actor VoiceEngine {
         case prefix + "delta":
             guard let id = event.item_id, let i = index(for: id) else { return onEvent(.droppedLate) }
             utterances[i].partial += event.delta ?? ""
+            // A newer sentence already holds everything by itself.
+            if utterances[i].isReleased, utterances[i].hasWords, i == utterances.indices.last {
+                utterances[i].isReleased = false
+                if let ticket = target.holdAgain(ticket: utterances[i].ticket) { utterances[i].ticket = ticket }
+            }
             if i == utterances.indices.last { onEvent(.partial(utterances[i].partial)) }
         case prefix + "completed":
             let transcript = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -657,7 +672,7 @@ actor VoiceEngine {
         case .empty:
             onEvent(.empty)
             // Sound of a tap or a shortcut was never meant as speech. Words seen in a partial transcript were said, then lost.
-            let hadWords = !u.dropped && !u.partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hadWords = !u.dropped && u.hasWords
             if !u.dropped, !hadWords { setStatus(.unheard) }
             // A newer sentence decides by itself what happens next.
             if utterances.isEmpty {
@@ -670,6 +685,15 @@ actor VoiceEngine {
         }
     }
 
+    /// Music and the like can keep a sentence open without an end. The talk key says by itself when one is over, and
+    /// words of an earlier sentence that are still on their way come first.
+    private func releaseEndlessSound(_ now: TimeInterval) {
+        guard continuous, ready, utterances.count == 1, let i = openIndex, !utterances[i].isReleased, !utterances[i].hasWords,
+              now - utterances[i].startedAt >= options.finalTimeout else { return }
+        utterances[i].isReleased = true
+        target.heardNothing(ticket: utterances[i].ticket)
+    }
+
     // MARK: Timer
 
     func tick() {
@@ -680,6 +704,7 @@ actor VoiceEngine {
             if now - releasedAt >= options.releaseTail { endTalking() }
         } else if withheld != nil, now - pressedAt >= options.holdAfter { admit() }
         drain()
+        releaseEndlessSound(now)
     }
 
     private func setStatus(_ next: VoiceStatus) {

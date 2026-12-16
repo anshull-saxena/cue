@@ -600,6 +600,93 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
+    /// Music: loud all the time, so the sentence never ends by itself.
+    func testSoundThatGoesOnWithoutWordsLetsGoAndWordsHoldAgain() async throws {
+        for ending in ["words", "empty"] {
+            resetFakes()
+            let voice = makeVoice()
+            try await voice.start(continuous: true)
+            socket.push(Server.updated)
+            speak()
+            await waitUntil { self.target.calls == [.hold] && self.events.all.contains(.connected) }
+            socket.push(Server.delta("i1", " "))
+            await waitUntil { self.events.all.contains(.partial(" ")) }
+            clock.advance(4.9)
+            await tick(voice)
+            XCTAssertEqual(target.calls, [.hold], "not yet")
+            clock.advance(0.2)
+            await tick(voice)
+            XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
+            clock.advance(20)
+            await tick(voice)
+            XCTAssertEqual(target.calls.count, 2, "once for one sound")
+
+            if ending == "words" {
+                for part in ["No, the", " folder"] { socket.push(Server.delta("i1", part)) }
+                await waitUntil { self.events.all.contains(.partial(" No, the folder")) }
+                XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2), .again(ticket: 2)], "with the first word, and once")
+                clock.advance(20)
+                await tick(voice)
+                XCTAssertEqual(target.calls.count, 3, "words hold for as long as they take")
+            }
+            pause()
+            await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
+            socket.push(Server.completed("i1", ending == "words" ? "No, the folder" : ""))
+            if ending == "words" {
+                await waitUntil { !self.submits.isEmpty }
+                XCTAssertEqual(submits, [.submit("No, the folder", stillSpeaking: false, ticket: 4)])
+            } else {
+                await waitUntil { self.events.all.contains(.empty) }
+                XCTAssertFalse(target.calls.contains(.stop))
+            }
+            await voice.abort()
+        }
+    }
+
+    func testWordsHoldHoweverLongTheSentenceIs() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(Server.updated)
+        speak()
+        socket.push(Server.delta("i1", "Open"))
+        await waitUntil { self.events.all.contains(.partial("Open")) && self.target.calls == [.hold] }
+        clock.advance(60)
+        await tick(voice)
+        XCTAssertEqual(target.calls, [.hold])
+        await voice.abort()
+    }
+
+    /// The talk key is let go of by hand, and until then the user means to speak.
+    func testTheHeldTalkKeyIsNotLetGoOfForSilence() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: false)
+        socket.push(Server.updated)
+        await waitUntil { self.events.all.contains(.connected) }
+        speak()
+        clock.advance(30)
+        await tick(voice)
+        XCTAssertEqual(target.calls, [.hold])
+        await voice.abort()
+    }
+
+    func testEndlessSoundWaitsForTheSentenceBeforeIt() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(Server.updated)
+        speak(); pause()
+        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
+        clock.advance(4)
+        speak()
+        await waitUntil { self.target.calls == [.hold, .hold] }
+        socket.push(Server.committed("a"))
+        socket.push(Server.completed("a", "Open Notes."))
+        await waitUntil { self.submits.count == 1 }
+        clock.advance(5.1)
+        await tick(voice)
+        XCTAssertEqual(target.calls.last, .nothing(ticket: 3))
+        await voice.abort()
+    }
+
     func testNoiseBeforeANewSentenceDoesNotStopThatSentence() async throws {
         let voice = makeVoice()
         try await voice.start(continuous: true)

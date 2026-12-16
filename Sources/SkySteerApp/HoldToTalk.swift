@@ -138,6 +138,7 @@ final class HeldSpeech: SpeechTarget, @unchecked Sendable {
 
     func holdForSpeech() -> Int? { takePrepared() ?? hold() }
     func stop(_ reason: String, ticket: Int?) { bridge.stop(reason, ticket: ticket, byKey: true) }
+    func holdAgain(ticket: Int?) -> Int? { bridge.holdAgain(ticket: ticket, byKey: true) }
     func heardNothing(ticket: Int?) { bridge.heardNothing(ticket: ticket, byKey: true) }
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
         log?.write("talk_final")

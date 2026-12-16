@@ -123,6 +123,26 @@ import SkySteerCore
         XCTAssertFalse(brain.isAwaitingSpeech)
     }
 
+    /// Music that a click started: the microphone never hears a pause.
+    func testMusicWithoutWordsDoesNotKeepTheTaskWaiting() async throws {
+        await voice.abort()
+        let (socket, audio, clock) = (ScriptedSocket(), ScriptedAudio(), HandClock())
+        voice = VoiceInput(target: bridge, audio: audio, connect: { socket }, clock: { clock.now }, onStatus: { _ in })
+        try await voice.start(continuous: true)
+        socket.push(#"{"type":"session.updated"}"#)
+        model.script = [["wait 3000", "click 100 60"], ["click 20 20"], ["done"]]
+        brain.submit("Play some music")
+        await until { self.events.kinds.contains(.command) }
+        audio.feed(loud: true, chunks: 6)
+        await until { self.brain.gate.isSpeaking }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(model.calls, 1, "held at first: it may be the user")
+        clock.advance(VoiceOptions().finalTimeout)
+        await until { self.events.kinds.contains(.finished) }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "what the sound cancelled is not sent")
+        XCTAssertFalse(events.kinds.contains(.stopped))
+    }
+
     func testEscapeDropsTheFinalThatFollows() async {
         await sayWithShortPause("a", "Open the report")
         bridge.stop(Rejection.takeoverEscape.rawValue)
@@ -219,6 +239,13 @@ import SkySteerCore
 }
 
 // MARK: Scripted parts
+
+private final class HandClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TimeInterval = 1000
+    var now: TimeInterval { lock.withLock { value } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
+}
 
 final class ScriptedSocket: TranscriptionSocket, @unchecked Sendable {
     private let stream: AsyncThrowingStream<String, Error>
