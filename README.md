@@ -108,7 +108,7 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 - **Audio.** The microphone is open only while you hold the talk key or hands-free is on. Audio then streams to OpenAI Realtime transcription, which is billed separately. Typed tasks need no microphone permission.
 - **API key.** A pasted key that passes **Check Model** is saved in your Keychain, on this Mac only, and filled in again at the next launch. **Forget Key** removes it. It is never written anywhere else. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
 - **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay in `~/Library/Logs/SkySteer/` and are never uploaded. They hold timings, action names, counts, fixed reason codes and the build revision, without screenshots, audio, task text, answers or keys.
-- **Recordings.** **Record Sessions for Review** in the menu bar is off at every launch. When you turn it on, SkySteer saves instructions, the screenshots it sent to OpenAI, model replies, commands, notes and answers on your Mac. Recordings are never uploaded and never contain audio or keys. [What is saved and how to delete it](docs/setup.md#session-recordings-for-review)
+- **Recordings.** **Record Sessions for Review** in the menu bar is off until you turn it on, and then stays on, also after a restart, until you turn it off. While it is on, SkySteer saves instructions, the screenshots it sent to OpenAI, model replies, commands, notes and answers on your Mac. Recordings are never uploaded and never contain audio or keys. [What is saved and how to delete it](docs/setup.md#session-recordings-for-review)
 
 ## Safety and limits
 

@@ -24,8 +24,8 @@ import SkySteerCore
     /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
     @Published private(set) var talkPending = false
     @Published private(set) var starting = false
-    /// Off at every launch; records subsequent tasks locally while turned on.
-    @Published private(set) var isRecording = false
+    /// Records subsequent tasks locally while turned on. Stays as the user left it, off until then.
+    @Published private(set) var isRecording: Bool
 
     let recording = RecordingSwitch()
     /// Changing it needs no new session: the input monitor reads the setting.
@@ -51,6 +51,8 @@ import SkySteerCore
         self.backend = backend
         talkKey = backend.talkKey
         talkKeySetting = TalkKeySetting(backend.talkKey)
+        isRecording = backend.recordsSessions
+        recording.isOn = isRecording
     }
 
     /// The key saved after an earlier Check Model, once at launch. A key typed since then wins.
@@ -232,7 +234,7 @@ import SkySteerCore
 
     func toggleRecording() {
         isRecording.toggle()
-        recording.isOn = isRecording
+        (recording.isOn, backend.recordsSessions) = (isRecording, isRecording)
     }
 
     // MARK: Tasks

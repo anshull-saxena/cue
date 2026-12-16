@@ -246,6 +246,17 @@ import SkySteerCore
         XCTAssertEqual(opened[0].fronted, 2)
     }
 
+    func testRecordingStaysAsTheUserLeftItAndStartsOff() {
+        let backend = FakeBackend()
+        let first = AppModel(backend: backend)
+        XCTAssertFalse(first.isRecording || first.recording.isOn)
+        for on in [true, false] {
+            AppModel(backend: backend).toggleRecording()
+            let relaunched = AppModel(backend: backend)
+            XCTAssertEqual([relaunched.isRecording, relaunched.recording.isOn], [on, on])
+        }
+    }
+
     func testRecordingMenuStartsOffTogglesAndOpensFolder() async throws {
         let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)

@@ -90,6 +90,8 @@ struct LiveCallbacks {
     var environment: [String: String] { get }
     /// Kept between launches.
     var talkKey: TalkKey { get set }
+    /// Whether sessions are recorded for review. Kept between launches, off until the user turns it on.
+    var recordsSessions: Bool { get set }
     func check(_ permission: Permission, request: Bool) async -> Bool
     func openSettings(for permission: Permission)
     func checkVision(_ config: ProviderConfig) async throws
@@ -125,6 +127,11 @@ enum WarmUp {
     var talkKey: TalkKey {
         get { UserDefaults.standard.string(forKey: "talkKey").flatMap(TalkKey.init) ?? .standard }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "talkKey") }
+    }
+
+    var recordsSessions: Bool {
+        get { UserDefaults.standard.bool(forKey: "recordSessions") }
+        set { UserDefaults.standard.set(newValue, forKey: "recordSessions") }
     }
 
     func check(_ permission: Permission, request: Bool) async -> Bool {
