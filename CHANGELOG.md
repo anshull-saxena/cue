@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
 - Task notes: the model can `note` what a screen shows and keep it for the rest of the task, up to 6,000 characters, then rewrite them shorter. Notes survive new words, pauses and Continue, and are cleared when a new task starts or you stop. They stay in memory and never reach the log. A task that keeps writing notes may take up to 80 turns instead of 30.
 - **Answer** in the capsule: the model can end a task with a reply, such as the summary of a page, that scrolls in the capsule and can be copied.
+- A pasted key that passes **Check Model** is saved in the Keychain and filled in again at the next launch, so restarting SkySteer no longer asks for it. **Forget Key** removes it.
 
 ### Removed
 

@@ -63,6 +63,13 @@ extension [Permission: Bool] {
         self.grants = grants
     }
 
+    /// The Keychain, in memory.
+    var keychain: String?
+    private(set) var keyReads = 0
+    func savedKey() -> String? { keyReads += 1; return keychain }
+    func saveKey(_ key: String) { keychain = key }
+    func deleteKey() { keychain = nil }
+
     var isHoldingLive: Bool { pending != nil }
 
     func releaseLive() {
