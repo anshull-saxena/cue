@@ -211,6 +211,26 @@ import SkySteerCore
         XCTAssertFalse(brain.canContinue || brain.gate.isWorking)
     }
 
+    /// The main thread hears of the press only when it is over. The old reply ends as if it had heard in time.
+    func testAPressThatIsOverAtOnceEndsTheOldWaitAndStream() async throws {
+        for old in ["wait", "stream", "late error"] {
+            start()
+            model.script = old == "stream" ? [[], ["click 40 20"], ["done"]] : [["wait 20000", "click 100 60"], ["click 40 20"], ["done"]]
+            model.hangs = old == "stream"
+            model.failsAfterReply = old == "late error"
+            brain.submit("Export it")
+            if old == "stream" { await until { self.model.calls == 1 } } else { await until { self.events.kinds.contains(.command) } }
+            await pause()
+            let tap = try XCTUnwrap(bridge.holdForSpeech())
+            bridge.release(ticket: tap)
+            deliver()
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertEqual(sink.actions, [.click(CGPoint(x: 40, y: 20), count: 1)], old)
+            XCTAssertFalse(events.kinds.contains(.failed), old)
+            XCTAssertFalse(events.kinds.contains(.stopped), old)
+        }
+    }
+
     func testSpeechWithoutWordsChangesNothingWhileIdleOrPaused() async throws {
         let idle = try XCTUnwrap(bridge.holdForSpeech())
         deliver()

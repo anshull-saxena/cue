@@ -278,6 +278,9 @@ public struct Sent: Sendable {
         (isGoing ? taskLog : log)?.write("speech_empty")
         // Also words of an earlier sentence that still wait here are open to takeover from now on.
         guard isGoing, gate.accept(ticket) else { return }
+        // A short press can be over before the main thread hears that it began.
+        replan("speech")
+        running?.cancel()
         run = ticket
         emit(LabEvent(.preparing, run: run))
     }
@@ -757,7 +760,8 @@ public struct Sent: Sendable {
         }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
         try Task.checkCancellation()
-        if let lost, ending == nil, !isCancelled { throw lost }
+        // Speech has voided this request, so its end is no failure of the task.
+        if let lost, ending == nil, !isCancelled, !speaking, self.run == run { throw lost }
         return (ending, isCancelled, pacing)
     }
 
