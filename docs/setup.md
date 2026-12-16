@@ -68,10 +68,11 @@ Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They
 
 ### Session recordings for review
 
-To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It starts off at every launch, is never remembered across restarts, and never uploads anything. Turning it on shows a red **REC** badge on the capsule and affects only subsequent sessions or tasks; turning it off stops writing immediately.
+To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It starts off at every launch, is never remembered across restarts, and never uploads anything. Turning it on shows a red **REC** badge on the capsule and affects only subsequent sessions or tasks; turning it off lets events already queued finish writing and records nothing new after that.
 
 - **Location and permissions:** Each recorded session creates a `0700` folder at `~/Library/Logs/SkySteer/recordings/<session>/` with `0600` files.
-- **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw model replies including parser-rejected lines, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Audio, API keys, request headers, and environment variables are never recorded.
+- **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw `model_reply` entries with every received line in `lines`/`text`, `processed_lines`, `stream_complete`, and optional `cancelled`/`failure`, `line_rejected` entries, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Audio, API keys, request headers, and environment variables are never recorded.
+- **Passwords:** Even when typing into a password field is refused, the attempted text stays in `command.args.text` and `model_reply`, and any password you speak or type yourself stays in the recorded instruction text. Do not enter or speak passwords while recording is on.
 - **Disk space:** Roughly 170 KB per model request (one JPEG per request), plus a small JSONL log.
 - **How to delete:** Choose **Show Recordings in Finder** from the menu bar and delete individual session folders or the entire `recordings` folder.
 
