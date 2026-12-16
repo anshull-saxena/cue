@@ -14,8 +14,12 @@ struct ActionRecord: Equatable {
 struct Ledger {
     private(set) var instructions: [String] = []
     private(set) var actions: [ActionRecord] = []
+    /// What the model wrote down while reading. Only ever sent back to the model.
+    private(set) var notes: [String] = []
 
     mutating func told(_ text: String) { instructions.append(text) }
+
+    mutating func note(_ text: String) { notes.append(text) }
 
     mutating func queue(_ name: String) -> Int {
         let id = (actions.last?.id ?? 0) + 1
@@ -31,7 +35,7 @@ struct Ledger {
 
     var hasSent: Bool { count(.sent, .partial, .verified) > 0 }
 
-    /// For the model: the words so far and the latest steps. Short on purpose; the new picture says the rest.
+    /// For the model: the words so far, the latest steps and all its notes. Short on purpose; the new picture says the rest.
     var summary: String {
         func list(_ states: [ActionRecord.State]) -> String {
             let found = actions.filter { states.contains($0.state) }.suffix(20).map { "#\($0.id) \($0.name)\($0.state == .partial ? " (partly)" : "")" }
@@ -39,5 +43,6 @@ struct Ledger {
         }
         return "Instruction: " + instructions.suffix(6).joined(separator: "\nThen: ")
             + "\nSent to the Mac: " + list([.sent, .partial, .verified]) + ". Not done: " + list([.queued, .refused, .cancelled]) + "."
+            + (notes.isEmpty ? "" : "\nYour notes:\n" + notes.joined(separator: "\n"))
     }
 }

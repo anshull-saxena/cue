@@ -23,7 +23,7 @@ enum HUDLayout {
     }
 }
 
-/// Non-activating panel. It only accepts key status while the user is typing a task.
+/// Non-activating panel. It only accepts key status while the user is typing a task or can select text of an answer.
 class HUDPanel: NSPanel {
     var allowsKey = false
     var place: ((CGSize) -> CGRect)?
@@ -53,6 +53,7 @@ class HUDPanel: NSPanel {
     let state = HUDController()
     private let panel: HUDPanel
     private var watches: Set<AnyCancellable> = []
+    private var showsAnswer = false
 
     init(model: AppModel, connect: @escaping () -> Void,
          makePanel: (CGRect, NSWindow.StyleMask) -> HUDPanel = {
@@ -94,6 +95,10 @@ class HUDPanel: NSPanel {
         // on the next turn of the main loop, so nothing can be sent in between.
         model.$mode.dropFirst().filter { $0 != .live }
             .sink { [weak self] _ in self?.discardTyping() }
+            .store(in: &watches)
+        // Copying selected text needs the keyboard. Runs at once, so the next task finds it back with the user's app.
+        model.$hud.map { $0.answer != nil }.removeDuplicates()
+            .sink { [weak self] in self?.answerShown($0) }
             .store(in: &watches)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.updateMaxHeight() }
@@ -140,9 +145,14 @@ class HUDPanel: NSPanel {
         cancelTyping()
     }
 
+    private func answerShown(_ shown: Bool) {
+        showsAnswer = shown
+        if shown { panel.allowsKey = true } else if !state.typing { yieldFocus() }
+    }
+
     /// Hands the keyboard back to the app the user was in, without activating SkySteer.
     private func yieldFocus() {
-        panel.allowsKey = false
+        panel.allowsKey = showsAnswer
         guard panel.isKeyWindow else { return }
         panel.orderOut(nil)
         panel.orderFrontRegardless()
@@ -168,6 +178,35 @@ class HUDPanel: NSPanel {
     }
 }
 
+/// The whole answer: as tall as it needs up to a limit, then it scrolls.
+struct AnswerView: View {
+    static let maxHeight: CGFloat = 320
+    let text: String
+    let close: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView {
+                Text(text).font(.body).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: Self.maxHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button(copied ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(text, forType: .string)
+                }
+                .accessibilityLabel("Copy answer")
+                Button("Close", action: close).accessibilityLabel("Close answer")
+            }
+            .buttonStyle(CapsuleButtonStyle())
+        }
+    }
+}
+
 struct HUDView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var hud: HUDController
@@ -185,6 +224,7 @@ struct HUDView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.updatesFrequently)
             }
+            if let answer = model.hud.answer { AnswerView(text: answer, close: model.closeAnswer).id(answer) }
             if hud.typing { taskField }
             modeRow
             if let notice = model.notice, notice != model.hud.detail {
@@ -296,6 +336,7 @@ struct HUDView: View {
         case .noAction: return "minus.circle"
         case .unverified: return "questionmark.circle"
         case .asking: return "questionmark.bubble.fill"
+        case .answered: return "text.bubble.fill"
         }
     }
 

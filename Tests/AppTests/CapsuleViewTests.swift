@@ -61,6 +61,24 @@ import XCTest
         try draw(model, "execute-listening")
     }
 
+    func testAnAnswerIsAsTallAsItNeedsUpToALimit() async throws {
+        let model = await connectedModel(FakeBackend(grants: .execute))
+        await model.startExecute()
+        model.submitTask("Summarize this")
+        let empty = try draw(model, "answer-none")
+        var heights: [CGFloat] = []
+        for (run, count) in [1, 8, 60, 200].enumerated() {
+            let text = (1...count).map { "\($0). 这一行说明 what changed in this part of the page, and why." }.joined(separator: "\n")
+            model.receive(LabEvent(.answered, run: run + 1, note: text), generation: model.generation)
+            heights.append(try draw(model, "answer-\(count)"))
+        }
+        XCTAssertGreaterThan(heights[0], empty)
+        XCTAssertGreaterThan(heights[1], heights[0] + 100)
+        XCTAssertGreaterThan(heights[2], heights[1])
+        XCTAssertEqual(heights[3], heights[2], "the rest scrolls")
+        XCTAssertLessThan(heights[3], empty + AnswerView.maxHeight + 60)
+    }
+
     func testReturnSendsAndEscapeClosesTheField() async throws {
         let model = await connectedModel(FakeBackend(grants: .execute))
         await model.startExecute()

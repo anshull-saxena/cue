@@ -242,6 +242,8 @@ import SkySteerCore
         hud.stoppedByUser()
     }
 
+    func closeAnswer() { hud.closeAnswer() }
+
     /// Only ever the user's own press. The task goes on from a new picture and from what it has done; nothing queued
     /// before is restored and nothing is sent twice.
     func continueTask() {

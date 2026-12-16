@@ -14,10 +14,14 @@ struct HUDState: Equatable {
         case unverified
         /// The model needs an answer before it goes on.
         case asking
+        /// The model told the user what they wanted to know.
+        case answered
     }
 
     private(set) var phase: Phase = .ready
     private(set) var detail: String?
+    /// Stays below whatever the capsule says next, until a new task begins or the user closes it.
+    private(set) var answer: String?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
 
@@ -35,6 +39,7 @@ struct HUDState: Equatable {
         case .noAction: return "No Action Taken"
         case .unverified: return "Sent · Not Verified"
         case .asking: return "Question for You"
+        case .answered: return "Answer"
         }
     }
 
@@ -60,6 +65,7 @@ struct HUDState: Equatable {
         case .speechStarted:
             set(.listening)
         case .instruction:
+            answer = nil
             set(.planning, event.note.map { "“\($0)”" })
         case .speechEnded, .transcriptFinal, .preparing, .request, .firstDelta:
             set(.planning, phase == .planning ? detail : nil)
@@ -91,6 +97,9 @@ struct HUDState: Equatable {
             set(.unverified, event.note)
         case .asked:
             set(.asking, event.note)
+        case .answered:
+            answer = event.note
+            set(.answered)
         case .failed:
             // The note of a failed request names its kind, such as a refused key. It is fixed text, never the server's.
             let kind = event.reason == .modelFailed || event.reason == .stuck ? event.note : nil
@@ -101,7 +110,7 @@ struct HUDState: Equatable {
     /// Voice status arrives outside the run numbering.
     mutating func voice(listening: Bool) {
         // What the user has to read or answer stays; Talk shows on its own button.
-        guard ![.paused, .asking, .unverified, .noAction].contains(phase) else { return }
+        guard ![.paused, .asking, .unverified, .noAction, .answered].contains(phase) else { return }
         if listening {
             set(.listening)
         } else if phase == .listening {
@@ -111,6 +120,11 @@ struct HUDState: Equatable {
 
     mutating func stoppedByUser() {
         set(.stopped, "You stopped the task")
+    }
+
+    mutating func closeAnswer() {
+        answer = nil
+        if phase == .answered { set(.ready) }
     }
 
     mutating func fail(_ text: String) {

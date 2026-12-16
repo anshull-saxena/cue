@@ -122,6 +122,27 @@ final class HUDStateTests: XCTestCase {
         XCTAssertEqual(hud.detail, "No such button")
     }
 
+    func testAnAnswerStaysUntilTheNextTaskOrTheUserClosesIt() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.instruction, run: 1))
+        hud.apply(LabEvent(.answered, run: 1, note: "One\nTwo"))
+        XCTAssertEqual(hud.title, "Answer")
+        XCTAssertFalse(hud.isActive)
+        XCTAssertFalse(hud.isResumable)
+        hud.voice(listening: true)
+        hud.voice(listening: false)
+        XCTAssertEqual(hud.phase, .answered)
+        // A sentence that was dropped says so above the answer.
+        hud.apply(LabEvent(.stopped, run: 2, reason: .cancelled))
+        hud.voice(listening: true)
+        XCTAssertEqual(hud.answer, "One\nTwo")
+        var closed = hud
+        closed.closeAnswer()
+        XCTAssertNil(closed.answer)
+        hud.apply(LabEvent(.instruction, run: 3))
+        XCTAssertNil(hud.answer)
+    }
+
     func testVoiceListeningOnlyWhileIdleOrPlanning() {
         var hud = HUDState()
         hud.voice(listening: true)
