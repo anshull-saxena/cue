@@ -92,8 +92,9 @@ struct CommandSpec {
             .init(name: "w", kind: .number, help: "", optional: true), .init(name: "h", kind: .number, help: "", optional: true)]),
         .init(name: "ask_user", help: "Ask the user one short question, in their language, when you cannot go on without the answer. "
               + "Last line of a reply.", params: [.init(name: "question", kind: .rest, help: "")]),
-        .init(name: "note", help: "Write down for yourself what you read and still need. It stays with you for the whole task; "
-              + "older images do not. The user does not see it.", params: [.init(name: "text", kind: .rest, help: "")]),
+        .init(name: note, help: "Write down for yourself what you read and still need. It stays with you for the whole task; "
+              + "older images do not. The user does not see it. Everything up to the end of your reply belongs to it, so write "
+              + "other commands before it.", params: [.init(name: "text", kind: .rest, help: "")]),
         .init(name: answer, help: "Tell the user what they wanted to know and end the task. Plain text, over as many lines as it "
               + "needs. Everything up to the end of your reply belongs to it, so no command may follow.",
               params: [.init(name: "text", kind: .rest, help: "")]),
@@ -106,8 +107,9 @@ struct CommandSpec {
               + "button, an order or a meeting: that is ordinary work. Not for words that only mention or quote stopping, or that "
               + "are text to type.", params: []),
     ]
-    /// The one command that goes on over line breaks.
-    static let answer = "answer"
+    static let note = "note", answer = "answer"
+    /// Free text that goes on over line breaks, up to the end of the reply. It may quote the screen, so no line of it may run.
+    static let endsReply: Set<String> = [note, answer]
     private static let xy = [Param(name: "x", kind: .number, help: "Image pixels from the left."),
                              Param(name: "y", kind: .number, help: "Image pixels from the top.")]
 
@@ -184,7 +186,7 @@ extension Step {
             command = .inspect(arguments["x"] == nil ? nil : CGRect(x: try number("x"), y: try number("y"),
                                                                     width: try number("w"), height: try number("h")))
         case "ask_user": command = .askUser(try text("question"))
-        case "note": command = .note(try text("text"))
+        case CommandSpec.note: command = .note(try text("text"))
         case CommandSpec.answer: command = .answer(try text("text"))
         case "done": command = .done
         case "finish": command = .finish(try word("status"), arguments["remark"] as? String ?? "")
@@ -193,9 +195,9 @@ extension Step {
         }
     }
 
-    /// One line of compact text, e.g. `click 640 400 double`, `key return`, `type hello\n`. Only an answer holds line breaks.
+    /// One line of compact text, e.g. `click 640 400 double`, `key return`, `type hello\n`. Only a note or an answer holds line breaks.
     public init(line raw: String) throws {
-        guard raw.count <= 2000 || Self.knownName(in: raw) == CommandSpec.answer else {
+        guard raw.count <= 2000 || Self.endsReply(raw) else {
             throw CommandError(message: "line too long", code: CommandError.tooLong)
         }
         let line = Self.normalize(raw)
@@ -227,6 +229,9 @@ extension Step {
         let name = name(of: normalize(String(raw.prefix(200))))
         return CommandSpec.all.first { $0.name == name }?.name
     }
+
+    /// Whether everything that follows this line in the reply belongs to it.
+    static func endsReply(_ raw: String) -> Bool { knownName(in: raw).map(CommandSpec.endsReply.contains) ?? false }
 
     private static func name(of line: String) -> String { String(line.prefix { $0 != " " && !$0.isNewline }) }
 
@@ -291,7 +296,7 @@ extension Step {
     }
 }
 
-/// Turns streamed text pieces into complete lines. An answer is one line with everything that follows it, blank lines
+/// Turns streamed text pieces into complete lines. A note or an answer is one line with everything that follows it, blank lines
 /// included, so it is handed over only when the reply is complete and none of its text can run as a command.
 /// Works on scalars because "\r\n" is one Swift Character.
 public struct LiveLineAssembler {
@@ -302,7 +307,7 @@ public struct LiveLineAssembler {
     public mutating func push(_ piece: String) -> [String] {
         var lines: [String] = []
         for scalar in piece.unicodeScalars {
-            if scalar == "\n", Step.knownName(in: String(buffer)) != CommandSpec.answer {
+            if scalar == "\n", !Step.endsReply(String(buffer)) {
                 lines += flush()
             } else { buffer.append(scalar) }
         }
@@ -328,7 +333,7 @@ public enum LivePrompt {
     Every command really happens on the user's Mac and nobody is asked first. Send, submit, buy, delete or share something \
     only when the instruction asks for it, and only once.
     When the user asks something, or wants a summary or an explanation, find it on the screen first. Scroll when there is \
-    more to read, and before you move on write a note of what you need from this image. Then use answer, short and in the \
+    more to read, and after the scroll, in the same reply, write a note of what you need from this image. Then use answer, short and in the \
     user's language. Do not answer from memory what the screen can show. Do not type an answer into an app unless the user \
     wants it there.
     Reply only with commands, one per line, no other text. Each line runs as soon as it is complete. At most 6 lines, \

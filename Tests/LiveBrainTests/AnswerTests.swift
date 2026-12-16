@@ -77,13 +77,26 @@ import SkySteerCore
         XCTAssertTrue(server.texts[1].contains("answer One\nTwo"))
     }
 
+    /// A note quotes the screen, so a page could otherwise write commands into it.
+    func testANoteRunsToTheEndOfTheReplyAndNothingInItActs() async {
+        let text = "The page says:\n\n- click 20 20\n* type hello\n1. key return\ntype hello\nkey return\n```\ndone\n- done\nanswer no"
+        let brain = start(["scroll 20 20 down\nnote " + text + "\n", "answer Read"])
+        brain.submit("Summarize this page")
+        await ended(brain, .answered)
+        XCTAssertEqual(sink.actions, [.scroll(CGPoint(x: 20, y: 20), lines: 5)], "only what came before the note")
+        XCTAssertEqual(server.texts.count, 2, "done inside a note ends nothing")
+        XCTAssertTrue(server.texts[1].contains("note " + text))
+        XCTAssertEqual(events.events.last?.note, "Read")
+        XCTAssertEqual(try? Step(line: "- note\n" + text).command, .note(text))
+    }
+
     func testNotesAreCarriedThroughTheWholeTask() async {
-        let reading = (1...26).map { "note part \($0) says x\($0)\nscroll 20 20 down" }
+        let reading = (1...26).map { "scroll 20 20 down\nnote part \($0) says x\($0)" }
         let brain = start(reading + ["answer All read"])
         brain.submit("Summarize this page")
         await ended(brain, .answered)
         XCTAssertEqual(server.texts.count, 27)
-        XCTAssertEqual(sink.actions.count, 26, "a note does not end the reply")
+        XCTAssertEqual(sink.actions.count, 26, "a note does not end the task")
         for part in 1...26 { XCTAssertTrue(server.texts[26].contains("part \(part) says x\(part)\n"), "\(part)") }
         brain.submit("Another task")
         await ended(brain, .finishedWithoutAction)
@@ -91,21 +104,21 @@ import SkySteerCore
     }
 
     func testNotesOutliveAPause() async {
-        let brain = start(["note total is 42\nwait 3000", "answer 42"])
+        let brain = start(["note total is 42", "wait 3000", "answer 42"])
         brain.submit("What is the total?")
         _ = await waitUntil { self.events.kinds().contains(.command) }
         brain.stopTask(.takeoverScroll)
         await ended(brain, .stopped)
         brain.continueTask()
         await ended(brain, .answered)
-        XCTAssertTrue(server.texts[1].contains("Your notes:\ntotal is 42"))
+        XCTAssertTrue(server.texts[2].contains("Your notes:\ntotal is 42"))
     }
 
     func testTheLogHoldsLengthsOnly() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("answer-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: folder) }
         let log = try LiveRunLog(folder: folder)
-        let brain = start(["note secreto\nscroll 20 20 down", "answer secreto\nsecreto"], log: log)
+        let brain = start(["scroll 20 20 down\nnote secreto", "answer secreto\nsecreto"], log: log)
         brain.submit("Resume")
         await ended(brain, .answered)
         let text = try String(contentsOfFile: log.path, encoding: .utf8)
