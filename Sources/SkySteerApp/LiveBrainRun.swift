@@ -209,13 +209,17 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
         stopVoice()
         let request = voiceRequest, hold = hold
-        hold?.handsFreeStarts(request)
-        // The old microphone is closed before the new one opens, and before anything said counts again.
+        // Every older microphone is closed before the new one opens, and before anything said counts again.
+        await hold?.handOver(to: request)
         await closing?.value
         guard request == voiceRequest, !closed else { throw CancellationError() }
         bridge.setHearing(true)
-        let input = makeVoice(bridge, apiKey) { status in
-            if status == .off || status == .failed { hold?.handsFreeEnded(request) }
+        let input = makeVoice(bridge, apiKey) { [weak self] status in
+            if status == .failed {
+                hold?.handsFreeEnded(request)
+                // It is over, so a later start or close must not take it for a microphone in the middle of a sentence.
+                DispatchQueue.main.async { MainActor.assumeIsolated { if self?.voiceRequest == request { self?.voice = nil } } }
+            }
             onStatus(status)
         }
         voice = input
@@ -223,7 +227,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             if voice === input { closeVoice() }
             throw error
         }
-        guard voice === input else {
+        guard request == voiceRequest else {
             // Closed while it was opening; the close may have come before there was anything to close.
             await input.abort()
             throw CancellationError()
@@ -240,15 +244,16 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     /// Nothing said counts from here on; the microphone itself closes right after.
     private func closeVoice() {
+        let request = voiceRequest, hold = hold
         voiceRequest += 1
         bridge.setHearing(false)
-        hold?.handsFreeEnded()
-        guard let input = voice else { return }
+        guard let input = voice else { return hold?.handsFreeEnded(request) ?? () }
         voice = nil
         let earlier = closing
         closing = Task {
             await earlier?.value
             await input.abort()
+            hold?.handsFreeEnded(request)
         }
     }
 

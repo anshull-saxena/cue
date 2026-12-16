@@ -22,7 +22,8 @@ final class HoldToTalk: @unchecked Sendable {
     private let mayListen: @Sendable () -> Bool
     private let log: LiveRunLog?
     private let notify: @Sendable (TalkKeyEvent) -> Void
-    private let gestures = AsyncStream<(TalkGesture, Double, Int?)>.makeStream()
+    private enum Work { case gesture(TalkGesture, at: Double, ticket: Int?), handOver(CheckedContinuation<Void, Never>) }
+    private let queue = AsyncStream<Work>.makeStream()
     private let lock = NSLock()
     /// The request that turned hands-free on. Its microphone hears everything, so the key opens no second one.
     private var handsFree: Int?
@@ -31,12 +32,19 @@ final class HoldToTalk: @unchecked Sendable {
     init(input: VoiceInput, speech: HeldSpeech, mayListen: @escaping @Sendable () -> Bool, log: LiveRunLog?,
          notify: @escaping @Sendable (TalkKeyEvent) -> Void) {
         (self.input, self.speech, self.mayListen, self.log, self.notify) = (input, speech, mayListen, log, notify)
-        let stream = gestures.stream
+        let stream = queue.stream
         worker = Task.detached { [weak self] in
             var isOpen = false
-            for await (gesture, at, ticket) in stream {
-                guard let self else { return }
-                isOpen = await self.handle(gesture, at: at, ticket: ticket, isOpen: isOpen)
+            for await work in stream {
+                switch work {
+                case .gesture(let gesture, let at, let ticket):
+                    guard let self else { return }
+                    isOpen = await self.handle(gesture, at: at, ticket: ticket, isOpen: isOpen)
+                case .handOver(let done):
+                    await input.retire()
+                    isOpen = false
+                    done.resume()
+                }
             }
         }
     }
@@ -45,14 +53,20 @@ final class HoldToTalk: @unchecked Sendable {
     /// and the connection take. Whether the microphone is allowed is looked up later, as that can wait for macOS.
     func take(_ gesture: TalkGesture) {
         let ticket = gesture == .pressed && !isHandsFree ? speech.hold() : nil
-        gestures.continuation.yield((gesture, nowMs(), ticket))
+        queue.continuation.yield(.gesture(gesture, at: nowMs(), ticket: ticket))
     }
 
-    func handsFreeStarts(_ request: Int) { lock.withLock { handsFree = request } }
-    /// Without a request, whichever it is.
-    func handsFreeEnded(_ request: Int? = nil) {
-        lock.withLock { if request == nil || request == handsFree { handsFree = nil } }
+    /// From here on the key opens nothing. Returns once the microphone it had is closed, in order with every press
+    /// before. A sentence let go of is still delivered.
+    func handOver(to request: Int) async {
+        lock.withLock { handsFree = request }
+        await withCheckedContinuation { done in
+            if case .enqueued = queue.continuation.yield(.handOver(done)) { return }
+            done.resume()
+        }
     }
+    /// Its microphone is closed.
+    func handsFreeEnded(_ request: Int) { lock.withLock { if request == handsFree { handsFree = nil } } }
     private var isHandsFree: Bool { lock.withLock { handsFree != nil } }
 
     /// Returns whether the microphone is open for the key.
@@ -94,8 +108,9 @@ final class HoldToTalk: @unchecked Sendable {
     }
 
     func close() async {
-        gestures.continuation.finish()
-        worker?.cancel()
+        // Presses still waiting open nothing.
+        lock.withLock { handsFree = .max }
+        queue.continuation.finish()
         await worker?.value
         await input.abort()
     }

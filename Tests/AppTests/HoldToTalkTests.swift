@@ -174,6 +174,55 @@ import SkySteerCore
         XCTAssertEqual(desk.mostOpen, 1)
     }
 
+    /// The sentence is let go of and its last word still coming in. It counts once, and there is only ever one microphone.
+    func testHandsFreeWaitsForTheLastWordOfAHeldSentence() async throws {
+        model.script = [["done"]]
+        await say()
+        try await run.startVoice(apiKey: "k") { _ in }
+        XCTAssertEqual([desk.mostOpen, desk.open, desk.commits, desk.sockets.count], [1, 1, 1, 2])
+        XCTAssertFalse(desk.sockets[0].isClosed)
+        desk.final("a", "Open the report", on: 0)
+        await until { self.model.calls == 1 && self.desk.sockets[0].isClosed }
+        XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
+        XCTAssertEqual(desk.open, 1, "the old connection leaves the new microphone alone")
+    }
+
+    func testHandsFreeTakesOverFromAPressAndClosesItsIdleConnection() async throws {
+        for pressed in [false, true] {
+            try? await tearDown()
+            try? await setUp()
+            bridge.talk(.pressed)
+            await until { self.desk.open == 1 }
+            if !pressed { bridge.talk(.tapped) }
+            let start = Task { try await run.startVoice(apiKey: "k") { _ in } }
+            await Task.yield()
+            // While it opens, the key opens nothing either.
+            bridge.talk(.pressed)
+            bridge.talk(.released)
+            try await start.value
+            XCTAssertEqual([desk.mostOpen, desk.open, desk.sockets.count], [1, 1, 2], "pressed: \(pressed)")
+            XCTAssertTrue(desk.sockets[0].isClosed)
+            XCTAssertFalse(brain.gate.isSpeaking)
+        }
+    }
+
+    func testHandsFreeOnceMoreAfterAFailureKeepsAHeldSentence() async throws {
+        let failed = Flag(false)
+        try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }
+        desk.sockets[0].drop()
+        await until { failed.isOn }
+        model.script = [["wait 3000"], ["done"]]
+        await startTask()
+        await say()
+        await until { self.desk.commits == 1 && self.brain.isAwaitingSpeech }
+        try await run.startVoice(apiKey: "k") { _ in }
+        desk.final("a", "No, the folder", on: 1)
+        await until { self.model.calls == 2 }
+        XCTAssertTrue(model.lastInput.contains("New words from the user: No, the folder"))
+        XCTAssertFalse(events.kinds.contains(.stopped))
+        XCTAssertEqual(desk.mostOpen, 1)
+    }
+
     func testHandsFreeThatFailedGivesTheKeyBack() async throws {
         let failed = Flag(false)
         try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }
@@ -320,9 +369,10 @@ private final class Desk: @unchecked Sendable {
     }
     /// 50 ms of sound for every open microphone.
     func feed() { lock.withLock { inputs.values.forEach { $0.yield(Data(repeating: 20, count: 2400)) } } }
-    func final(_ id: String, _ text: String) {
-        sockets.last?.push(#"{"type":"input_audio_buffer.committed","item_id":"\#(id)"}"#)
-        sockets.last?.push(#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"\#(id)","transcript":"\#(text)"}"#)
+    func final(_ id: String, _ text: String, on index: Int? = nil) {
+        let socket = index.map { sockets[$0] } ?? sockets.last
+        socket?.push(#"{"type":"input_audio_buffer.committed","item_id":"\#(id)"}"#)
+        socket?.push(#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"\#(id)","transcript":"\#(text)"}"#)
     }
 }
 
@@ -339,13 +389,17 @@ private final class DeskMicrophone: AudioSource, @unchecked Sendable {
 
 private final class DeskSocket: TranscriptionSocket, @unchecked Sendable {
     private let inner = ScriptedSocket(), lock = NSLock()
-    private var count = 0
+    private var count = 0, closed = false
     var commits: Int { lock.withLock { count } }
+    var isClosed: Bool { lock.withLock { closed } }
     func push(_ text: String) { inner.push(text) }
     func drop() { inner.drop() }
     func send(_ text: String) async throws { if text.contains("input_audio_buffer.commit") { lock.withLock { count += 1 } } }
     func receive() async throws -> String { try await inner.receive() }
-    func close() { inner.close() }
+    func close() {
+        lock.withLock { closed = true }
+        inner.close()
+    }
 }
 
 private final class KeyEvents: @unchecked Sendable {

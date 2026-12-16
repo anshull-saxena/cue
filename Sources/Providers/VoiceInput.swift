@@ -99,6 +99,10 @@ public final class VoiceInput: Sendable {
     /// The key was only tapped or belonged to a shortcut. Nothing of this press is submitted.
     public func cancelSpeaking() async { await controller.cancelSpeaking() }
 
+    /// Push to talk gives the microphone up, and it is closed when this returns. What was let go of is still delivered;
+    /// the connection closes after that, or now.
+    public func retire() async { await controller.retire() }
+
     /// Closes at once. Anything that arrives afterwards is discarded.
     public func abort() async { await controller.abort() }
 
@@ -159,6 +163,12 @@ actor VoiceController {
         await engine?.cancelTalking()
     }
 
+    func retire() async {
+        guard let engine else { return }
+        while await engine.isCatchingTheLastWord { try? await Task.sleep(nanoseconds: 10_000_000) }
+        await engine.retire()
+    }
+
     func abort() async {
         await engine?.abort()
         engine = nil
@@ -211,7 +221,7 @@ actor VoiceEngine {
     private var startedAt: TimeInterval = 0
     private var lastAccepted = false
     /// Counts the times the microphone was opened. Sound of an earlier time is late.
-    private var microphone = 0
+    private var microphone = 0, isMicrophoneOpen = false
     private var listener: Task<Void, Never>?
     /// Push to talk: when the key went down, and the sound since then while it may still be only a tap.
     private var pressedAt: TimeInterval = 0, withheld: [Data]?
@@ -280,6 +290,7 @@ actor VoiceEngine {
 
     private func openMicrophone() throws {
         let stream = try audio.start()
+        isMicrophoneOpen = true
         microphone += 1
         let id = microphone
         listener = Task { [weak self] in
@@ -292,6 +303,9 @@ actor VoiceEngine {
     private func closeMicrophone() {
         microphone += 1
         listener = nil
+        // A newer connection may be using it by now.
+        guard isMicrophoneOpen else { return }
+        isMicrophoneOpen = false
         audio.stop()
     }
 
@@ -324,7 +338,7 @@ actor VoiceEngine {
     /// False when this connection cannot take another sentence.
     @discardableResult
     func beginTalking() throws -> Bool {
-        guard !continuous, !isOver else { return false }
+        guard !continuous, !isOver, !isEnding else { return false }
         // Pressed again before the last piece of the sentence before was in.
         if releasedAt != nil { endTalking() }
         guard !isOver else { return false }
@@ -345,6 +359,15 @@ actor VoiceEngine {
         closeMicrophone()
         withheld = nil
         dropOpen()
+        drain()
+    }
+
+    var isCatchingTheLastWord: Bool { !isOver && releasedAt != nil }
+
+    func retire() {
+        guard !continuous, !isOver else { return }
+        cancelTalking()
+        isEnding = true
         drain()
     }
 
