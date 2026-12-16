@@ -83,7 +83,7 @@ The task, the microphone and the session end separately:
 
 SkySteer can edit files, send messages and delete things, and does not ask first. Pausing cannot undo an action already sent to macOS. Stay nearby.
 
-SkySteer blocks recognized password fields, certain apps such as terminals and password managers, and restricted shortcuts. It refuses a click or text when it cannot read what is at the target or which field has the keyboard, so apps without Accessibility support may not work. Misleading instructions on screen, a misheard word, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
+SkySteer blocks recognized password fields, certain apps such as terminals and password managers, and the log out and lock screen shortcuts. It refuses a click or text when it cannot read what is at the target or which field has the keyboard, so apps without Accessibility support may not work. Misleading instructions on screen, a misheard word, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
 
 <details>
 <summary>How pre-click target checks work (illustrated)</summary>

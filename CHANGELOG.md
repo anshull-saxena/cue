@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- The list of allowed keyboard shortcuts. The model can press any key chord it can name; only log out (`cmd+shift+q`, `cmd+opt+shift+q`) and lock screen (`ctrl+cmd+q`) are refused.
 - Rehearsal, ghost-cursor previews and approval prompts. Execute is the only way to run a task and does not ask before each step. Task History still reads older logs.
 
 ### Changed

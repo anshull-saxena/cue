@@ -10,18 +10,14 @@ public enum SafetyPolicy {
         "com.apple.shortcuts", "com.apple.security.authorizationhost", "com.lastpass.lastpassmacdesktop",
     ]
 
-    private static let allowedChords: Set<String> = [
-        "cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+shift+z", "cmd+f", "cmd+s", "cmd+l",
-        "cmd+q", "cmd+w", "cmd+delete", "cmd+shift+delete", "cmd+opt+delete", "cmd+shift+d",
-        "shift+tab", "cmd+left", "cmd+right", "cmd+up", "cmd+down", "opt+left", "opt+right",
-        "shift+left", "shift+right", "shift+up", "shift+down",
-    ]
+    /// Log out and lock screen end the session and leave the user unable to take over.
+    private static let blockedChords: Set<String> = ["cmd+shift+q", "cmd+shift+opt+q", "cmd+ctrl+q"]
 
     public static func isBlocked(app: String) -> Bool {
         blockedApps.contains(app.lowercased())
     }
 
     public static func isBlocked(_ chord: KeyChord) -> Bool {
-        !chord.modifiers.isEmpty && !allowedChords.contains(chord.description)
+        blockedChords.contains(chord.description)
     }
 }

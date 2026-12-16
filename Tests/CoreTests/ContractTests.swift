@@ -36,8 +36,12 @@ final class ContractTests: XCTestCase {
             XCTAssertTrue(SafetyPolicy.isBlocked(app: app), app)
         }
         XCTAssertFalse(SafetyPolicy.isBlocked(app: "com.apple.TextEdit"))
-        for chord in ["cmd+shift+q", "cmd+ctrl+q", "opt+cmd+escape", "cmd+space", "ctrl+opt+r"] {
-            XCTAssertTrue(SafetyPolicy.isBlocked(try XCTUnwrap(KeyChord(chord))))
+        for chord in ["cmd+shift+q", "shift+cmd+q", "cmd+opt+shift+q", "opt+shift+cmd+q", "ctrl+cmd+q", "cmd+ctrl+q"] {
+            XCTAssertTrue(SafetyPolicy.isBlocked(try XCTUnwrap(KeyChord(chord))), chord)
+        }
+        for chord in ["cmd+t", "cmd+n", "cmd+r", "cmd+tab", "cmd+space", "cmd+return", "shift+return",
+                      "cmd+shift+t", "ctrl+tab", "cmd+q", "cmd+opt+escape", "ctrl+opt+r", "return"] {
+            XCTAssertFalse(SafetyPolicy.isBlocked(try XCTUnwrap(KeyChord(chord))), chord)
         }
     }
 }

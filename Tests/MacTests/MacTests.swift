@@ -38,6 +38,13 @@ final class MacTests: XCTestCase {
         XCTAssertEqual(keys.map(\.type), [.keyDown, .keyUp])
         XCTAssertTrue(keys.allSatisfy { $0.flags.contains(.maskCommand) })
         XCTAssertThrowsError(try sink.build(.key(XCTUnwrap(KeyChord("cmd+shift+q")))))
+        XCTAssertThrowsError(try sink.build(.key(XCTUnwrap(KeyChord("ctrl+cmd+q")))))
+        for text in ["cmd+t", "cmd+n", "cmd+r", "cmd+tab", "cmd+space", "cmd+return", "shift+return", "cmd+shift+t", "ctrl+tab"] {
+            let built = try sink.build(.key(XCTUnwrap(KeyChord(text))))
+            XCTAssertEqual(built.map(\.type), [.keyDown, .keyUp], text)
+        }
+        let shiftReturn = try sink.build(.key(XCTUnwrap(KeyChord("shift+return"))))
+        XCTAssertTrue(shiftReturn.allSatisfy { $0.flags.contains(.maskShift) && !$0.flags.contains(.maskCommand) })
         XCTAssertThrowsError(try sink.build(.text("bad\ntext")))
         XCTAssertThrowsError(try sink.build(.text("123456789")))
         let text = "a\u{1F603}z"

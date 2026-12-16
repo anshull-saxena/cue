@@ -30,7 +30,7 @@ SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial ac
 ### Prompt Injection and Untrusted Screen Content
 
 - Vision models cannot reliably separate user instructions from text shown inside web pages, emails, documents, or chat messages.
-- Hardcoded checks block listed apps (terminals, script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and restricted key chords. Targets and fields that Accessibility cannot read are refused.
+- Hardcoded checks block listed apps (terminals, script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and the log out and lock screen shortcuts (`cmd+shift+q`, `cmd+opt+shift+q`, `ctrl+cmd+q`). Other key chords are sent as the model asks. Targets and fields that Accessibility cannot read are refused.
 - **There is no approval step.** Sending, deleting, buying, dragging and changing System Settings run directly once Execute is on. Nothing local recognizes risky actions.
 - Stopping a task by voice or text depends on transcription and on the model's understanding. Input is held locally from the start of speech, but use `Esc` or **Stop** when it must not depend on either.
 - **Known limits**: embedded terminals inside editors are not detected by bundle ID; a short time-of-check-to-time-of-use (TOCTOU) gap exists between final pre-click verification and macOS delivering the synthetic `CGEvent`.
