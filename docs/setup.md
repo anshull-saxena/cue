@@ -53,7 +53,7 @@ Turning one of the first three off ends Execute. Turning it on again does not st
 
 ## Check Model and Gatekeeper
 
-`Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch SkySteer another way and it inherits that variable, SkySteer can use it when the key field is empty. **Forget Key** ends the session and clears the pasted key. To remove an inherited key, quit and reopen the app without that variable.
+`Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch SkySteer another way and it inherits that variable, SkySteer can use it when the key field is empty. **Forget Key** ends the session, clears the pasted key and removes it from the Keychain, where SkySteer saves a key once it passes **Check Model**. To remove an inherited key, quit and reopen the app without that variable.
 
 - **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app. If your account does not have access to the default model, expand **Model: gpt-6.1-terra** in **Connect OpenAI** and enter another image-capable OpenAI model.
 - **macOS blocks a copied app:** Build from a checkout you trust on your own Mac instead of copying an unsigned or ad-hoc bundle from elsewhere. Keep Gatekeeper enabled.

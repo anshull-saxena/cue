@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Opt-in **Record Sessions for Review** menu-bar switch (off at every launch, with a **REC** badge on the capsule and **Show Recordings in Finder**) that saves local-only session recordings (`events.jsonl`, `meta.json`, and uploaded request JPEGs) under `~/Library/Logs/SkySteer/recordings/`, and packaged build revision stamping (`SkySteerRevision`) recorded in trace `session_started` events and recording metadata.
 - Task notes: the model can `note` what a screen shows and keep it for the rest of the task, up to 6,000 characters, then rewrite them shorter. Notes survive new words, pauses and Continue, and are cleared when a new task starts or you stop. They stay in memory and never reach the task log; only a recording you turn on saves them. A task that keeps writing notes may take up to 80 turns instead of 30.
 - **Answer** bubble: the model can end a task with a reply, such as the summary of a page, shown as a frosted-glass card next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll; right-click copies. A close button appears over its corner on hover, and it also closes with the next task or the end of the session. The capsule shows the start of it and **Show Answer** reopens it.
+- A pasted key that passes **Check Model** is saved in the Keychain and filled in again at the next launch, so restarting SkySteer no longer asks for it. **Forget Key** removes it.
 
 ### Removed
 

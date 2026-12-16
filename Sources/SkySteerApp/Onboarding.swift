@@ -12,7 +12,7 @@ struct ConnectView: View {
         VStack(spacing: 0) {
             header
             Form {
-                // First, because macOS may want SkySteer reopened, which clears a pasted key.
+                // First, because macOS may want SkySteer reopened, which clears a pasted key not yet checked.
                 Section {
                     title("Mac access", mark(1))
                     ForEach(Permission.required) { row($0) }
@@ -23,7 +23,7 @@ struct ConnectView: View {
                         Spacer()
                         if !model.draft.key.isEmpty { Button("Forget Key", action: model.forgetKey).controlSize(.small) }
                     }
-                    SecureField("API key", text: $model.draft.key, prompt: Text("Kept in memory until you quit"))
+                    SecureField("API key", text: $model.draft.key, prompt: Text("Saved in your Keychain once checked"))
                         .textFieldStyle(.roundedBorder)
                         .focused($keyFocused)
                     if usesEnvironmentKey {
