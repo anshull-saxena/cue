@@ -140,7 +140,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     typealias MakeVoice = @MainActor (any SpeechTarget, String, @escaping @Sendable (VoiceStatus) -> Void) -> VoiceInput
 
     static func make(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(),
-                     callbacks: LiveCallbacks) async throws -> LiveBrainRun {
+                     talkKey: TalkKeySetting = TalkKeySetting(), callbacks: LiveCallbacks) async throws -> LiveBrainRun {
         guard let key = config.apiKey, !key.isEmpty else { throw Rejection.unavailable }
         let gate = LiveGate()
         let screen = Self.screen(closing: gate, onFailure: callbacks.onCaptureStopped)
@@ -159,7 +159,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
         // No real input until the takeover monitor is listening and has seen the user.
         let takeover = Takeover()
-        do { try takeover.start(target: bridge, sink: sink) } catch {
+        do { try takeover.start(target: bridge, sink: sink, talkKey: talkKey) } catch {
             await screen.stop()
             throw error
         }
