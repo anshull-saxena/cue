@@ -76,6 +76,78 @@ final class MacTests: XCTestCase {
         for type in [CGEventType.leftMouseDown, .leftMouseDragged, .scrollWheel] { XCTAssertNil(reason(type)) }
     }
 
+    // MARK: Talk key
+
+    private let rightCommand = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
+
+    private func take(_ key: inout TalkKeyDetector, _ type: CGEventType, code: Int64 = TalkKey.keyCode,
+                      flags: CGEventFlags = [], at now: Double) -> TalkGesture? {
+        // An event without a type keeps no key code.
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!
+        event.type = type
+        event.flags = flags
+        XCTAssertTrue(type != .flagsChanged || TakeoverDetector.reason(type: type, event: event, marker: 55) == nil)
+        return key.take(type, event, now: now)
+    }
+
+    func testTheTalkKeyTellsAHoldFromATapAndTwoTaps() {
+        var key = TalkKeyDetector()
+        func press(_ from: Double, _ to: Double) -> [TalkGesture?] {
+            [take(&key, .flagsChanged, flags: rightCommand, at: from), take(&key, .flagsChanged, at: to)]
+        }
+        XCTAssertEqual(press(1, 1.25), [.pressed, .released])
+        XCTAssertEqual(press(2, 2.1), [.pressed, .tapped])
+        XCTAssertEqual(press(2.3, 2.4), [.pressed, .doubleTapped])
+        XCTAssertEqual(press(2.5, 2.6), [.pressed, .tapped], "a third tap starts over")
+        XCTAssertEqual(press(3, 3.1), [.pressed, .tapped], "too late for a second one")
+        XCTAssertEqual(press(3.2, 4), [.pressed, .released], "a hold right after a tap is a hold")
+        XCTAssertEqual(press(4.1, 4.2), [.pressed, .tapped], "and no first tap")
+    }
+
+    func testAShortcutWithTheTalkKeyCancelsIt() {
+        for type in [CGEventType.keyDown, .leftMouseDown, .rightMouseDown] {
+            var key = TalkKeyDetector()
+            XCTAssertEqual(take(&key, .flagsChanged, flags: rightCommand, at: 1), .pressed)
+            XCTAssertEqual(take(&key, type, code: 8, flags: rightCommand, at: 1.1), .cancelled)
+            XCTAssertNil(take(&key, type, code: 9, flags: rightCommand, at: 1.2))
+            XCTAssertNil(take(&key, .flagsChanged, at: 1.3), "its release says nothing more")
+            XCTAssertEqual(take(&key, .flagsChanged, flags: rightCommand, at: 1.4), .pressed)
+            XCTAssertEqual(take(&key, .flagsChanged, at: 1.5), .tapped, "the shortcut was no first tap")
+        }
+        // Scrolling and moving are no shortcuts.
+        var key = TalkKeyDetector()
+        _ = take(&key, .flagsChanged, flags: rightCommand, at: 1)
+        XCTAssertNil(take(&key, .scrollWheel, flags: rightCommand, at: 1.1))
+        XCTAssertNil(take(&key, .mouseMoved, flags: rightCommand, at: 1.1))
+        XCTAssertEqual(take(&key, .flagsChanged, at: 1.5), .released)
+    }
+
+    func testTheTalkKeyWithOtherModifiersIsAShortcut() {
+        var key = TalkKeyDetector()
+        let shift = CGEventFlags(rawValue: rightCommand.rawValue | CGEventFlags.maskShift.rawValue)
+        XCTAssertNil(take(&key, .flagsChanged, flags: shift, at: 1))
+        XCTAssertNil(take(&key, .flagsChanged, at: 1.5))
+        XCTAssertEqual(take(&key, .flagsChanged, flags: rightCommand, at: 2), .pressed)
+        XCTAssertEqual(take(&key, .flagsChanged, code: 56, flags: shift, at: 2.1), .cancelled)
+        // Left Command, alone and together with the right one.
+        let left = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x8)
+        XCTAssertNil(take(&key, .flagsChanged, code: 55, flags: left, at: 3))
+        XCTAssertNil(take(&key, .flagsChanged, flags: CGEventFlags(rawValue: left.rawValue | 0x10), at: 3.1))
+        XCTAssertNil(take(&key, .flagsChanged, flags: left, at: 3.5))
+    }
+
+    func testATalkKeyWhoseReleaseWasLostIsLetGoOfAfterTwoLooks() {
+        var key = TalkKeyDetector()
+        XCTAssertNil(key.check { false })
+        _ = take(&key, .flagsChanged, flags: rightCommand, at: 1)
+        XCTAssertNil(key.check { true })
+        XCTAssertNil(key.check { false }, "the release may be on its way")
+        XCTAssertNil(key.check { true })
+        XCTAssertNil(key.check { false })
+        XCTAssertEqual(key.check { false }, .cancelled)
+        XCTAssertNil(key.check { false })
+    }
+
     func testEverythingTheSinkSendsCarriesItsMark() throws {
         let sink = EventSink(), point = CGPoint(x: 4, y: 5)
         let actions: [InputAction] = [.move(point), .click(point, count: 1), .scroll(point, lines: 2), .text("héllo"), .key(KeyChord("return")!)]
