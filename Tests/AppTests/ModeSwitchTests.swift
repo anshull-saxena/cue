@@ -56,6 +56,7 @@ import SkySteerCore
             XCTAssertEqual(model.hud.phase, reason.isPause ? .paused : .stopped)
             XCTAssertEqual(model.hud.detail, reason.userText)
             XCTAssertEqual(model.canContinue, reason.isPause)
+            XCTAssertEqual(model.canStop, reason.isPause)
             XCTAssertTrue(model.talking)
         }
         model.receive(LabEvent(.instruction, run: 50, note: "Submit the form"), generation: model.generation)

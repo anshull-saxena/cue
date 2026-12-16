@@ -223,7 +223,7 @@ struct HUDView: View {
                 Label("Stop", systemImage: "stop.fill")
             }
             .buttonStyle(CapsuleButtonStyle(tint: .red))
-            .disabled(!model.hud.isActive)
+            .disabled(!model.canStop)
             .accessibilityHint("Stops the current task now.")
         }
     }

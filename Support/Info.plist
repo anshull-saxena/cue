@@ -33,11 +33,11 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>SkySteer listens only while Talk is on. Your speech is sent to api.openai.com to be transcribed into a task. Typing a task works without the microphone.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>SkySteer looks at your main display so the model you connect can find what to click. Screenshots go only to api.openai.com and only while a task runs, in Rehearsal as well as Execute.</string>
+	<string>SkySteer looks at your main display so the model you connect can find what to click. Screenshots go only to api.openai.com and only while a task runs.</string>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>SkySteer uses Accessibility only in Execute mode, to send the clicks and keys you asked for and to check targets such as password fields before acting. Rehearsal sends no input.</string>
+	<string>SkySteer uses Accessibility to send the clicks and keys for your tasks and to check targets such as password fields before acting.</string>
 	<key>NSInputMonitoringUsageDescription</key>
-	<string>In Execute mode only, SkySteer monitors your mouse and keyboard so that pressing Esc, clicking, dragging or scrolling pauses the task. Moving the mouse does not pause it. SkySteer never records what you type.</string>
+	<string>SkySteer monitors your mouse and keyboard so that pressing Esc, typing, clicking, dragging or scrolling pauses the task. Moving the mouse does not pause it. SkySteer never records what you type.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

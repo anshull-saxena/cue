@@ -1,14 +1,10 @@
 # SkySteer
 
-**Tell your Mac what to do, by voice or text.** SkySteer is a native Swift menu-bar app. Preview the next click with a ghost cursor, or let it click and type while you watch.
+**Tell your Mac what to do, by voice or text.** SkySteer is a native Swift menu-bar app that clicks, types and drags on your Mac while you watch, and lets go the moment you take over.
 
 Built by the VoiceCursor team as an independent open-source project, not affiliated with OpenAI.
 
-[Quickstart](#quickstart) · [Voice and controls](#execute-voice-and-takeover) · [Cost and privacy](#cost-and-privacy) · [Setup help](docs/setup.md) · [Architecture](docs/architecture.md)
-
-![Illustration of SkySteer previewing Click File in the menu bar over TextEdit with a ghost cursor while the File menu stays closed.](docs/assets/rehearsal-preview.gif)
-
-*Rehearsal illustrated with offscreen app components.* Type `Click File in the menu bar.` and SkySteer previews the step with a ghost cursor over **File** without opening the menu.
+[Quickstart](#quickstart) · [Voice and controls](#voice-and-control) · [Cost and privacy](#cost-and-privacy) · [Setup help](docs/setup.md) · [Architecture](docs/architecture.md)
 
 ## Quickstart
 
@@ -24,18 +20,17 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 
 `CODESIGN_IDENTITY=-` uses ad-hoc signing so the build does not pick up an existing signing certificate from your keychain. The script builds, signs, verifies, and opens `dist/try/SkySteer.app` with `OPENAI_API_KEY` cleared from the launch environment. Look for the cursor icon in the menu bar. If SkySteer is already running, choose **Quit SkySteer** first. To keep permissions across rebuilds with a personal local certificate, see [Setup and troubleshooting](docs/setup.md#keeping-permissions-across-rebuilds).
 
-### First rehearsal in TextEdit
+### First task in TextEdit
 
-**Rehearsal** previews one step without clicking or typing and uses Screen Recording only. In both modes, each planning turn sends a screenshot of your main display to OpenAI, so hide private windows and notifications first.
+**Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
 
-1. In **Connect OpenAI**, choose **Allow…** next to **Screen Recording** before pasting your key. macOS may ask to quit and reopen SkySteer, which clears any pasted key.
-2. Paste your key, choose **Check Model**, and wait for **Can see and point**. Choose **Start Rehearsal**.
-3. Bring a blank TextEdit document to the front on your main display. In the floating capsule, check for **REHEARSAL** and choose **Type a Task**.
-4. Enter `Click File in the menu bar.` and press **Send**.
+1. In **Connect OpenAI**, choose **Allow…** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key.
+2. Paste your key, choose **Check Model**, and wait for **Can see and point**.
+3. Read what Execute does and choose **Start Execute**. The floating capsule shows **EXECUTE**. Move the mouse or press a key once, so SkySteer knows it can notice you.
+4. Bring a blank TextEdit document to the front on your main display and choose **Type a Task**.
+5. Enter `Type hello in the document.` and press **Send**.
 
-**Look for the ghost cursor near File.** The capsule shows **Preview** and the menu stays closed.
-
-Choose **Settings… → End Session** to stop screen capture, or **Quit SkySteer** to exit. **Stop** interrupts a task while keeping the session open.
+Choose **End Session** to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again.
 
 <details>
 <summary>Build with an AI coding agent (build only, no launch or key access)</summary>
@@ -49,41 +44,46 @@ SkySteer is running, or the output would replace an existing app.
 Build only with:
   unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI
   CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli --out "$PWD/dist/try"
-Report the verified app path and explain how I can open it and try
-Rehearsal. Do not launch anything, request or read keys, grant
-permissions, change security settings, or enable Execute.
+Report the verified app path and explain how I can open it. Do not
+launch anything, request or read keys, grant permissions, change
+security settings, or start Execute.
 ```
 
 </details>
 
-## Execute, voice, and takeover
+## Voice and control
 
-**To speak a task**, choose **Talk** in the menu bar or click the microphone button in the capsule, then allow microphone access. SkySteer streams audio to OpenAI Realtime transcription, which is currently English-only. It can keep listening across tasks until you choose **Stop Talking**, click the microphone button again, press **Stop**, or end the session. Typing works without microphone access.
+**To speak a task**, choose **Talk** in the menu bar or the microphone button in the capsule, then allow microphone access. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. SkySteer may start planning while you speak, but sends nothing to your Mac before your sentence is complete.
 
-**To let SkySteer click and type**, start with a disposable document. Choose **Execute… → Turn On Execute**. Grant **Accessibility** and **Input Monitoring** one at a time, reopening **Execute…** after each. Once the badge switches to **EXECUTE**, move the mouse or press a key once so SkySteer can detect manual input.
+The task, the microphone and the session end separately:
 
-| To do this | Use this control |
+| To do this | Use this |
 | --- | --- |
-| Pause an Execute task | Press **Esc**, click, drag, or scroll. Moving the mouse alone won’t pause it. |
-| Respond to an approval prompt | Choose **Allow Once** (`⌘Return`) or **Deny** (`Esc`). Plain `Return` never approves, and unanswered prompts expire after 30 s. Press **Esc** twice within 0.6 s to take over. |
-| Retry a paused task | **Resume** resubmits the instruction and may repeat earlier steps. |
-| Return to previews | Choose **Back to Rehearsal**. |
+| Take over | Press **Esc**, or type, click, drag or scroll in any app. Input stops at once and the task pauses with what it has done. Moving the mouse alone does not pause it. |
+| Go on after taking over | **Continue**. SkySteer looks at the screen as it is now and does not repeat what it already sent. |
+| Add to or correct a task | **Add to Task** pauses it while you type. With **Talk** on, just say it. |
+| Stop a task by button | **Stop**. The task is over, the microphone and session stay. |
+| Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
+| Turn the microphone off | The microphone button or **Stop Talking**. It is never turned on again by itself. |
+| Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, open **Model** and set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
+
+**Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the capsule says **No Action Taken**, **Sent · Not Verified**, **Question for You** or why the task failed. The final look only looks: it never sends input.
 
 ## Cost and privacy
 
 - **Direct to OpenAI.** SkySteer has no backend, account, or remote telemetry. Requests go directly to `api.openai.com` with HTTP redirects refused.
-- **Screen and text.** While a session is open, SkySteer captures your main display locally so it can check targets before acting. In both Rehearsal and Execute, each planning turn sends OpenAI one high-detail screenshot of your main display, your instruction, and recent context with `store` set to false. Even in Rehearsal, a task can take more than one planning turn if a check rejects a step.
+- **Screen and text.** While a session is open, SkySteer captures your main display locally so it can check targets before acting. Each planning turn sends OpenAI one high-detail screenshot of your main display, your instruction, what was done so far, and the identifier of the app in front, with `store` set to false. The model can also ask for one part of that screen in full resolution and for the names of running apps.
 - **Model checks and warm-ups.** **Check Model** sends a synthetic test image rather than your screen. Passing the check, opening the task field, or turning on **Talk** may also send a throttled warm-up request with a synthetic image at most once every 20 seconds per model. These requests can incur OpenAI charges before your first task.
 - **Audio.** Only **Talk** uses the microphone and streams audio to OpenAI Realtime transcription, which OpenAI bills separately. Typed tasks need no microphone permission.
-- **API key.** A pasted key stays in memory until you choose **Forget Key** or quit, and is never written to disk or Keychain. Changing the key or model ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
+- **API key.** A pasted key stays in memory until you choose **Forget Key** or quit, and is never written to disk or Keychain. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
 - **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay on your Mac in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, and fixed reason codes without screenshots, audio, task text, or keys.
 
 ## Safety and limits
 
-Execute can edit files and send messages. Pausing cannot undo an action already sent to macOS. Stay nearby and review each approval request.
+SkySteer can edit files, send messages and delete things, and does not ask first. Pausing cannot undo an action already sent to macOS. Stay nearby.
 
-SkySteer blocks recognized password fields, certain apps such as terminals and password managers, and restricted shortcuts. When it detects a risky action such as clicking **Delete**, **Send**, **Buy**, **Pay**, dragging, or clicking System Settings, it may ask for **Allow Once** or **Deny** approval. Missing or non-English labels, misleading instructions on screen, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
+SkySteer blocks recognized password fields, certain apps such as terminals and password managers, and restricted shortcuts. It refuses a click or text when it cannot read what is at the target or which field has the keyboard, so apps without Accessibility support may not work. Misleading instructions on screen, a misheard word, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
 
 <details>
 <summary>How pre-click target checks work (illustrated)</summary>

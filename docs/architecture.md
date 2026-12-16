@@ -16,10 +16,9 @@ flowchart TD
     L --> G["Check target and local policy"]
     F -->|latest pixels| G
     G -->|rejected| C
-    G -->|Rehearsal| H["Ghost preview"]
-    G -->|Execute| A["Request approval when required"]
-    A -->|permitted| B["Check task is still active"]
-    S["Stop or takeover"] -->|cancel| B
+    G -->|passed| W["Wait for the end of a spoken sentence, check again"]
+    W --> B["Check task is still active"]
+    S["Stop, takeover or new words"] -->|cancel| B
     B -->|active| E["macOS input"]
     E --> M
 ```
@@ -29,14 +28,31 @@ flowchart TD
 - `LiveBrain` reads complete action lines as they stream from the OpenAI Responses API. Turns within one task share a WebSocket and send only what is new, falling back to HTTPS when the WebSocket path is unavailable.
 - SkySteer can begin checking one parsed action against the latest local ScreenCaptureKit frame while the model is still streaming the next line.
 - Before clicking, SkySteer compares the window at the target coordinates and the pixels around the proposed click with what the model saw. If the window changed or enough pixels differ, it drops the click and the rest of that response so the next turn can re-read the screen.
-- Stop, mode switches, takeover, and new tasks invalidate pending input, including late callbacks and canceled approvals.
+- A target or focused field that Accessibility cannot read is refused. Nobody is asked to approve it.
+- Stop, takeover, speech, new words, and the end of a session advance the ticket of `LiveGate`, which voids every older post, including late callbacks, and releases a held mouse button.
+
+### Words and meaning
+
+- `gpt-live-transcribe` only transcribes, with automatic language detection. Nothing in the app looks for stop words or judges a language.
+- The task model decides what words mean. `cancel_current_task` ends the work, is bound to the newest words, and is ignored when anything newer has happened. Clicking a Cancel button is ordinary work.
+- Local control needs no model: the start of speech holds input at once, and Esc, Stop and input in another app end or pause a task.
+- A plan may start on a steady partial transcript. Input waits for the final one. Lost or empty transcripts pause the task instead of letting old input go on.
+
+### Interruptions and results
+
+- `Ledger` lists each command with its own number, the words it was for and the picture it was planned on, and whether it is queued, sent, partly sent, refused, cancelled or verified. `sent` only means that macOS took the input.
+- A pause keeps the ledger. **Continue** makes a new request from a new picture with that list; the instruction is not submitted again and old commands are gone.
+- A `done` that comes with unseen input is checked once more on a newer picture, or against the very field the text was typed into. During that check no input is sent. A stalled capture or an unclear picture ends as not verified.
+- The context holds the instructions, the ledger and recent steps, the app in front and the role of the focused element, and the newest picture. Long tasks are summarized. No Accessibility tree is sent.
+- `inspect` adds a region cut from the original capture, because the model's overview has a long edge of 1280 pixels.
+- `Steering.swift` is an experiment with `response.steer`, tested offline only. It is off and nothing in the app uses it.
 
 ## Package layout
 
 | Target | Responsibility |
 | --- | --- |
-| `Sources/SkySteerApp` | Setup (`Connect OpenAI`), menu bar, Rehearsal/Execute mode switching, ghost previews, approval panel, and Task History UI. |
-| `Sources/LiveBrain` | OpenAI Responses requests, WebSocket and HTTPS fallback, connection warm-up, action-line parser, pre-click screen/window/pixel target checks, Accessibility password-field and secure-input checks, high-risk approval triggers, and input gate. |
+| `Sources/SkySteerApp` | Setup (`Connect OpenAI`), menu bar, explicit start of Execute, floating capsule, and Task History UI. |
+| `Sources/LiveBrain` | OpenAI Responses requests, WebSocket and HTTPS fallback, connection warm-up, action-line parser, pre-click screen/window/pixel target checks, Accessibility password-field and secure-input checks, action ledger, and input gate. |
 | `Sources/Providers` | OpenAI model verification, warm-up throttling, and OpenAI Realtime voice transcription. |
 | `Sources/MacDesktop` | macOS permissions, listen-only takeover monitoring, and `CGEvent` mouse/keyboard synthesis. |
 | `Sources/SkySteerCore` | Shared domain contracts (commands, desktop/window metadata, frames, events, rejections) and static hard-line policy lists (blocked app bundle IDs and allowed modifier key chords). |

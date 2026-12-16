@@ -107,7 +107,7 @@ enum SkySteerMain {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         items[.talk]?.title = model.talking ? "Stop Talking" : model.talkPending ? "Cancel Talk" : "Talk"
-        items[.stop]?.isEnabled = model.hud.isActive
+        items[.stop]?.isEnabled = model.canStop
         items[.resume]?.isEnabled = model.canContinue
     }
 

@@ -34,8 +34,8 @@
 ## Safety and Privacy Checklist
 
 - [ ] No API keys, tokens, user paths, raw logs, screenshots, audio, transcripts, or task content committed
-- [ ] No weakening or bypass of blocked apps, blocked shortcuts, password-field checks, target/pixel checks, approval prompts, or takeover stop paths
-- [ ] Stop, mode switches, and new tasks invalidate pending input (including late callbacks and canceled approvals)
+- [ ] No weakening or bypass of blocked apps, blocked shortcuts, password-field checks, target/pixel checks, or takeover stop paths
+- [ ] Stop, takeover, and new tasks invalidate pending input (including late callbacks)
 - [ ] No remote telemetry or external Swift dependencies added
 - [ ] All code, comments, UI strings, logs, and docs are in English
 - [ ] `CHANGELOG.md` updated under `## [Unreleased]` (if user-visible)

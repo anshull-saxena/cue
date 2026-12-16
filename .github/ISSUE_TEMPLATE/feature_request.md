@@ -16,7 +16,7 @@ Describe how this should work in SkySteer.
 
 ## Safety and Privacy Considerations
 
-Does this change require new macOS permissions, send additional data to OpenAI, or affect blocked apps, password checks, target checks, approvals, or takeover?
+Does this change require new macOS permissions, send additional data to OpenAI, or affect blocked apps, password checks, target checks, or takeover?
 
 ## Alternatives Considered
 

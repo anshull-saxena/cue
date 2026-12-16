@@ -56,7 +56,7 @@ struct ConnectView: View {
                         }
                         fact("cursorarrow.click.2", "Really controls this Mac: it clicks, types, drags and opens apps without asking before "
                              + "each step. A step can send, delete or buy something.")
-                        fact("hand.raised", "Stay nearby. Press Esc, click, drag or scroll to take over.")
+                        fact("hand.raised", "Stay nearby. Press Esc, type, click, drag or scroll in any app to take over.")
                         fact("display", "Captures your main display. Each task sends screenshots, your words and recent results to "
                              + "\(ProviderDraft.host), which may cost money.")
                     }

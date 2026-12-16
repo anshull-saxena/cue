@@ -1,6 +1,6 @@
 # Security Policy
 
-SkySteer captures your main display and, when explicitly switched to Execute mode, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
+SkySteer captures your main display and, once you choose **Start Execute**, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
 
 ## Reporting a Vulnerability
 
@@ -22,19 +22,21 @@ SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial ac
 
 ### macOS Permissions
 
-- **Screen Recording**: captures the main display during an active session (Rehearsal and Execute), including notifications and background windows. Screenshots are sent to `api.openai.com` while a task runs, even when a blocked app is visible on screen.
-- **Accessibility**: used only in Execute mode to inspect UI targets (such as password fields and control labels) and synthesize input. Keep it off if you only use Rehearsal, and revoke it anytime in **System Settings → Privacy & Security → Accessibility**.
-- **Input Monitoring**: used only in Execute mode for human takeover. Before the first Execute task, the listener must observe one user mouse or keyboard event to confirm it is active. During a task, ordinary mouse movement does not pause execution; a single non-autorepeat `Esc`, manual click, drag, or scroll pauses it. While an approval panel is open, single `Esc` chooses **Deny** and a second `Esc` within 0.6 s triggers takeover. Keystroke text is never logged.
+- **Screen Recording**: captures the main display during an active session, including notifications and background windows. Screenshots are sent to `api.openai.com` while a task runs, even when a blocked app is visible on screen.
+- **Accessibility**: used to inspect UI targets (such as password fields), to compare typed text with the field it went to, and to synthesize input. Revoking it ends Execute; you can do so anytime in **System Settings → Privacy & Security → Accessibility**.
+- **Input Monitoring**: used for human takeover. Before the first task, the listener must observe one user mouse or keyboard event to confirm it is active. During a task, ordinary mouse movement does not pause execution; a non-autorepeat key press, manual click, drag, or scroll outside SkySteer's own windows pauses it, and `Esc` pauses it anywhere. Only the kind of input is logged, never keys or positions.
 - **Microphone**: optional; used only while **Talk** is active, streaming audio to `api.openai.com` for realtime transcription.
 
 ### Prompt Injection and Untrusted Screen Content
 
 - Vision models cannot reliably separate user instructions from text shown inside web pages, emails, documents, or chat messages.
-- Hardcoded checks block listed apps (terminals, script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and restricted key chords, and ask for local **Allow Once** / **Deny** approval on recognized high-risk actions (such as delete, send, buy, pay, drag, or System Settings clicks).
-- **Known limits**: embedded terminals inside editors are not detected by bundle ID; missing or non-English labels can miss keyword checks; a short time-of-check-to-time-of-use (TOCTOU) gap exists between final pre-click verification and macOS delivering the synthetic `CGEvent`.
+- Hardcoded checks block listed apps (terminals, script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and restricted key chords. Targets and fields that Accessibility cannot read are refused.
+- **There is no approval step.** Sending, deleting, buying, dragging and changing System Settings run directly once Execute is on. Nothing local recognizes risky actions.
+- Stopping a task by voice or text depends on transcription and on the model's understanding. Input is held locally from the start of speech, but use `Esc` or **Stop** when it must not depend on either.
+- **Known limits**: embedded terminals inside editors are not detected by bundle ID; a short time-of-check-to-time-of-use (TOCTOU) gap exists between final pre-click verification and macOS delivering the synthetic `CGEvent`.
 
 ### Credentials and Data Boundaries
 
-- A pasted OpenAI API key stays in memory for the current launch only. If no key is pasted, SkySteer falls back to `OPENAI_API_KEY` from its launch environment (`Scripts/try.sh` explicitly unsets it). Changing the key or model ends the session. Changing the model keeps the key. **Forget Key** empties the pasted key field and ends the session, but a key from the launch environment stays available until you quit. SkySteer does not save keys to disk and does not claim to erase them securely from memory.
+- A pasted OpenAI API key stays in memory for the current launch only. If no key is pasted, SkySteer falls back to `OPENAI_API_KEY` from its launch environment (`Scripts/try.sh` explicitly unsets it). Changing the key, model or speed ends the session. Changing the model keeps the key. **Forget Key** empties the pasted key field and ends the session, but a key from the launch environment stays available until you quit. SkySteer does not save keys to disk and does not claim to erase them securely from memory.
 - SkySteer has no remote telemetry. Local diagnostics stay in `~/Library/Logs/SkySteer/` and record timings, action names, counts, and fixed reason codes only — never API keys, screenshots, audio, transcripts, or task content.
 - Requests sent to `api.openai.com` (synthetic model checks, connection warm-up, task turns, and Talk) are governed by OpenAI's data policies.

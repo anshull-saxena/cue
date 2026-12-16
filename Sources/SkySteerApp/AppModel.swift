@@ -47,6 +47,8 @@ import SkySteerCore
     var hasRequiredAccess: Bool { Permission.required.allSatisfy { permissions[$0] == true } }
     /// The user is busy with SkySteer, by task or by voice, so nothing may take the keyboard.
     var isBusy: Bool { hud.isActive || talking || talkPending }
+    /// Also a paused task can be dropped for good.
+    var canStop: Bool { hud.isActive || hud.phase == .paused }
     var canContinue: Bool { canTakeTask && hud.isResumable }
 
     // MARK: Permissions and model check
@@ -208,7 +210,7 @@ import SkySteerCore
 
     static let readyNotice =
         "Execute is on. SkySteer clicks and types without asking first. Move the mouse or press a key once before your first "
-        + "task. Press Esc, click, drag or scroll to pause."
+        + "task. Esc, typing, clicking, dragging or scrolling pauses it."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Start Execute again."

@@ -1,24 +1,24 @@
 # Setup, Permissions, and Troubleshooting
 
-This guide covers everyday controls, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. For installation and your first Rehearsal, see [Quickstart](../README.md#quickstart).
+This guide covers everyday controls, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. For installation and your first task, see [Quickstart](../README.md#quickstart).
 
 ## Everyday controls
 
 - **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. When connected, idle, and with **Talk** off, reopening SkySteer jumps straight to the task field.
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **Settings… → End Session** to stop screen capture. **Stop** interrupts an active task while keeping the session open.
-- **Switch modes:** Choose **Execute… → Turn On Execute** in the floating panel to enable real input, and **Back to Rehearsal** to return to previews.
+- **Pause, continue, stop:** See [Voice and control](../README.md#voice-and-control) for what each control ends and what it keeps.
 
 ## Execute speed
 
-Open **Model** in **Connect OpenAI** to choose how much the model reasons during Execute tasks. The setting changes one request field, `reasoning.effort`.
+Open **Model** in **Connect OpenAI** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`.
 
 - **Standard** is the default and sends `low`.
 - **Quick** sends `none`, so the model skips reasoning. It may make more mistakes on complex tasks, and some models don’t support it. If that happens, go back to **Standard**.
 
-Only Execute tasks use this setting. Rehearsal, **Check Model**, and warm-up requests always send `low`, so passing **Check Model** does not show that a model supports **Quick**. The service tier, screenshot quality, context, and every safety check stay the same.
+Only tasks use this setting. **Check Model** and warm-up requests always send `low`, so passing **Check Model** does not show that a model supports **Quick**. The service tier, screenshot quality, context, and every safety check stay the same.
 
-Switching ends a running session, so choose **Start Rehearsal** and then **Execute…** again. If **Check Model** already passed for the same key and model, the result still counts. Changing the model name or quitting SkySteer returns to **Standard**.
+Switching ends a running session, so choose **Start Execute** again. If **Check Model** already passed for the same key and model, the result still counts. Changing the model name or quitting SkySteer returns to **Standard**.
 
 ## Keeping permissions across rebuilds
 
@@ -44,10 +44,12 @@ Open **System Settings → Privacy & Security** and check the entry for the SkyS
 
 | Permission | Symptom | What to do |
 | --- | --- | --- |
-| **Screen Recording** *(Screen & System Audio Recording on some Macs)* | Rehearsal cannot start | Allow SkySteer to capture the display, then retry **Start Rehearsal**. If it is already enabled, quit and reopen SkySteer. |
-| **Accessibility** | Execute stays off | Enable SkySteer in **Accessibility**, then retry **Execute…**. |
-| **Input Monitoring** | Execute cannot detect takeover | Enable SkySteer in **Input Monitoring** too. After reopening, move the mouse or press a key once before the first Execute task. |
-| **Microphone** | Talk cannot start | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. Note that **Talk** transcription is currently configured for English only. |
+| **Screen Recording** *(Screen & System Audio Recording on some Macs)* | Execute cannot start | Allow SkySteer to capture the display, then retry **Start Execute**. If it is already enabled, quit and reopen SkySteer. |
+| **Accessibility** | Execute cannot start | Enable SkySteer in **Accessibility**, then retry **Start Execute**. |
+| **Input Monitoring** | Execute cannot start, or a task stops because input monitoring was lost | Enable SkySteer in **Input Monitoring**. After **Start Execute**, move the mouse or press a key once before the first task. |
+| **Microphone** | Talk cannot start | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
+
+Turning one of the first three off ends Execute. Turning it on again does not start it: choose **Start Execute**.
 
 ## Check Model and Gatekeeper
 
@@ -58,7 +60,7 @@ Open **System Settings → Privacy & Security** and check the entry for the SkyS
 
 ## Task History and diagnostics
 
-Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks. Each row shows the date, mode, duration, time to first real input, and how the task ended. Open a row to inspect its step timeline.
+Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks. Each row shows the date, duration, time to first real input, and how the task ended. Open a row to inspect its step timeline. Tasks from older versions may still show previews and approvals.
 
 To report a slow or failed task, choose **Export This Task…** and attach the exported file yourself. The export contains that single task only.
 

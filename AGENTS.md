@@ -13,14 +13,14 @@ unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI
 CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli --out "$PWD/dist/try"
 ```
 
-Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/SkySteer.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first rehearsal](README.md#first-rehearsal-in-textedit) uses a typed task and Screen Recording only. `Scripts/try.sh` launches the app and is for a person at the keyboard.
+Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/SkySteer.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first task](README.md#first-task-in-textedit) controls the Mac for real. `Scripts/try.sh` launches the app and is for a person at the keyboard.
 
 ## When changing code
 
 SkySteer keeps a single native macOS app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product; `Scripts/package.sh` keeps `--skip-cli` compatibility.
 
-- `Sources/SkySteerApp` owns setup, the menu bar, mode changes, ghost previews, approvals, and task history UI.
-- `Sources/LiveBrain` owns the OpenAI Responses request, its WebSocket and HTTPS fallback, connection warm-up, action-line parser, screen and target checks, and input gate. Inspect the assembled request and streamed output when changing model behavior.
+- `Sources/SkySteerApp` owns setup, the menu bar, the start and end of Execute, the capsule, and task history UI.
+- `Sources/LiveBrain` owns the OpenAI Responses request, its WebSocket and HTTPS fallback, connection warm-up, action-line parser, action ledger, screen and target checks, and input gate. Inspect the assembled request and streamed output when changing model behavior.
 - `Sources/Providers` handles OpenAI model verification, the limit on how often a warm-up may be sent, and OpenAI Realtime speech transcription.
 - `Sources/MacDesktop` handles macOS permissions, listen-only takeover monitoring, and real input.
 - `Sources/SkySteerCore` contains shared contracts and safety policy.
@@ -35,6 +35,6 @@ CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli
 
 Keep unit tests offline. Use fake screens, models, and input sinks. Do not capture a real desktop, submit provider requests, or inject events as part of the build or test suite.
 
-Preserve explicit Execute consent, blocked apps, password checks, target checks, approvals, and takeover. Before the first Execute task, Input Monitoring must observe one user mouse or keyboard event. During a running task, a single non-autorepeat `Esc`, manual click, drag, or scroll pauses execution (ordinary mouse movement does not). While an approval panel is open, single `Esc` chooses **Deny** and two `Esc` presses within 0.6 s trigger takeover. Stop, mode changes, and new tasks must invalidate pending input, including late callbacks. Check that queued input cannot follow a canceled approval. Keep keys, screenshots, audio, transcripts, user paths, and task content out of logs and fixtures.
+Preserve explicit Execute consent, blocked apps, password checks, target and focus checks, and takeover. There is no rehearsal and no approval step: refuse a target that cannot be read instead of asking. Before the first task, Input Monitoring must observe one user mouse or keyboard event. During a task, `Esc`, or a non-autorepeat key press, click, drag, or scroll in another app pauses it (ordinary mouse movement does not). Stop, takeover, speech, new words, and the end of a session must invalidate pending input, including late callbacks, and release a held mouse button. Nothing is sent before a spoken sentence is complete. Continue must never repeat input. The model decides what words mean, so add no stop-word, risk-word or language lists. Keep keys, screenshots, audio, transcripts, user paths, and task content out of logs and fixtures.
 
-Use English throughout. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md), and write focused Conventional Commits such as `docs(docs): explain rehearsal permissions` or `chore(scripts): verify the app bundle`. Keep dependencies limited to Apple frameworks and the Swift standard library. Everything in the repository is licensed under [MIT](LICENSE).
+Use English throughout, except test inputs that need another language. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md), and write focused Conventional Commits such as `docs(docs): explain Execute permissions` or `chore(scripts): verify the app bundle`. Keep dependencies limited to Apple frameworks and the Swift standard library. Everything in the repository is licensed under [MIT](LICENSE).

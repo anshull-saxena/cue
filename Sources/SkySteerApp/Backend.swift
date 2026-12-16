@@ -36,7 +36,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .screen: return "Lets SkySteer see your main display. Allow it first: macOS may reopen SkySteer, which clears the key."
         case .accessibility: return "Sends clicks and keys and checks targets."
         case .inputMonitoring: return "Notices when you take over the mouse or keyboard."
-        case .microphone: return "Optional, for Talk. Uploads what you say in English, Chinese or Spanish. Typing always works."
+        case .microphone: return "Optional, for Talk. Uploads what you say to OpenAI and detects the language. Typing always works."
         }
     }
 }
