@@ -1,7 +1,8 @@
 import Foundation
 import Providers
 
-/// OpenAI settings from Connect a Model. All of it lives in memory for this launch only.
+/// OpenAI settings from Connect a Model. A key that passed Check Model is also kept in the Keychain; the rest lives in
+/// memory for this launch only.
 struct ProviderDraft: Equatable {
     static let host = "api.openai.com"
     static let environmentName = "OPENAI_API_KEY"

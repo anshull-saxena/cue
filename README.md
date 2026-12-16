@@ -24,7 +24,7 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 
 **Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
 
-1. In **Connect OpenAI**, choose **Allow…** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key.
+1. In **Connect OpenAI**, choose **Allow…** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key that has not been checked yet.
 2. Paste your key, choose **Check Model**, and wait for **Can see and point**.
 3. Read what Execute does and choose **Start Execute**. The floating capsule shows **EXECUTE**. Move the mouse or press a key once, so SkySteer knows it can notice you.
 4. Bring a blank TextEdit document to the front on your main display and choose **Type a Task**.
@@ -76,7 +76,7 @@ The task, the microphone and the session end separately:
 - **Screen and text.** While a session is open, SkySteer captures your main display locally so it can check targets before acting. Each planning turn sends OpenAI one high-detail screenshot of your main display, your instruction, what was done so far, and the identifier of the app in front, with `store` set to false. The model can also ask for one part of that screen in full resolution and for the names of running apps.
 - **Model checks and warm-ups.** **Check Model** sends a synthetic test image rather than your screen. Passing the check, opening the task field, or turning on **Talk** may also send a throttled warm-up request with a synthetic image at most once every 20 seconds per model. These requests can incur OpenAI charges before your first task.
 - **Audio.** Only **Talk** uses the microphone and streams audio to OpenAI Realtime transcription, which OpenAI bills separately. Typed tasks need no microphone permission.
-- **API key.** A pasted key stays in memory until you choose **Forget Key** or quit, and is never written to disk or Keychain. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
+- **API key.** A pasted key that passes **Check Model** is saved in your Keychain, on this Mac only, and filled in again at the next launch. **Forget Key** removes it. It is never written anywhere else. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
 - **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay on your Mac in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, and fixed reason codes without screenshots, audio, task text, or keys.
 
 ## Safety and limits

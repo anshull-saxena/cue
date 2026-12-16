@@ -33,7 +33,7 @@ enum Permission: String, CaseIterable, Identifiable {
 
     var purpose: String {
         switch self {
-        case .screen: return "Lets SkySteer see your main display. Allow it first: macOS may reopen SkySteer, which clears the key."
+        case .screen: return "Lets SkySteer see your main display. Allow it first: macOS may reopen SkySteer, which clears a key that has not been checked yet."
         case .accessibility: return "Sends clicks and keys and checks targets."
         case .inputMonitoring: return "Notices when you take over the mouse or keyboard."
         case .microphone: return "Optional, for Talk. Uploads what you say to OpenAI and detects the language. Typing always works."
@@ -75,6 +75,10 @@ struct LiveCallbacks {
     func checkVision(_ config: ProviderConfig) async throws
     func prime(_ config: ProviderConfig)
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
+    /// The key saved after an earlier Check Model, if any.
+    func savedKey() -> String?
+    func saveKey(_ key: String)
+    func deleteKey()
 }
 
 /// Every warm-up image the app sends goes through here. Each one costs money, so checking the model, starting a
@@ -101,6 +105,10 @@ enum WarmUp {
     func check(_ permission: Permission, request: Bool) async -> Bool {
         await Permissions.check(permission.access, request: request)
     }
+
+    func savedKey() -> String? { KeyStore.load() }
+    func saveKey(_ key: String) { KeyStore.save(key) }
+    func deleteKey() { KeyStore.delete() }
 
     func openSettings(for permission: Permission) {
         NSWorkspace.shared.open(Permissions.settingsURL(for: permission.access))

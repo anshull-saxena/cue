@@ -34,8 +34,14 @@ import SkySteerCore
     @Published private var refused: Set<Permission> = []
     private let backend: Backend
 
-    /// Launching never asks for a permission, reads a keychain or opens a connection.
+    /// Creating the model never asks for a permission, reads the Keychain or opens a connection; `loadSavedKey` reads it.
     init(backend: Backend) { self.backend = backend }
+
+    /// The key saved after an earlier Check Model, once at launch. A key typed since then wins.
+    func loadSavedKey() {
+        guard draft.key.isEmpty, let saved = backend.savedKey() else { return }
+        draft.key = saved
+    }
 
     var environment: [String: String] { backend.environment }
     var hasLive: Bool { live != nil }
@@ -112,6 +118,9 @@ import SkySteerCore
             guard check == visionCheck else { return }
             vision = outcome
             if outcome == .passed {
+                // Only a pasted key that works is kept; one from the launch environment stays there.
+                let typed = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !typed.isEmpty, typed == config.apiKey { backend.saveKey(typed) }
                 if current == generation { backend.prime(config) }
             } else if mode == .live {
                 endSession()
@@ -306,8 +315,10 @@ import SkySteerCore
         hud.voice(listening: false)
     }
 
+    /// The only way a saved key is removed.
     func forgetKey() {
         draft.key = ""
+        backend.deleteKey()
     }
 
     // MARK: Callbacks
