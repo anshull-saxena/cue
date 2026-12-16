@@ -100,6 +100,8 @@ struct HUDState: Equatable {
 
     /// Voice status arrives outside the run numbering.
     mutating func voice(listening: Bool) {
+        // An open task keeps saying what it does, and can be stopped. The microphone button shows who listens.
+        guard !isActive || phase == .listening else { return }
         // What the user has to read or answer stays; Talk shows on its own button.
         guard ![.paused, .asking, .unverified, .noAction].contains(phase) else { return }
         if listening {

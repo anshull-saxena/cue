@@ -342,6 +342,37 @@ import SkySteerCore
         XCTAssertEqual([backend.runs[0].voiceStarts, backend.runs[0].voiceStops], [1, 1])
     }
 
+    func testAHeldSentenceCanBeStoppedWhileItIsTranscribed() async {
+        let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), key = backend.callbacks[0].onTalkKey
+        model.receive(LabEvent(.instruction, run: 1, note: "Open Notes"), generation: model.generation)
+        key(.voice(.speaking))
+        await drainMain()
+        XCTAssertTrue(model.holding && model.canStop)
+        key(.voice(.transcribing))
+        await drainMain()
+        XCTAssertFalse(model.holding)
+        XCTAssertTrue(model.canStop)
+        XCTAssertEqual(model.hud.phase, .planning)
+        model.stop()
+        XCTAssertEqual(backend.runs[0].stops, 1)
+    }
+
+    func testTheNextThingTheUserDoesClearsTheUnheardHint() async {
+        let actions: [(String, @MainActor (AppModel) -> Void)] = [
+            ("type", { $0.pauseForTyping() }), ("send", { $0.submitTask("Open Notes") }), ("stop", { $0.stop() }), ("continue", { $0.continueTask() }),
+        ]
+        for (name, act) in actions {
+            let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), key = backend.callbacks[0].onTalkKey
+            model.receive(LabEvent(.stopped, run: 1, reason: .takeoverClick), generation: model.generation)
+            key(.voice(.unheard))
+            key(.voice(.listening))
+            await drainMain()
+            XCTAssertTrue(model.unheard, name)
+            act(model)
+            XCTAssertFalse(model.unheard, name)
+        }
+    }
+
     /// A tap reports no more than that the connection listens.
     func testATapLeavesTheResultOnTheCapsule() async {
         let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend)

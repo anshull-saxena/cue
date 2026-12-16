@@ -233,6 +233,7 @@ import SkySteerCore
     func submitTask(_ raw: String, sentAt: Double = nowMs()) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        unheard = false
         guard let live, mode == .live else {
             notice = "Choose Start Execute in Settings first."
             return
@@ -246,6 +247,7 @@ import SkySteerCore
     func stop() {
         // Also drops a start that is still waiting for a permission.
         attempt += 1
+        unheard = false
         guard live != nil else { return }
         live?.stop()
         hud.stoppedByUser()
@@ -255,11 +257,13 @@ import SkySteerCore
     /// before is restored and nothing is sent twice.
     func continueTask() {
         guard canContinue else { return }
+        unheard = false
         live?.continueTask()
     }
 
     /// The task field opens while a task runs: the keyboard and mouse are the user's until they send or continue.
     func pauseForTyping() {
+        unheard = false
         if hud.isActive { live?.pauseForTyping() }
     }
 
