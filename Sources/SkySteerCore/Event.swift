@@ -89,10 +89,12 @@ public struct LabEvent: Sendable {
     public let ms: Double?
     public let changed: Double?
     public let note: String?
+    /// What an answer is about, in global display points with the origin at the top left of the main display.
+    public let point: CGPoint?
 
     public init(_ kind: Kind, at: TimeInterval = labNow(), run: Int, turn: Int = 0, frameID: Int? = nil,
                 verb: String? = nil, reason: Rejection? = nil, ms: Double? = nil, changed: Double? = nil,
-                note: String? = nil) {
+                note: String? = nil, point: CGPoint? = nil) {
         self.kind = kind
         self.at = at
         self.run = run
@@ -103,5 +105,6 @@ public struct LabEvent: Sendable {
         self.ms = ms
         self.changed = changed
         self.note = note
+        self.point = point
     }
 }

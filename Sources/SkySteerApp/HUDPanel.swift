@@ -8,8 +8,6 @@ enum HUDLayout {
     static let width: CGFloat = 380
     static let margin: CGFloat = 8
     static let minSize = CGSize(width: 240, height: 40)
-    /// Taller answers scroll inside the capsule.
-    static let answerHeight: CGFloat = 240
 
     static func frame(for content: CGSize, in visible: CGRect) -> CGRect {
         let maxWidth = max(minSize.width, visible.width - 2 * margin)
@@ -47,6 +45,8 @@ class HUDPanel: NSPanel {
     @Published var typing = false
     @Published var text = ""
     @Published var maxHeight: CGFloat = 600
+    /// The answer bubble is on screen.
+    @Published var answerOpen = false
 }
 
 @MainActor final class HUDPanelController: NSObject, NSWindowDelegate {
@@ -55,6 +55,7 @@ class HUDPanel: NSPanel {
     let state = HUDController()
     private let panel: HUDPanel
     private var watches: Set<AnyCancellable> = []
+    private var bubble: AnswerBubbleController?
 
     init(model: AppModel, connect: @escaping () -> Void,
          makePanel: (CGRect, NSWindow.StyleMask) -> HUDPanel = {
@@ -82,9 +83,11 @@ class HUDPanel: NSPanel {
         }
         let host = NSHostingController(rootView: HUDView(model: model, hud: state, type: { [weak self] in self?.typeTask() },
                                                          submit: { [weak self] in self?.submit() },
-                                                         cancel: { [weak self] in self?.cancelTyping() }))
+                                                         cancel: { [weak self] in self?.cancelTyping() },
+                                                         showAnswer: { [weak self] in self?.bubble?.reopen() }))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
+        bubble = AnswerBubbleController(model: model, state: state) { [weak self] in self?.panel.frame ?? .zero }
         updateMaxHeight()
         panel.setContentSize(host.sizeThatFits(in: CGSize(width: HUDLayout.width, height: state.maxHeight)))
 
@@ -176,15 +179,17 @@ struct HUDView: View {
     let type: () -> Void
     let submit: () -> Void
     let cancel: () -> Void
+    var showAnswer: () -> Void = {}
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
         // A plain stack has a definite ideal height, so the panel never sizes itself to 0 x 0.
         VStack(alignment: .leading, spacing: 8) {
             header
-            if model.hud.phase == .answered, let answer = model.hud.detail {
-                answerView(answer)
-            } else if let detail = model.hud.detail {
+            if model.hud.phase == .answered, !hud.answerOpen {
+                Button("Show Answer", action: showAnswer).buttonStyle(CapsuleButtonStyle(tint: .accentColor))
+            }
+            if let detail = model.hud.detail {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.updatesFrequently)
@@ -233,25 +238,6 @@ struct HUDView: View {
             .buttonStyle(CapsuleButtonStyle(tint: .red))
             .disabled(!model.canStop)
             .accessibilityHint("Stops the current task now.")
-        }
-    }
-
-    /// A summary can be long: it scrolls inside the capsule, can be selected, and copied in one click.
-    private func answerView(_ answer: String) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            ScrollView {
-                Text(answer).font(.callout).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxHeight: HUDLayout.answerHeight)
-            .fixedSize(horizontal: false, vertical: true)
-            Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(answer, forType: .string)
-            }
-            .buttonStyle(CapsuleButtonStyle())
-            .accessibilityHint("Copies the answer to the clipboard.")
         }
     }
 
