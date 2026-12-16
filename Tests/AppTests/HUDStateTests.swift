@@ -25,6 +25,18 @@ final class HUDStateTests: XCTestCase {
         XCTAssertFalse(hud.isActive)
     }
 
+    func testAnAnswerEndsTheRunAndKeepsTheWholeText() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.instruction, run: 1, note: "Summarize this page"))
+        let summary = String(repeating: "A long summary line.\n", count: 40)
+        hud.apply(LabEvent(.answered, run: 1, note: summary))
+        XCTAssertEqual(hud.phase, .answered)
+        XCTAssertEqual(hud.title, "Answer")
+        XCTAssertEqual(hud.detail, summary)
+        XCTAssertFalse(hud.isActive)
+        XCTAssertFalse(hud.isResumable)
+    }
+
     func testStaleRejectionShowsBlockedAndRelooks() {
         var hud = HUDState()
         hud.apply(LabEvent(.command, run: 1, turn: 1, verb: "click"))

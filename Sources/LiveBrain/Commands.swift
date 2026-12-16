@@ -20,6 +20,12 @@ public enum LiveCommand: Equatable, Sendable {
     /// Nil asks for the whole screen.
     case inspect(CGRect?)
     case askUser(String)
+    /// Kept for the rest of the task and sent with every request: earlier images are not.
+    case note(String)
+    /// Replaces every note, to make room.
+    case rewriteNotes(String)
+    /// Ends the task with a reply shown to the user.
+    case answer(String)
     case done
     case finish(Finish, String)
     case cancelCurrentTask
@@ -68,7 +74,7 @@ struct CommandSpec {
             .init(name: "to_y", kind: .number, help: "Image pixels.")]),
         .init(name: "scroll", help: "Scroll at a point.", params: xy + [
             .init(name: "direction", kind: .word(["up", "down"]), help: "Where the view moves."),
-            .init(name: "amount", kind: .number, help: "Lines, 1 to 30. Default 5.", optional: true)]),
+            .init(name: "amount", kind: .number, help: "Lines, not pixels: 1 to 30. Default 5.", optional: true)]),
         .init(name: "type", help: "Type text into the focused field. A line break presses Return.",
               params: [.init(name: "text", kind: .rest, help: "Exact text.")]),
         .init(name: "key", help: "Press one key or chord, such as return, cmd+a or shift+tab.",
@@ -86,6 +92,12 @@ struct CommandSpec {
               + "to read small text. Last line of a reply.", params: [
             .init(name: "x", kind: .number, help: "", optional: true), .init(name: "y", kind: .number, help: "", optional: true),
             .init(name: "w", kind: .number, help: "", optional: true), .init(name: "h", kind: .number, help: "", optional: true)]),
+        .init(name: "note", help: "Remember what an image shows for later turns; earlier images are not kept. Write it before you "
+              + "scroll or move on from what you will need. Does not end the reply.", params: [.init(name: "text", kind: .rest, help: "")]),
+        .init(name: "notes_rewrite", help: "Replace all your notes with a shorter version of them, when they are nearly full.",
+              params: [.init(name: "text", kind: .rest, help: "")]),
+        .init(name: "answer", help: "End the task by showing the user your reply, such as a summary or the answer to a question, "
+              + "in their language. Last line of a reply.", params: [.init(name: "text", kind: .rest, help: "")]),
         .init(name: "ask_user", help: "Ask the user one short question, in their language, when you cannot go on without the answer. "
               + "Last line of a reply.", params: [.init(name: "question", kind: .rest, help: "")]),
         .init(name: "done", help: "The image shows that the instruction is finished, or nothing needs doing.", params: []),
@@ -173,6 +185,9 @@ extension Step {
             command = .inspect(arguments["x"] == nil ? nil : CGRect(x: try number("x"), y: try number("y"),
                                                                     width: try number("w"), height: try number("h")))
         case "ask_user": command = .askUser(try text("question"))
+        case "note": command = .note(try text("text"))
+        case "notes_rewrite": command = .rewriteNotes(try text("text"))
+        case "answer": command = .answer(try text("text"))
         case "done": command = .done
         case "finish": command = .finish(try word("status"), arguments["remark"] as? String ?? "")
         case "cancel_current_task": command = .cancelCurrentTask
@@ -191,7 +206,10 @@ extension Step {
         let rest = line.dropFirst(name.count + 1)
         var arguments: [String: Any] = [:]
         if let param = spec.params.first, case .rest = param.kind {
-            arguments[param.name] = name == "type" ? Self.unescape(rest) : rest.trimmingCharacters(in: .whitespaces)
+            // Typed text keeps its spaces; the rest may hold line breaks but not surrounding space.
+            arguments[param.name] = name == "type" ? Self.unescape(rest)
+                : Self.multiline.contains(name) ? Self.unescape(rest.trimmingCharacters(in: .whitespaces)[...])
+                : rest.trimmingCharacters(in: .whitespaces)
         } else {
             var limit = Int.max
             if case .rest = spec.params.last?.kind { limit = spec.params.count - 1 }
@@ -207,11 +225,20 @@ extension Step {
         try self.init(name: name, arguments: arguments)
     }
 
+    /// The scroll amount a line asked for, when it was more than a scroll can do.
+    static func cappedScroll(in line: String) -> Double? {
+        let words = normalize(line).split(separator: " ")
+        guard words.first == "scroll", words.count >= 5, let asked = Double(words[4]), asked > 30 else { return nil }
+        return asked
+    }
+
     /// The command a rejected line began with, as a fixed name for the log. Nil when it named none.
     static func knownName(in raw: String) -> String? {
         let name = normalize(String(raw.prefix(200))).prefix { $0 != " " }
         return CommandSpec.all.first { $0.name == name }?.name
     }
+
+    private static let multiline: Set<String> = ["note", "notes_rewrite", "answer"]
 
     private static let listMarker = try! NSRegularExpression(pattern: #"^(?:[-*\u2022]|\d{1,2}[.)])\s+"#)
     private static let pointerVerb = try! NSRegularExpression(pattern: #"^(?:click|drag|scroll|wait|move|hold|release|inspect)\b"#)
@@ -261,7 +288,7 @@ extension Step {
         case .openApp: return "open_app"
         case .wait: return "wait"
         case .done: return "done"
-        case .move, .hold, .release, .listApps, .inspect, .askUser, .finish, .cancelCurrentTask: return name
+        case .move, .hold, .release, .listApps, .inspect, .askUser, .note, .rewriteNotes, .answer, .finish, .cancelCurrentTask: return name
         }
     }
 
@@ -312,7 +339,13 @@ public enum LivePrompt {
     Instructions often come from speech recognition. Words may be misheard: use the screen to tell what was meant.
     The instruction may be in any language or a mix. Command names and their fixed words stay exactly as listed. In type, \
     write the text in the language and characters the user gave it in: do not translate it, drop accents, or change the script.
-    In type, write a line break as \\n.
+    In type, note and answer, write a line break as \\n.
+    You only ever see the newest image. To use what an earlier screen showed, note it before you scroll or move on: \
+    your notes come with every request, and the image you see now will not. For a summary or a question about \
+    something longer than the screen, read it one screen at a time from the top: note what matters on each screen and \
+    where you are, then move on by one screen with key pagedown, which skips nothing. Go back only for a part you know \
+    you missed. End with answer once the end is reached. When notes are nearly full you are told so: rewrite them \
+    shorter with notes_rewrite.
     If a command is reported as not done because the screen changed, look at the new image before trying again.
     Commands:
 

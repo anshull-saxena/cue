@@ -11,17 +11,19 @@ struct LiveRequest: @unchecked Sendable {
     /// What is in front and has the keyboard, in fixed technical names.
     var focus = ""
     var detail: FrameDetail?
+    /// The task's notes. A chained request leaves them out: the server already has every note since the chain began.
+    var notes: String?
 
     /// The whole context over HTTPS.
     func http(key: String) throws -> URLRequest {
         try LiveAPI.request(options: options, key: key, body: LiveAPI.body(options: options, history: history, words: nil, frame: frame,
-                                                                           focus: focus, detail: detail))
+                                                                           focus: focus, detail: detail, notes: notes))
     }
 
     /// One `response.create`. With a chain it carries only what is new since that reply.
     func message(chain: LiveSocket.Chain?, lane: String) throws -> Data {
         var body = LiveAPI.body(options: options, history: chain.map { Array(history[$0.from...]) } ?? history, words: nil, frame: frame,
-                                focus: focus, detail: detail)
+                                focus: focus, detail: detail, notes: chain == nil ? notes : nil)
         body["stream"] = nil
         body["type"] = "response.create"
         body["stream_id"] = lane

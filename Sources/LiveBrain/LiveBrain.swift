@@ -86,6 +86,10 @@ public struct Sent: Sendable {
     private var interrupted: (ledger: Ledger, reason: String)?
     /// The part of the screen the model asked to see closely, for the next request.
     private var closeUp: CGRect?
+    /// The picture a turn ended on with a scroll, to tell the model when the next one shows the same.
+    private var scrolledFrom: LiveFrame?
+    /// The last turn kept or rewrote a note.
+    private var wroteNote = false
     /// The run the open task reports under. Changes with every instruction or correction.
     public private(set) var run = 0
 
@@ -377,7 +381,7 @@ public struct Sent: Sendable {
     private func task() async throws {
         emptyReplies = 0
         executor.forgetClick()
-        (acted, refusal, unseen, closeUp, verifying) = (false, nil, [], nil, false)
+        (acted, refusal, unseen, closeUp, verifying, scrolledFrom) = (false, nil, [], nil, false, nil)
         posted = ledger.hasSent
         // Going on: what was sent before still has to be seen.
         if posted { unseen = [(0, .none)] }
@@ -385,7 +389,9 @@ public struct Sent: Sendable {
         (chain, socketFailed) = (nil, false)
         history = Array(history.suffix(12))
         var lookAt = posted ? lastInputAt.map { $0 + options.settle } : nil, click: ClickResult?, first = true, outdated = 0
-        for _ in 0..<options.maxTurns {
+        var turns = 0, limit = options.maxTurns
+        while turns < limit {
+            turns += 1
             try Task.checkCancellation()
             var frame: LiveFrame?
             // While the user is speaking nothing runs; the words that follow decide what happens. Both can also
@@ -409,6 +415,8 @@ public struct Sent: Sendable {
             first = false
             compact()
             let result = try await turn(frame)
+            // Reading something long takes a turn per screen; a turn that learned nothing new still counts.
+            if wroteNote { limit = min(max(options.maxTurns, options.maxTurnsWithNotes), limit + 1) }
             click = result.pacing.click
             lookAt = result.pacing.lookAt(settle: options.settle, interval: 1000 / max(1, options.fps))
             if stopRequested { break }
@@ -465,11 +473,15 @@ public struct Sent: Sendable {
     }
 
     /// How a reply ended the task.
-    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String) }
+    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String), answered(String) }
 
     private func conclude(_ ending: Ending) {
         func quoted(_ text: String?) -> String { text.flatMap { $0.isEmpty ? nil : " The model replied: “\($0)”" } ?? "" }
         switch ending {
+        case .answered(let text):
+            interrupted = nil
+            taskLog?.write("answer_given", ["text_length": text.count, "notes_length": ledger.notesLength])
+            end(run, LabEvent(.answered, run: run, note: text))
         case .asked(let question):
             keep("You asked the user: " + question)
             end(run, LabEvent(.asked, run: run, note: question))
@@ -556,6 +568,12 @@ public struct Sent: Sendable {
             } catch { request.focus += " The part you asked for could not be shown." }
         }
         closeUp = nil
+        request.notes = ledger.notesBlock
+        // A scroll that moved nothing is how the model learns that it reached the end.
+        if let old = scrolledFrom, !old.signature.isEmpty, !frame.signature.isEmpty, !frame.differsMaterially(from: old) {
+            request.focus += " The screen did not change after your last scroll: you may be at the end of it."
+        }
+        (scrolledFrom, wroteNote) = (nil, false)
         let utterance = utterance
         let windows = desktop.windows()
         let (pieces, continuation) = AsyncThrowingStream<Piece, Error>.makeStream()
@@ -630,12 +648,36 @@ public struct Sent: Sendable {
             case .cancelCurrentTask:
                 // Newer words decide instead.
                 isCancelled = pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
-            case .done, .finish, .askUser:
+            case .note(let text), .rewriteNotes(let text):
+                commands += 1
+                let kept: Bool
+                if case .note = step.command {
+                    let result = ledger.note(text)
+                    kept = result != .full
+                    if result == .cut { results.append("note: kept, but cut to \(Ledger.noteLimit) characters") }
+                    if result == .full { results.append("note: not kept, notes are full; rewrite them shorter with notes_rewrite first") }
+                } else {
+                    kept = ledger.rewriteNotes(text)
+                    results.append(kept ? "notes_rewrite: done, \(ledger.notesLength) of \(Ledger.notesLimit) characters"
+                                        : "notes_rewrite: not done, longer than \(Ledger.notesLimit) characters")
+                }
+                if kept, ledger.notesLength >= Ledger.notesWarning, case .note = step.command {
+                    results.append("notes: nearly full, \(ledger.notesLength) of \(Ledger.notesLimit) characters")
+                }
+                wroteNote = wroteNote || kept
+                // A pause in the middle of the reply has already put the task aside.
+                interrupted?.ledger = ledger
+                // Only lengths: a note is task content.
+                log?.write("note_kept", ["name": step.name, "text_length": text.count, "notes_length": ledger.notesLength,
+                                         "confirmed": kept])
+                continue
+            case .done, .finish, .askUser, .answer:
                 // Nothing is finished when the reply explained instead of acting.
                 if step.command == .done, commands == 0, skipped > 0 { break }
                 func short(_ text: String, _ length: Int = 200) -> String { String(text.trimmingCharacters(in: .whitespaces).prefix(length)) }
                 switch step.command {
                 case .askUser(let question): ending = .asked(short(question, 300))
+                case .answer(let text): ending = .answered(short(text, 2000))
                 case .finish(.unverified, let why): ending = .unverified(short(why))
                 case .finish(.stuck, let why): ending = .stuck(short(why))
                 default:
@@ -703,7 +745,12 @@ public struct Sent: Sendable {
             let wokeEarly = step.name == "wait" && outcome.ran && executor.wokeEarly
             results.append((action.map { "#\($0) " } ?? "") + "\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
                                               : outcome.forModel))
+            // A model that counts in pixels would otherwise jump past what it meant to read.
+            if outcome.ran, let asked = Step.cappedScroll(in: line) {
+                results.append("scroll: amount is in lines, not pixels; \(Int(asked)) was cut to 30 lines, more than a screen")
+            }
             commands += 1
+            scrolledFrom = outcome.ran && step.name == "scroll" ? frame : step.name == "wait" ? scrolledFrom : nil
             if outcome.ran, step.name == "wait" { (pacing.wait, pacing.click) = (nowMs(), nil) }
             // Text that was only partly typed changed the screen too.
             else if outcome.ran || executor.posted != nil {
@@ -760,7 +807,7 @@ public struct Sent: Sendable {
         // A task opened by the end of an earlier sentence still has the run of the task before it, which has ended.
         let outcome: String
         switch event.kind {
-        case .finished: outcome = "finished"
+        case .finished, .answered: outcome = "finished"
         case .finishedWithoutAction: outcome = posted ? "finished" : "no_action"
         case .finishedUnverified: outcome = "unverified"
         case .asked: outcome = "asked"

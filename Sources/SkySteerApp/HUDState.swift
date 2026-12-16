@@ -14,6 +14,8 @@ struct HUDState: Equatable {
         case unverified
         /// The model needs an answer before it goes on.
         case asking
+        /// The model ended the task with a reply, such as a summary. `detail` holds it.
+        case answered
     }
 
     private(set) var phase: Phase = .ready
@@ -35,6 +37,7 @@ struct HUDState: Equatable {
         case .noAction: return "No Action Taken"
         case .unverified: return "Sent · Not Verified"
         case .asking: return "Question for You"
+        case .answered: return "Answer"
         }
     }
 
@@ -91,6 +94,8 @@ struct HUDState: Equatable {
             set(.unverified, event.note)
         case .asked:
             set(.asking, event.note)
+        case .answered:
+            set(.answered, event.note)
         case .failed:
             // The note of a failed request names its kind, such as a refused key. It is fixed text, never the server's.
             let kind = event.reason == .modelFailed || event.reason == .stuck ? event.note : nil

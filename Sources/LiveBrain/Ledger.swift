@@ -15,6 +15,46 @@ struct Ledger {
     private(set) var instructions: [String] = []
     private(set) var actions: [ActionRecord] = []
 
+    /// What the model wrote down from screens it no longer sees. Task content: in memory only, never logged.
+    private(set) var notes: [String] = []
+
+    static let notesLimit = 6000, noteLimit = 600
+    /// From here on every request says the notes are nearly full.
+    static let notesWarning = 4800
+
+    var notesLength: Int { notes.reduce(0) { $0 + $1.count } }
+
+    enum NoteResult: Equatable { case kept, cut, full }
+
+    /// A note longer than `noteLimit` is cut; one that does not fit is refused, so nothing older is lost.
+    mutating func note(_ text: String) -> NoteResult {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kept = String(text.prefix(Self.noteLimit))
+        guard notesLength + kept.count <= Self.notesLimit else { return .full }
+        notes.append(kept)
+        return kept.count < text.count ? .cut : .kept
+    }
+
+    /// Replaces every note. Refused when the new version does not fit either.
+    mutating func rewriteNotes(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count <= Self.notesLimit else { return false }
+        notes = text.isEmpty ? [] : [text]
+        return true
+    }
+
+    /// The block every full request carries. Nil while there are none.
+    var notesBlock: String? {
+        guard !notes.isEmpty else { return nil }
+        var text = "Your notes from earlier screens of this task, oldest first:\n"
+            + notes.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        let length = notesLength
+        if length >= Self.notesWarning {
+            text += "\nNotes are nearly full (\(length) of \(Self.notesLimit) characters): rewrite them shorter with notes_rewrite before you add more."
+        }
+        return text
+    }
+
     mutating func told(_ text: String) { instructions.append(text) }
 
     mutating func queue(_ name: String) -> Int {

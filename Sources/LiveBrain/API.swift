@@ -9,6 +9,8 @@ public struct LiveOptions: Sendable {
     /// Wait after the last input before taking the next frame.
     public var settle = 120.0
     public var maxTurns = 30
+    /// A turn that writes a note gives the task one more, up to here: reading a long page takes a turn per screen.
+    public var maxTurnsWithNotes = 80
     /// How recent a check of the screen must be after a wait, as checks a second.
     /// Slower than the capture on purpose: `LiveScreen` takes up to 30 pictures a second for the look after a click.
     public var fps = 10.0
@@ -36,7 +38,7 @@ enum LiveAPI {
     }()
 
     static func body(options: LiveOptions, history: [[String: Any]], words: [String: Any]?, frame: LiveFrame,
-                     focus: String = "", detail: FrameDetail? = nil) -> [String: Any] {
+                     focus: String = "", detail: FrameDetail? = nil, notes: String? = nil) -> [String: Any] {
         let size = frame.geometry.pixels
         var content: [[String: Any]] = [
             ["type": "input_text", "text": "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:" + focus],
@@ -48,8 +50,10 @@ enum LiveAPI {
                         ["type": "input_image", "image_url": detail.dataURL, "detail": "high"]]
         }
         let screen: [String: Any] = ["role": "user", "content": content]
+        // First, right after the fixed instructions: it only grows, so most of it stays in the prompt cache.
+        let memory: [[String: Any]] = notes.map { [["role": "user", "content": $0]] } ?? []
         var body: [String: Any] = ["model": options.model, "stream": true, "store": false, "instructions": LivePrompt.instructions,
-                                   "input": history + [words, screen].compactMap { $0 }, "reasoning": ["effort": options.effort]]
+                                   "input": memory + history + [words, screen].compactMap { $0 }, "reasoning": ["effort": options.effort]]
         // Check Model has already found out whether this host takes the tier for this model.
         if !TierMemory.isUnsupported(TierMemory.key(host: URL(string: options.baseURL)?.host, model: options.model)) {
             body["service_tier"] = options.tier
