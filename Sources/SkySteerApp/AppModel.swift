@@ -331,6 +331,7 @@ import SkySteerCore
             talking = false
             hud.voice(listening: false)
             notice = "Voice stopped. You can type instead."
+        case .unheard: break
         }
     }
 
