@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Continue** goes on with a paused task from the current screen without repeating input. **Add to Task** corrects a running one. Task, microphone and session end separately.
 - The capsule tells **Done** from **No Action Taken**, **Sent · Not Verified** and **Question for You**, and names how you took over.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
+- SkySteer answers questions about what is on the screen and summarizes pages, also ones longer than the screen. The capsule shows the whole answer, with scrolling, text selection and **Copy**, until the next task.
 
 ### Removed
 
