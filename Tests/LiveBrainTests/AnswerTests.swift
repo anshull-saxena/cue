@@ -98,9 +98,23 @@ import SkySteerCore
         XCTAssertEqual(server.texts.count, 27)
         XCTAssertEqual(sink.actions.count, 26, "a note does not end the task")
         for part in 1...26 { XCTAssertTrue(server.texts[26].contains("part \(part) says x\(part)\n"), "\(part)") }
+    }
+
+    /// Recent replies go along, which helps with a question about the answer. The list of all notes does not.
+    func testTheNotesOfATaskAreNotListedForTheNext() async {
+        let brain = start(["note total is 42", "answer 42", "wait 3000", "answer Nothing"])
+        brain.submit("What is the total?")
+        await ended(brain, .answered)
         brain.submit("Another task")
-        await ended(brain, .finishedWithoutAction)
-        XCTAssertFalse(server.texts[27].contains("part 1 says"), "notes belong to their task")
+        _ = await waitUntil { self.events.kinds().contains(.command) }
+        // Going on sends what the ledger holds.
+        brain.stopTask(.takeoverScroll)
+        await ended(brain, .stopped)
+        brain.continueTask()
+        await ended(brain, .answered, 2)
+        XCTAssertTrue(server.texts[2].contains("note total is 42"))
+        XCTAssertTrue(server.texts[3].contains("Instruction: Another task\nSent to the Mac: nothing"))
+        XCTAssertFalse(server.texts[3].contains("Your notes:"), "notes belong to their task")
     }
 
     func testNotesOutliveAPause() async {
