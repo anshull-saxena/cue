@@ -28,6 +28,9 @@ import SkySteerCore
     @Published private(set) var isRecording = false
 
     let recording = RecordingSwitch()
+    /// Changing it needs no new session: the input monitor reads the setting.
+    @Published var talkKey: TalkKey { didSet { (backend.talkKey, talkKeySetting.key) = (talkKey, talkKey) } }
+    private let talkKeySetting: TalkKeySetting
 
     private(set) var generation = 0
     /// The latest request to start a session. One still waiting for a permission is dropped when this moves on.
@@ -44,7 +47,11 @@ import SkySteerCore
     private let backend: Backend
 
     /// Launching never asks for a permission, reads a keychain or opens a connection.
-    init(backend: Backend) { self.backend = backend }
+    init(backend: Backend) {
+        self.backend = backend
+        talkKey = backend.talkKey
+        talkKeySetting = TalkKeySetting(backend.talkKey)
+    }
 
     var environment: [String: String] { backend.environment }
     var hasLive: Bool { live != nil }
@@ -168,7 +175,7 @@ import SkySteerCore
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.talkKey(event, generation: current) } }
             })
         do {
-            let run = try await backend.makeLive(LiveRequest(config: config, recording: recording), callbacks: callbacks)
+            let run = try await backend.makeLive(LiveRequest(config: config, recording: recording, talkKey: talkKeySetting), callbacks: callbacks)
             guard current == generation else {
                 await run.shutdown()
                 return false
@@ -354,23 +361,23 @@ import SkySteerCore
         } else if wasHolding {
             hud.voice(listening: false)
         }
-        if status == .failed { notice = "Voice stopped. Hold \(TalkKey.name) to try again, or type." }
+        if status == .failed { notice = "Voice stopped. Hold \(talkKey.name) to try again, or type." }
     }
 
     private func askForMicrophone() async {
         let current = generation
         let granted = await check(.microphone, request: true)
         guard current == generation else { return }
-        notice = granted ? "Microphone access is on. Hold \(TalkKey.name) and speak."
+        notice = granted ? "Microphone access is on. Hold \(talkKey.name) and speak."
             : "Microphone access is off. You can still type a task."
     }
 
     /// How to talk right now, in one line.
     var talkHint: String {
-        if holding { return "Listening while you hold \(TalkKey.name)" }
-        if talking { return "Hands-free is on · Press \(TalkKey.name) twice to turn it off" }
-        if unheard { return "No words heard · Hold \(TalkKey.name) and say it again" }
-        return "Hold \(TalkKey.name) to talk · Press twice for hands-free"
+        if holding { return "Listening while you hold \(talkKey.name)" }
+        if talking { return "Hands-free is on · Press \(talkKey.name) twice to turn it off" }
+        if unheard { return "No words heard · Hold \(talkKey.name) and say it again" }
+        return "Hold \(talkKey.name) to talk · Press twice for hands-free"
     }
 
     func forgetKey() {

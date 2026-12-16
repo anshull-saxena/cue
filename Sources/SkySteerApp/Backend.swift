@@ -61,10 +61,10 @@ enum Permission: String, CaseIterable, Identifiable {
 struct LiveRequest {
     let config: ProviderConfig
     let recording: RecordingSwitch
+    let talkKey: TalkKeySetting
 
-    init(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch()) {
-        self.config = config
-        self.recording = recording
+    init(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(), talkKey: TalkKeySetting = TalkKeySetting()) {
+        (self.config, self.recording, self.talkKey) = (config, recording, talkKey)
     }
 }
 
@@ -77,6 +77,8 @@ struct LiveCallbacks {
 /// Everything the app touches outside its own windows. Tests swap in a fake.
 @MainActor protocol Backend: AnyObject {
     var environment: [String: String] { get }
+    /// Kept between launches.
+    var talkKey: TalkKey { get set }
     func check(_ permission: Permission, request: Bool) async -> Bool
     func openSettings(for permission: Permission)
     func checkVision(_ config: ProviderConfig) async throws
@@ -105,6 +107,11 @@ enum WarmUp {
         unsetenv(name)
     }
 
+    var talkKey: TalkKey {
+        get { UserDefaults.standard.string(forKey: "talkKey").flatMap(TalkKey.init) ?? .standard }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "talkKey") }
+    }
+
     func check(_ permission: Permission, request: Bool) async -> Bool {
         await Permissions.check(permission.access, request: request)
     }
@@ -124,6 +131,7 @@ enum WarmUp {
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
-        try await LiveBrainRun.make(config: request.config, recording: request.recording, callbacks: callbacks)
+        try await LiveBrainRun.make(config: request.config, recording: request.recording, talkKey: request.talkKey,
+                                    callbacks: callbacks)
     }
 }

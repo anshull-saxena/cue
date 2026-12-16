@@ -15,18 +15,26 @@ public enum TalkGesture: Equatable, Sendable {
 /// Tells holding and tapping the talk key from using it in a shortcut. Runs on the thread of the event tap, which sees
 /// events in order and at once, so no timer can get ahead of a release the way one on a busy main thread would.
 struct TalkKeyDetector {
+    private(set) var key = TalkKey.standard
     private var pressedAt: Double?, lastTap: Double?
     /// Looks in a row that found the key up without its release having come.
     private var misses = 0
+
+    /// Follows the user's setting. A press of the old key is dropped, as its release would no longer count.
+    mutating func use(_ next: TalkKey) -> TalkGesture? {
+        guard next != key else { return nil }
+        key = next
+        return interrupt()
+    }
 
     /// `now` is in seconds.
     mutating func take(_ type: CGEventType, _ event: CGEvent, now: Double) -> TalkGesture? {
         switch type {
         case .flagsChanged:
-            if event.getIntegerValueField(.keyboardEventKeycode) == TalkKey.keyCode {
-                return Self.isDown(event.flags) ? press(event.flags, now) : release(now)
+            if event.getIntegerValueField(.keyboardEventKeycode) == key.keyCode {
+                return key.isDown(event.flags) ? press(event.flags, now) : release(now)
             }
-            return Self.hasOthers(event.flags) ? interrupt() : nil
+            return key.hasOthers(event.flags) ? interrupt() : nil
         case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown: return interrupt()
         default: return nil
         }
@@ -46,7 +54,7 @@ struct TalkKeyDetector {
     private mutating func press(_ flags: CGEventFlags, _ now: Double) -> TalkGesture? {
         guard pressedAt == nil else { return nil }
         // With another modifier already down this is the start of a shortcut.
-        guard !Self.hasOthers(flags) else { return interrupt() }
+        guard !key.hasOthers(flags) else { return interrupt() }
         (pressedAt, misses) = (now, 0)
         return .pressed
     }
@@ -67,22 +75,43 @@ struct TalkKeyDetector {
         pressedAt = nil
         return .cancelled
     }
+}
 
-    /// The bits that tell the left Command key from the right one, `NX_DEVICELCMDKEYMASK` and `NX_DEVICERCMDKEYMASK`.
-    private static let left: UInt64 = 0x8, right: UInt64 = 0x10
-
-    /// Some keyboards and remappers leave those bits out, then any Command counts.
-    private static func isDown(_ flags: CGEventFlags) -> Bool {
-        flags.contains(.maskCommand) && (flags.rawValue & right != 0 || flags.rawValue & left == 0)
+extension TalkKey {
+    private var mask: CGEventFlags {
+        switch self {
+        case .rightCommand: return .maskCommand
+        case .rightOption, .leftOption: return .maskAlternate
+        case .rightControl, .leftControl: return .maskControl
+        case .rightShift: return .maskShift
+        }
     }
 
-    private static func hasOthers(_ flags: CGEventFlags) -> Bool {
-        !flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]) || flags.rawValue & left != 0
+    /// The bits that tell this key from the same one on the other side, `NX_DEVICERCMDKEYMASK` and its siblings.
+    private var device: (own: UInt64, twin: UInt64) {
+        switch self {
+        case .rightCommand: return (0x10, 0x8)
+        case .rightOption: return (0x40, 0x20)
+        case .leftOption: return (0x20, 0x40)
+        case .rightControl: return (0x2000, 0x1)
+        case .leftControl: return (0x1, 0x2000)
+        case .rightShift: return (0x4, 0x2)
+        }
+    }
+
+    /// Some keyboards and remappers leave those bits out, then the key on either side counts.
+    func isDown(_ flags: CGEventFlags) -> Bool {
+        flags.contains(mask) && (flags.rawValue & device.own != 0 || flags.rawValue & device.twin == 0)
+    }
+
+    func hasOthers(_ flags: CGEventFlags) -> Bool {
+        let all: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
+        return !flags.isDisjoint(with: all.subtracting(mask)) || flags.rawValue & device.twin != 0
     }
 
     /// Both must say so: a wrong "up" would cut the user off in the middle of a sentence.
-    static func isPhysicallyDown() -> Bool {
-        CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(TalkKey.keyCode))
-            || CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
+    func isPhysicallyDown() -> Bool {
+        CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(keyCode))
+            || CGEventSource.flagsState(.combinedSessionState).contains(mask)
     }
 }

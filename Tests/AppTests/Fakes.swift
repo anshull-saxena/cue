@@ -39,6 +39,7 @@ extension [Permission: Bool] {
 @MainActor final class FakeBackend: Backend {
     var environment: [String: String]
     var grants: [Permission: Bool]
+    var talkKey = TalkKey.standard
     var visionError: Error?
     var liveError: Error?
     var holdLive = false

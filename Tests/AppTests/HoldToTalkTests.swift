@@ -362,6 +362,17 @@ import SkySteerCore
         XCTAssertEqual([backend.runs[0].voiceStarts, backend.runs[0].voiceStops], [1, 1])
     }
 
+    /// The user's key is remembered, and a running session follows a change without ending.
+    func testTheTalkKeyIsKeptAndReachesTheRunningSession() async throws {
+        let backend = FakeBackend(grants: .executeAndTalk)
+        backend.talkKey = .rightOption
+        let model = await executing(backend), setting = try XCTUnwrap(backend.liveRequests.last).talkKey
+        XCTAssertEqual(setting.key, .rightOption)
+        model.talkKey = .leftControl
+        XCTAssertEqual([setting.key, backend.talkKey], [.leftControl, .leftControl])
+        XCTAssertTrue(model.hasLive)
+    }
+
     func testAHeldSentenceCanBeStoppedWhileItIsTranscribed() async {
         let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), key = backend.callbacks[0].onTalkKey
         model.receive(LabEvent(.instruction, run: 1, note: "Open Notes"), generation: model.generation)

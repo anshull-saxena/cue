@@ -62,11 +62,11 @@ public final class Takeover: @unchecked Sendable {
     public init() {}
 
     /// Real input from `sink` is allowed only while this monitor is listening and has seen the user.
-    public func start(target: any TakeoverTarget, sink: EventSink) throws {
+    public func start(target: any TakeoverTarget, sink: EventSink, talkKey: TalkKeySetting) throws {
         guard CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
         try lock.withLock {
             guard listener == nil else { throw Rejection.unavailable }
-            let next = Listener(session: target, sink: sink)
+            let next = Listener(session: target, sink: sink, setting: talkKey)
             try next.start()
             listener = next
         }
@@ -86,6 +86,7 @@ public final class Takeover: @unchecked Sendable {
     private final class Listener: @unchecked Sendable {
         private let session: any TakeoverTarget
         private let sink: EventSink
+        private let setting: TalkKeySetting
         /// Read and written on the tap thread only.
         private var own = OwnInput()
         /// On the tap thread only, too.
@@ -95,9 +96,8 @@ public final class Takeover: @unchecked Sendable {
         private var port: CFMachPort?
         private var inputSource: CFRunLoopSource?
 
-        init(session: any TakeoverTarget, sink: EventSink) {
-            self.session = session
-            self.sink = sink
+        init(session: any TakeoverTarget, sink: EventSink, setting: TalkKeySetting) {
+            (self.session, self.sink, self.setting) = (session, sink, setting)
         }
 
         func start() throws {
@@ -139,7 +139,7 @@ public final class Takeover: @unchecked Sendable {
                 }
                 while CFMachPortIsValid(tap) {
                     CFRunLoopRunInMode(.defaultMode, 0.25, false)
-                    if let gesture = talkKey.check(isDown: TalkKeyDetector.isPhysicallyDown) { session.talk(gesture) }
+                    if let gesture = talkKey.use(setting.key) ?? talkKey.check(isDown: talkKey.key.isPhysicallyDown) { session.talk(gesture) }
                     // A permission taken away ends this monitor for good: giving it back must not bring Execute back.
                     if CFMachPortIsValid(tap) && (!CGEvent.tapIsEnabled(tap: tap) || !CGPreflightListenEventAccess()
                                                   || !AXIsProcessTrusted() || !CGPreflightPostEventAccess()) {
@@ -192,6 +192,7 @@ public final class Takeover: @unchecked Sendable {
             sink.observedInput(port)
             if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !isOwn(type, event) { session.stop(reason.rawValue) }
             // After a takeover, so that dropping what was being said cannot let the task go on first.
+            if let gesture = talkKey.use(setting.key) { session.talk(gesture) }
             if let gesture = talkKey.take(type, event, now: ProcessInfo.processInfo.systemUptime) { session.talk(gesture) }
         }
     }
