@@ -1,10 +1,39 @@
 # SkySteer
 
-**Tell your Mac what to do, by voice or text.** SkySteer is a native Swift menu-bar app that clicks, types and drags on your Mac while you watch, and lets go the moment you take over.
+**Tell your Mac what to do, by voice or text.** SkySteer is a native Swift menu-bar app that looks at your screen, then clicks, types and drags for you. It can also read a page longer than your screen and answer questions about it. Take over at any moment and it lets go.
 
 Built by the VoiceCursor team as an independent open-source project, not affiliated with OpenAI.
 
-[Quickstart](#quickstart) · [Voice and controls](#voice-and-control) · [Cost and privacy](#cost-and-privacy) · [Setup help](docs/setup.md) · [Architecture](docs/architecture.md)
+![Side-by-side replay of four agents on the Speed Grid test, one lane each for Skydive, SkySteer, Freefall and OpenSky. Targets disappear at the times each agent hit them.](docs/assets/arena-race.gif)
+
+<sub>Replay of measured hit times, December 15–16, 2026, seed 3141. Conditions were not identical. [Watch as MP4](docs/assets/arena-race.mp4) · [Test notes](docs/arena.md)</sub>
+
+**It clicks about every 1.2 seconds.** In our Speed Grid test, SkySteer hit all ten targets in three runs out of three, with a median of 1,166 ms between hits. Freefall and OpenSky, two other open-source agents running the same model, did not finish any of their five valid runs. OpenAI's Skydive is faster, at 704 ms in the one run we have.
+
+**To try it**, build from source with three commands on macOS 14 or later, with your own OpenAI API key. Start with the [Quickstart](#quickstart).
+
+[Speed](#speed) · [Quickstart](#quickstart) · [Voice and controls](#voice-and-control) · [Cost and privacy](#cost-and-privacy) · [Safety](#safety-and-limits) · [Setup help](docs/setup.md) · [Architecture](docs/architecture.md)
+
+## Speed
+
+Speed Grid shows ten blue targets, one at a time, on an 8 × 8 grid. An agent has 30 seconds to click them all, counted from its first hit.
+
+| Agent | Targets hit | Median time between hits | Send to first click |
+| --- | --- | ---: | ---: |
+| Skydive (OpenAI) | 10 of 10 in 1 run | 704 ms | Not measured |
+| **SkySteer** | 10 of 10 in each of 3 runs | 1,166 ms | 1.4 s |
+| [Freefall](https://github.com/walidboulanouar/freefall) | 5 of 10 in each of 3 runs | 5,798 ms | 8.4 s |
+| [OpenSky](https://github.com/saadkamal/opensky) | 1 of 10 in each of 2 runs | None | 1.6 s, 3.0 s |
+
+**Test conditions.** SkySteer `558c0f8`, Freefall `c1bfb38` and OpenSky 0.6.2 ran on December 16, 2026, all with `gpt-6.1-terra` and three attempts each. For three runs, the table shows the middle of the three results. We spoiled one OpenSky attempt with a setup mistake and left it out. The three agents reached the model through different connections and service settings. Skydive ran once, on December 15, on an older version of the test page in a window one pixel shorter, and we did not record its model or speed setting.
+
+We wrote this test ourselves, the samples are small, and the SkySteer build is older than the current source. [Every run, every gap and the mistakes we made](docs/arena.md) are in the test notes.
+
+In that three-agent test, SkySteer also passed the popup and moving-form tasks in the four attempts that our monitor did not cut short. It cut short two more.
+
+The [Quick](docs/setup.md#execute-speed) setting skips the model's reasoning. On build `45728d1`, the middle of three Speed Grid runs was 912 ms with Quick and 1,245 ms with the default, Standard. Quick may make more mistakes on complex tasks.
+
+To shorten the wait between clicks, SkySteer reads the model's reply as it streams and starts checking an action as soon as its line is complete, even while the next line is still arriving. Turns within a task share one WebSocket and send only what is new. [Architecture](docs/architecture.md#streaming-and-pre-click-verification) follows a task from screenshot to click.
 
 ## Quickstart
 
@@ -68,24 +97,25 @@ The task, the microphone and the session end separately:
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, open **Model** and set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
-Ask about what is on the screen, such as "Summarize this page", and the answer appears in the capsule, where you can scroll, select and copy it. SkySteer scrolls through a long page to read it. The answer stays until the next task begins, you close it, or the session ends.
+Ask about what is on the screen, such as "Summarize this page", and the answer appears in the capsule, where you can scroll, select and copy it. SkySteer scrolls through a long page, takes notes as it reads, and answers from them. The answer stays until the next task begins, you close it, or the session ends.
 
 **Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the capsule says **No Action Taken**, **Sent · Not Verified**, **Question for You** or why the task failed. The final look only looks: it never sends input.
 
 ## Cost and privacy
 
-- **Direct to OpenAI.** SkySteer has no backend, account, or remote telemetry. Requests go directly to `api.openai.com` with HTTP redirects refused.
-- **Screen and text.** While a session is open, SkySteer captures your main display locally so it can check targets before acting. Each planning turn sends OpenAI one high-detail screenshot of your main display, your instruction, what was done so far, recent replies and the notes the model took while reading, and the identifier of the app in front, with `store` set to false. The model can also ask for one part of that screen in full resolution and for the names of running apps.
-- **Model checks and warm-ups.** **Check Model** sends a synthetic test image rather than your screen. Passing the check, opening the task field, holding the talk key, or turning on hands-free may also send a throttled warm-up request with a synthetic image at most once every 20 seconds per model. These requests can incur OpenAI charges before your first task.
-- **Audio.** The microphone is open only while you hold the talk key or hands-free is on. SkySteer then streams audio to OpenAI Realtime transcription, which OpenAI bills separately. Typed tasks need no microphone permission.
+- **Direct to OpenAI.** SkySteer has no backend, account, or remote telemetry. Requests go straight to `api.openai.com`, HTTP redirects are refused, and you pay OpenAI for what you use.
+- **Screen and text.** While a session is open, SkySteer captures your main display locally to check targets. Each planning turn sends OpenAI one high-detail screenshot of it, your instruction, what was done so far, recent replies, the model's notes, and the identifier of the app in front, with `store` set to false. The model can also ask for part of that screen in full resolution and for the names of running apps.
+- **Model checks and warm-ups.** **Check Model** sends a synthetic image, not your screen. Passing it, opening the task field, holding the talk key, or turning on hands-free may also send a warm-up request with a synthetic image, at most once every 20 seconds per model. These can incur charges before your first task.
+- **Audio.** The microphone is open only while you hold the talk key or hands-free is on. Audio then streams to OpenAI Realtime transcription, which is billed separately. Typed tasks need no microphone permission.
 - **API key.** A pasted key stays in memory until you choose **Forget Key** or quit, and is never written to disk or Keychain. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
-- **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay on your Mac in `~/Library/Logs/SkySteer/` and are never uploaded. Always-on trace logs record timings, action names, counts, fixed reason codes, and the build revision without screenshots, audio, task text, answers, or keys. For testing and review, **Record Sessions for Review** in the menu bar (off at every launch, never uploaded) writes local session folders under `~/Library/Logs/SkySteer/recordings/` containing instructions, uploaded screenshots (about 170 KB per request, one per request), raw model replies, commands with arguments and results, notes, answers, and `ask_user` exchanges — never audio or keys. Delete them anytime by removing the folder via **Show Recordings in Finder**.
+- **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay in `~/Library/Logs/SkySteer/` and are never uploaded. They hold timings, action names, counts, fixed reason codes and the build revision, without screenshots, audio, task text, answers or keys.
+- **Recordings.** **Record Sessions for Review** in the menu bar is off at every launch. When you turn it on, SkySteer saves instructions, uploaded screenshots, model replies, commands and answers on your Mac, never audio or keys. [What is saved and how to delete it](docs/setup.md#session-recordings-for-review)
 
 ## Safety and limits
 
 SkySteer can edit files, send messages and delete things, and does not ask first. Pausing cannot undo an action already sent to macOS. Stay nearby.
 
-SkySteer blocks recognized password fields, certain apps such as terminals and password managers, and the log out and lock screen shortcuts. It refuses a click or text when it cannot read what is at the target or which field has the keyboard, so apps without Accessibility support may not work. Misleading instructions on screen, a misheard word, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
+It blocks recognized password fields, certain apps such as terminals and password managers, and the log out and lock screen shortcuts. It refuses a click or text when it cannot read the target or tell which field has the keyboard, so apps without Accessibility support may not work. Misleading instructions on screen, a misheard word, or a focus change after a check can still lead to mistakes. [Read the security policy](SECURITY.md).
 
 <details>
 <summary>How pre-click target checks work (illustrated)</summary>
@@ -99,6 +129,7 @@ SkySteer blocks recognized password fields, certain apps such as terminals and p
 ## Learn more
 
 - [Setup and troubleshooting](docs/setup.md) covers everyday controls, permissions, signing, and task history.
+- [Arena notes](docs/arena.md) list every speed measurement, its conditions and its limits.
 - [Architecture](docs/architecture.md) follows a task through the native Swift app, from screen capture to input.
 - [Contributing](CONTRIBUTING.md) covers offline tests and how to report a problem. See also [agent instructions](AGENTS.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
