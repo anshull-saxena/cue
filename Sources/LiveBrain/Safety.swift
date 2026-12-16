@@ -234,6 +234,14 @@ public enum LiveAccessibility {
         return [.cannotComplete, .apiDisabled].contains(enhanced) ? enhanced : manual
     }
 
+    /// For any app whose focused field could not be read even so: the attribute VoiceOver sets, which wakes the hidden tree
+    /// of most web-based apps, whatever they are built with. Asked only of apps that needed it, once each.
+    static let voiceOver = AccessibilityTreeSwitch { pid in
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        return AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
+
     /// The app ships the Chromium Embedded Framework, as Spotify does.
     static func isChromiumEmbedded(_ bundle: URL) -> Bool {
         FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/Frameworks/Chromium Embedded Framework.framework").path)
