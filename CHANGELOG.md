@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Native macOS menu-bar app (`SkySteerApp`) with Connect OpenAI setup, explicit start of Execute, floating status capsule, and Task History viewer.
 - Local packaging and trial scripts (`Scripts/package.sh`, `Scripts/try.sh`) with automatic local/Apple certificate detection, ad-hoc fallback, and `--skip-cli` compatibility.
 - Open-source documentation and GitHub templates (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, and `.github/` issue and pull request templates).
-- **Execute speed** under **Model** in setup. **Standard** stays the default. **Quick** sends `reasoning.effort` as `none` in tasks only, and may make more mistakes on complex tasks.
+- **Execute Speed** in setup. **Standard** stays the default. **Quick** sends `reasoning.effort` as `none` in tasks only, and may make more mistakes on complex tasks.
 - Speech and text in any language, detected automatically. The model decides what words mean, including stopping the current task.
 - **Continue** goes on with a paused task from the current screen without repeating input. **Add to Task** corrects a running one. Task, microphone and session end separately.
 - The capsule tells **Done** from **No Action Taken**, **Sent · Not Verified** and **Question for You**, and names how you took over.
@@ -35,7 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Opening the task field or turning on hands-free connects to OpenAI again if the connection was lost, as holding the talk key already did, so the first action after Send does not wait for it. Trace logs record when and why a connection closed as `socket_closed`.
 - Sound without words, such as music or a cough, no longer pauses a running task. It goes on from a new picture. Words that were heard and then lost still pause it.
-- Setup numbers its three steps and marks each one when done. The floating panel highlights the main action for its current state.
+- Setup reads from top to bottom: allow Mac access, connect OpenAI, choose the speed, start. A finished step folds to one line, **Execute Speed** is always in view, and what Execute does stands in one short paragraph above **Start Execute**.
 - Takeover pauses only on `Esc`. Mouse movement, clicks, drags, scrolls and other key presses leave the task running. The listener must see one user input event before the first task.
 - Targets and fields that Accessibility cannot read are refused. A spoken sentence is planned on only once it is complete.
 - Changes on the screen no longer cancel a request that is under way. Keys are checked right before they are sent, as clicks were, so a dialog that opens between typing and Return does not get the Return.

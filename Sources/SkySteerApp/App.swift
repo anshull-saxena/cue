@@ -191,7 +191,13 @@ enum SkySteerMain {
         let host = NSHostingController(rootView: view)
         let window = makeWindow(host)
         window.title = title
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        if id == "connect" {
+            // As tall as its content, with one surface from edge to edge. The view has its own title.
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = NSColor(Theme.background)
+        } else { window.styleMask.insert(.resizable) }
         window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier(id)
         window.delegate = self

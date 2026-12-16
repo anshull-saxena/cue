@@ -36,7 +36,7 @@ To shorten the wait between clicks, SkySteer reads the model's reply as it strea
 
 Build from source on **macOS 14+** with **Swift 5.9+**. Install Xcode Command Line Tools with `xcode-select --install` if needed. There is no prebuilt download or notarized installer yet.
 
-You need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`, and you can change it under **Model** in **Connect OpenAI**. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
+You need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`, and you can change it under **Connect OpenAI** in the setup window. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
 
 ```sh
 git clone https://github.com/withalignai/skysteer.git
@@ -50,9 +50,9 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 
 **Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
 
-1. In **Connect OpenAI**, choose **Allow…** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key that has not been checked yet.
-2. Paste your key, choose **Check Model**, and wait for **Can see and point**.
-3. Read what Execute does and choose **Start Execute**. The floating capsule shows **EXECUTE**. Move the mouse or press a key once, so SkySteer knows it can notice you.
+1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key that has not been checked yet.
+2. Paste your key, choose **Check Model**, and wait for **Connected**.
+3. Read the lines above **Start Execute** and choose **Start Execute**. The floating capsule shows **EXECUTE**. Move the mouse or press a key once, so SkySteer knows it can notice you.
 4. Bring a blank TextEdit document to the front on your main display and choose **Type a Task**.
 5. Enter `Type hello in the document.` and press **Send**.
 
@@ -100,7 +100,7 @@ The task, the microphone and the session end separately:
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
 | Turn hands-free off | Right Command twice, the microphone button or **Stop Talking**. It is never turned on again by itself. |
 | Turn Execute off | **End Session**. |
-| Try faster replies | In **Settings…**, open **Model** and set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
+| Try faster replies | In **Settings…**, set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
 Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. SkySteer takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends. The capsule keeps the start of the answer, and **Show Answer** opens a closed bubble again.
 

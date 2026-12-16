@@ -31,12 +31,21 @@ enum Permission: String, CaseIterable, Identifiable {
         }
     }
 
+    var symbol: String {
+        switch self {
+        case .screen: return "display"
+        case .accessibility: return "cursorarrow"
+        case .inputMonitoring: return "keyboard"
+        case .microphone: return "mic"
+        }
+    }
+
     var purpose: String {
         switch self {
-        case .screen: return "Lets SkySteer see your main display. Allow it first: macOS may reopen SkySteer, which clears a key that has not been checked yet."
-        case .accessibility: return "Sends clicks and keys and checks targets."
-        case .inputMonitoring: return "Notices when you take over the mouse or keyboard, or hold the talk key."
-        case .microphone: return "Optional, for talking. Uploads what you say to OpenAI and detects the language. Typing always works."
+        case .screen: return "Sees your main display. Allow it first: macOS may reopen SkySteer."
+        case .accessibility: return "Clicks, types and checks targets."
+        case .inputMonitoring: return "Notices Esc and the talk key."
+        case .microphone: return "Optional. Sends what you say to OpenAI."
         }
     }
 }

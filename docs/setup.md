@@ -11,7 +11,7 @@ This guide covers everyday controls, keeping macOS permissions across rebuilds, 
 
 ## Execute speed
 
-Open **Model** in **Connect OpenAI** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`.
+Set **Execute Speed** in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`.
 
 - **Standard** is the default and sends `low`.
 - **Quick** sends `none`, so the model skips reasoning. It may make more mistakes on complex tasks, and some models don’t support it. If that happens, go back to **Standard**.
@@ -55,7 +55,7 @@ Turning one of the first three off ends Execute. Turning it on again does not st
 
 `Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch SkySteer another way and it inherits that variable, SkySteer can use it when the key field is empty. **Forget Key** ends the session, clears the pasted key and removes it from the Keychain, where SkySteer saves a key once it passes **Check Model**. To remove an inherited key, quit and reopen the app without that variable.
 
-- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app. If your account does not have access to the default model, expand **Model: gpt-6.1-terra** in **Connect OpenAI** and enter another image-capable OpenAI model.
+- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app. If your account does not have access to the default model, open **Connect OpenAI** in **Settings…** and enter another image-capable OpenAI model.
 - **macOS blocks a copied app:** Build from a checkout you trust on your own Mac instead of copying an unsigned or ad-hoc bundle from elsewhere. Keep Gatekeeper enabled.
 
 ## Task History and diagnostics
