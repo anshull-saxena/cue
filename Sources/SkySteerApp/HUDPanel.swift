@@ -306,6 +306,7 @@ struct HUDView: View {
                 Button("Open Settings", action: type).buttonStyle(CapsuleButtonStyle(tint: .accentColor))
             }
             Spacer(minLength: 4)
+            if model.isRecording { recordingBadge }
             HStack(spacing: 3) {
                 if model.mode == .live { Image(systemName: "cursorarrow").accessibilityHidden(true) }
                 Text(model.mode == .live ? "EXECUTE" : "IDLE")
@@ -318,6 +319,19 @@ struct HUDView: View {
                     .accessibilityHint("Turns Execute off and stops screen capture.")
             }
         }
+    }
+
+    private var recordingBadge: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Color.red).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text("REC")
+        }
+        .font(.caption2.weight(.semibold)).fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(Color.red.opacity(0.16), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.red.opacity(0.45)))
+        .help("Recording sessions locally for review.")
+        .accessibilityLabel("Recording for review")
     }
 
     private var typeLabel: String {

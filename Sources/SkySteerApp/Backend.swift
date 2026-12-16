@@ -60,6 +60,12 @@ enum Permission: String, CaseIterable, Identifiable {
 
 struct LiveRequest {
     let config: ProviderConfig
+    let recording: RecordingSwitch
+
+    init(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch()) {
+        self.config = config
+        self.recording = recording
+    }
 }
 
 struct LiveCallbacks {
@@ -120,6 +126,6 @@ enum WarmUp {
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
-        try await LiveBrainRun.make(config: request.config, callbacks: callbacks)
+        try await LiveBrainRun.make(config: request.config, recording: request.recording, callbacks: callbacks)
     }
 }

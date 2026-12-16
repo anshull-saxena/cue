@@ -27,6 +27,10 @@ import SkySteerCore
     /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
     @Published private(set) var talkPending = false
     @Published private(set) var starting = false
+    /// Off at every launch; records subsequent tasks locally while turned on.
+    @Published private(set) var isRecording = false
+
+    let recording = RecordingSwitch()
 
     private(set) var generation = 0
     /// The latest request to start a session. One still waiting for a permission is dropped when this moves on.
@@ -171,7 +175,7 @@ import SkySteerCore
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.talkKey(event, generation: current) } }
             })
         do {
-            let run = try await backend.makeLive(LiveRequest(config: config), callbacks: callbacks)
+            let run = try await backend.makeLive(LiveRequest(config: config, recording: recording), callbacks: callbacks)
             guard current == generation else {
                 await run.shutdown()
                 return false
@@ -217,6 +221,11 @@ import SkySteerCore
 
     func endSession() {
         _ = beginGeneration(.idle)
+    }
+
+    func toggleRecording() {
+        isRecording.toggle()
+        recording.isOn = isRecording
     }
 
     // MARK: Tasks

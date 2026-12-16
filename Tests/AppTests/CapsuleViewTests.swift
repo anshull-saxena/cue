@@ -101,4 +101,14 @@ import XCTest
         field.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         XCTAssertEqual([sent, cancelled], [1, 1])
     }
+
+    func testDrawsRecordingBadgeWithoutChangingCapsuleWidth() async throws {
+        let model = await connectedModel(FakeBackend(grants: .execute))
+        await model.startExecute()
+        let off = try draw(model, "recording-off")
+        model.toggleRecording()
+        XCTAssertTrue(model.isRecording)
+        let on = try draw(model, "recording-on")
+        XCTAssertEqual(on, off, "REC pill fits on the existing mode row")
+    }
 }
