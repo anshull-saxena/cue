@@ -300,6 +300,7 @@ actor VoiceEngine {
         guard continuous else {
             guard openIndex != nil, releasedAt == nil else { return }
             admit()
+            guard !isOver else { return }
             releasedAt = clock()
             return setStatus(.transcribing)
         }
@@ -326,6 +327,7 @@ actor VoiceEngine {
         guard !continuous, !isOver else { return false }
         // Pressed again before the last piece of the sentence before was in.
         if releasedAt != nil { endTalking() }
+        guard !isOver else { return false }
         guard openIndex == nil else { return true }
         (pressedAt, withheld) = (clock(), [])
         // Held before the microphone opens, which can take a while.
@@ -567,7 +569,8 @@ actor VoiceEngine {
             return
         }
         if code == "input_audio_buffer_commit_empty" {
-            if let i = utterances.firstIndex(where: { $0.committed && $0.result == nil }) {
+            // A confirmed sentence had sound, so the error is about a later one.
+            if let i = utterances.firstIndex(where: { $0.committed && !$0.confirmed && $0.result == nil }) {
                 utterances[i].result = .empty
                 drain()
             }
@@ -584,7 +587,11 @@ actor VoiceEngine {
         let now = clock()
         while let head = utterances.first, head.committed {
             var outcome = head.result
-            if outcome == nil, now - head.committedAt >= options.finalTimeout { outcome = .failed }
+            if outcome == nil, now - head.committedAt >= options.finalTimeout {
+                // Its late transcript would pass for the next sentence, so push to talk goes on over a new connection.
+                if !continuous { return fail(.timeout) }
+                outcome = .failed
+            }
             guard let outcome else { break }
             utterances.removeFirst()
             if let id = head.itemID { settledItems.insert(id) }

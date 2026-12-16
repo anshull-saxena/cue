@@ -384,6 +384,50 @@ final class VoiceInputTests: XCTestCase {
         }
     }
 
+    func testATimedOutHoldGivesItsConnectionUp() async throws {
+        let sockets = [FakeSocket(), FakeSocket()], opened = Recorder<Int>(), (clock, statuses) = (self.clock!, self.statuses!)
+        var options = VoiceOptions()
+        options.tick = 3600
+        let voice = VoiceInput(target: target, options: options, audio: audio,
+                               connect: { opened.add(1); return sockets[opened.all.count - 1] },
+                               clock: { clock.now }, onStatus: { statuses.add($0) })
+        sockets.forEach { $0.push(Server.updated) }
+        socket = sockets[0]
+        try await hold(voice)
+        await letGo(voice)
+        clock.advance(6)
+        await tick(voice)
+        XCTAssertEqual(target.calls, [.hold, .stop])
+        XCTAssertEqual(statuses.all.last, .failed)
+        XCTAssertTrue(sockets[0].closed)
+
+        socket = sockets[1]
+        try await hold(voice)
+        sockets[0].push(Server.committed("old"))
+        sockets[0].push(Server.completed("old", "Delete it."))
+        await letGo(voice)
+        socket.push(Server.committed("new"))
+        socket.push(Server.completed("new", "Open Notes."))
+        await waitUntil { self.submits.count == 1 }
+        XCTAssertEqual(submits, [.submit("Open Notes.", stillSpeaking: false, ticket: 4)])
+        await voice.abort()
+    }
+
+    func testAnEmptyCommitDoesNotBlameTheSentenceBeforeIt() async throws {
+        let voice = makeVoice()
+        socket.push(Server.updated)
+        try await hold(voice)
+        await letGo(voice)
+        socket.push(Server.committed("p1"))
+        try await hold(voice)
+        await letGo(voice)
+        socket.push(Server.error("input_audio_buffer_commit_empty"))
+        socket.push(Server.completed("p1", "Open Notes."))
+        await waitUntil { self.target.calls.count == 4 }
+        XCTAssertEqual(target.calls, [.hold, .hold, .submit("Open Notes.", stillSpeaking: false, ticket: 2), .release(ticket: 3)])
+        await voice.abort()
+    }
+
     func testAMicrophoneThatCannotOpenReleasesTheHold() async throws {
         audio.startError = ProviderError.invalidConfig("No microphone.")
         let voice = makeVoice()
