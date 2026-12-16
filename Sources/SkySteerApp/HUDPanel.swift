@@ -47,6 +47,8 @@ class HUDPanel: NSPanel {
     @Published var maxHeight: CGFloat = 600
     /// The answer bubble is on screen.
     @Published var answerOpen = false
+    /// The setup window has the keyboard, so it is the way to start and the capsule need not be.
+    @Published var setupInFront = false
 }
 
 @MainActor final class HUDPanelController: NSObject, NSWindowDelegate {
@@ -84,6 +86,7 @@ class HUDPanel: NSPanel {
         let host = NSHostingController(rootView: HUDView(model: model, hud: state, type: { [weak self] in self?.typeTask() },
                                                          submit: { [weak self] in self?.submit() },
                                                          cancel: { [weak self] in self?.cancelTyping() },
+                                                         start: { [weak self] in self?.start() },
                                                          showAnswer: { [weak self] in self?.bubble?.reopen() }))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
@@ -91,9 +94,9 @@ class HUDPanel: NSPanel {
         updateMaxHeight()
         panel.setContentSize(host.sizeThatFits(in: CGSize(width: HUDLayout.width, height: state.maxHeight)))
 
-        // A session that failed keeps the capsule up to say so.
-        model.$mode.combineLatest(state.$typing, model.$hud.map { $0.phase == .failed }).receive(on: RunLoop.main)
-            .sink { [weak self] mode, typing, failed in self?.setVisible(mode != .idle || typing || failed) }
+        // Off is a state of the capsule, not its absence: without it nothing on screen would lead back to SkySteer.
+        model.$mode.combineLatest(state.$typing, state.$setupInFront).receive(on: RunLoop.main)
+            .sink { [weak self] mode, typing, setup in self?.setVisible(mode == .live || typing || !setup) }
             .store(in: &watches)
         // Words typed for one session are never left for the next, which may use another key. Runs at once, not
         // on the next turn of the main loop, so nothing can be sent in between.
@@ -115,6 +118,13 @@ class HUDPanel: NSPanel {
         if !state.typing { model.primeForTask() }
         model.pauseForTyping()
         beginTyping()
+    }
+
+    /// Start Execute, pressed on the capsule. Setup opens when something is still missing, and says what.
+    func start() {
+        Task {
+            if await !model.startExecute(), model.mode == .idle { connect() }
+        }
     }
 
     private func beginTyping() {
@@ -181,6 +191,7 @@ struct HUDView: View {
     let type: () -> Void
     let submit: () -> Void
     let cancel: () -> Void
+    var start: () -> Void = {}
     var showAnswer: () -> Void = {}
     @FocusState private var fieldFocused: Bool
 
@@ -221,7 +232,9 @@ struct HUDView: View {
             Spacer(minLength: Theme.small)
             if model.isRecording { recordingBadge }
             if !isOn {
-                Button("Open Settings", action: type).buttonStyle(PillButtonStyle(kind: .primary))
+                Button(model.canStart ? "Start Execute" : "Open Settings", action: model.canStart ? start : type)
+                    .buttonStyle(PillButtonStyle(kind: .primary))
+                    .help(model.canStart ? "SkySteer clicks and types without asking. Esc takes over." : "Finish setting up SkySteer.")
             } else if !model.starting {
                 talkButton
                 IconButton(symbol: "keyboard", label: typeLabel, action: type)
@@ -235,7 +248,7 @@ struct HUDView: View {
 
     private var title: String {
         if model.starting { return "Starting…" }
-        return model.hud.title
+        return isOn || model.hud.phase == .failed ? model.hud.title : "SkySteer Is Off"
     }
 
     private var ring: Orb.Ring {

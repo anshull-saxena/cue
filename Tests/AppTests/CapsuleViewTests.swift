@@ -32,6 +32,10 @@ import XCTest
                       generation: model.generation)
         XCTAssertGreaterThan(try draw(model, "4-no-action"), first)
         XCTAssertLessThan(first, 50, "one row while nothing runs")
+        model.endSession()
+        XCTAssertEqual(try draw(model, "5-off"), first)
+        model.forgetKey()
+        try draw(model, "6-off-needs-setup")
     }
 
     /// Every other state a real task passes through, with the longest fixed reasons.

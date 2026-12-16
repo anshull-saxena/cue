@@ -56,7 +56,7 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 4. Bring a blank TextEdit document to the front on your main display and choose the keyboard button, **Type a Task**, on the capsule.
 5. Enter `Type hello in the document.` and press **Send**.
 
-Choose **End Session**, the power button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again.
+Choose **End Session**, the power button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again, on the capsule, which stays on screen, or in **Settings…**.
 
 <details>
 <summary>Build with an AI coding agent (build only, no launch or key access)</summary>

@@ -237,7 +237,7 @@ import SkySteerCore
 
     // MARK: Tasks
 
-    static let captureNotice = "Screen capture stopped. Choose Start Execute in Settings."
+    static let captureNotice = "Screen capture stopped. Choose Start Execute to go on."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Start Execute again."

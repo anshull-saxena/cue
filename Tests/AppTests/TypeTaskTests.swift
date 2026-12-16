@@ -83,7 +83,7 @@ import SkySteerCore
             XCTAssertFalse(panel.hasKeyboard)
             XCTAssertFalse(panel.allowsKey)
             await drainMain()
-            XCTAssertFalse(panel.shown, "no idle panel is left behind")
+            XCTAssertTrue(panel.shown, "the capsule stays, to start again")
         }
     }
 

@@ -103,8 +103,10 @@ import SkySteerCore
             try render(HUDView(model: model, hud: capsule.state, type: {}, submit: {}, cancel: {}), dark: dark, name: "capsule-capture-lost-\(dark)")
         }
         capsule.typeTask()
-        await drainMain()
         XCTAssertEqual(connects, 1)
+        XCTAssertNotEqual(model.hud.phase, .failed)
+        capsule.state.setupInFront = true
+        await drainMain()
         XCTAssertFalse(panel.shown)
         XCTAssertEqual(model.notice, AppModel.captureNotice, "Settings still says why")
     }

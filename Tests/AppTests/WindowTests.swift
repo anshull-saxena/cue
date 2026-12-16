@@ -190,6 +190,42 @@ import SkySteerCore
         XCTAssertFalse(panel.hasKeyboard)
     }
 
+    /// Whenever the session is over, something on screen leads back: setup while it is in front, else the capsule.
+    func testSomethingOnScreenAlwaysLeadsBack() async throws {
+        let backend = FakeBackend(grants: .execute)
+        let (model, delegate, panel) = await liveDelegate(backend)
+        model.endSession()
+        await drainMain()
+        XCTAssertTrue(panel.shown)
+        XCTAssertFalse(panel.allowsKey)
+
+        delegate.showConnect()
+        for leave in [delegate.windowDidResignKey, delegate.windowWillClose] {
+            delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: opened[0]))
+            await drainMain()
+            XCTAssertFalse(panel.shown)
+            leave(Notification(name: NSWindow.didResignKeyNotification, object: opened[0]))
+            await drainMain()
+            XCTAssertTrue(panel.shown)
+        }
+
+        XCTAssertFalse(model.hasLive, "nothing starts by itself")
+        delegate.hud?.start()
+        while !model.hasLive { await Task.yield() }
+        XCTAssertEqual(opened.count, 1, "nothing was missing, so setup stays away")
+    }
+
+    func testStartFromTheCapsuleOpensSetupWhenAPermissionIsMissing() async {
+        let backend = FakeBackend(grants: .execute)
+        let (model, delegate, _) = await liveDelegate(backend)
+        model.endSession()
+        backend.grants[.accessibility] = false
+        delegate.hud?.start()
+        while opened.isEmpty { await Task.yield() }
+        XCTAssertFalse(model.hasLive)
+        XCTAssertEqual(model.notice, AppModel.executeNeeds(.accessibility))
+    }
+
     func testReturningToSettingsLooksAtPermissionsAgainWithoutPrompting() async {
         let backend = FakeBackend()
         let model = AppModel(backend: backend), delegate = makeDelegate(model)

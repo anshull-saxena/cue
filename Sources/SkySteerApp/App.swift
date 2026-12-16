@@ -209,10 +209,21 @@ enum SkySteerMain {
     /// Coming back to Settings, also from System Settings, shows what macOS allows now.
     func windowDidBecomeKey(_ notification: Notification) {
         switch (notification.object as? NSWindow)?.identifier?.rawValue {
-        case "connect": Task { await model.refreshPermissions() }
+        case "connect":
+            hud?.state.setupInFront = true
+            Task { await model.refreshPermissions() }
         case "history": history.reload()
         default: break
         }
+    }
+
+    func windowDidResignKey(_ notification: Notification) { setupLeft(notification) }
+
+    /// Setup may now be behind other windows or gone. A menu bar app has no Dock icon to find it again, so the capsule
+    /// takes over.
+    private func setupLeft(_ notification: Notification) {
+        guard (notification.object as? NSWindow)?.identifier?.rawValue == "connect" else { return }
+        hud?.state.setupInFront = false
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -220,6 +231,7 @@ enum SkySteerMain {
     }
 
     func windowWillClose(_ notification: Notification) {
+        setupLeft(notification)
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
         windows[id] = nil
     }
