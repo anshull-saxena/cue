@@ -8,9 +8,9 @@ Desktop CUA Arena is a local web page with three simulated tasks. The VoiceCurso
 
 This document has three sets of measurements:
 
-1. [Same-model retest](#same-model-retest-december-16-2026) of SkySteer, Freefall and OpenSky, 27 attempts.
-2. [Skydive reference run](#skydive-reference-run-december-15-2026), one attempt.
-3. [Standard and Quick speed](#standard-and-quick-speed-december-16-2026) on a later SkySteer build.
+1. [Same-model retest](#same-model-retest) of SkySteer, Freefall and OpenSky, 27 attempts.
+2. [Skydive reference run](#skydive-reference-run), one attempt.
+3. [Standard and Quick speed](#standard-and-quick-speed) on a later SkySteer build.
 
 None of these runs use a published release, and they do not stand in for real desktop apps. The commit SHAs are local build labels. No local user paths, raw logs, screenshots, or credentials are included here.
 
@@ -35,9 +35,11 @@ Each run median (`p50`) is taken over the gaps between consecutive hits, so ten 
 
 The Quick and Standard rows come from different builds. On the same build, `45728d1`, the middle of three Standard runs was 1,245 ms.
 
-## Same-model retest (December 16, 2026)
+The [animation in the README](assets/arena-race.gif) replays the Quick run with the 912 ms median and the Skydive run. [Scripts/arena-race.py](../Scripts/arena-race.py) draws it from the recorded times in [arena-race.json](arena-race.json).
 
-SkySteer `558c0f8`, [OpenSky](https://github.com/saadkamal/opensky) 0.6.2 and [Freefall](https://github.com/walidboulanouar/freefall) `c1bfb38` each got three attempts at each task, all with `gpt-6.1-terra`. That makes 27 attempts. The order of the agents rotated between rounds. Nothing was rerun and nobody pressed Resume.
+## Same-model retest
+
+On December 16, 2026, SkySteer `558c0f8`, [OpenSky](https://github.com/saadkamal/opensky) 0.6.2 and [Freefall](https://github.com/walidboulanouar/freefall) `c1bfb38` each got three attempts at each task, all with `gpt-6.1-terra`. That makes 27 attempts. The order of the agents rotated between rounds. Nothing was rerun and nobody pressed Resume.
 
 ### Passes
 
@@ -99,9 +101,9 @@ Three of the 27 attempts were disturbed by us. They stay in the totals above and
 - While looking into the OpenSky error, the operator sent it one or two extra requests that were not scored.
 - Three attempts per task is a small sample. It describes these runs only. OpenSky and Freefall may have changed since the versions tested.
 
-## Skydive reference run (December 15, 2026)
+## Skydive reference run
 
-We ran OpenAI's Skydive once on Speed Grid, in the ChatGPT app for Mac with a typed prompt. It hit 10/10 with no misses, p50 704 ms, p90 786 ms, in 6333 ms from first to last hit.
+On December 15, 2026, we ran OpenAI's Skydive once on Speed Grid, in the ChatGPT app for Mac with a typed prompt. It hit 10/10 with no misses, p50 704 ms, p90 786 ms, in 6333 ms from first to last hit.
 
 Gaps between hits in milliseconds, in order: 580, 650, 750, 723, 679, 704, 749, 567, 930.
 
@@ -109,9 +111,9 @@ Gaps between hits in milliseconds, in order: 580, 650, 750, 723, 679, 704, 749, 
 - It ran on an older build of the Arena page, at `1504 × 728` CSS pixels with seed `3141`. The SkySteer runs used `1504 × 729` and the same seed.
 - It is a single run, so it says nothing about how much Skydive varies.
 
-## Standard and Quick speed (December 16, 2026)
+## Standard and Quick speed
 
-SkySteer build `45728d1`, `gpt-6.1-terra`, `fast` tier confirmed in the log of every run, Arena `8528ce8`, seed `3141`. [**Execute speed**](setup.md#execute-speed) was set in the app. **Standard** sends `low` reasoning effort and is the default. **Quick** sends `none`. The six Speed Grid runs alternated in the order Standard, Quick, Quick, Standard, Standard, Quick. All six hit 10/10 with no misses.
+These runs are from December 16, 2026: SkySteer build `45728d1`, `gpt-6.1-terra`, `fast` tier confirmed in the log of every run, Arena `8528ce8`, seed `3141`. [**Execute speed**](setup.md#execute-speed) was set in the app. **Standard** sends `low` reasoning effort and is the default. **Quick** sends `none`. The six Speed Grid runs alternated in the order Standard, Quick, Quick, Standard, Standard, Quick. All six hit 10/10 with no misses.
 
 | Speed | Speed Grid p50, three runs | Middle p50 | Send to first click, three runs | Popup Trap (1 run) | Moving form (1 run) |
 | --- | --- | ---: | --- | --- | --- |
