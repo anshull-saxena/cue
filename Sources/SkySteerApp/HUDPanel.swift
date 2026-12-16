@@ -8,6 +8,8 @@ enum HUDLayout {
     static let width: CGFloat = 380
     static let margin: CGFloat = 8
     static let minSize = CGSize(width: 240, height: 40)
+    /// Taller answers scroll inside the capsule.
+    static let answerHeight: CGFloat = 240
 
     static func frame(for content: CGSize, in visible: CGRect) -> CGRect {
         let maxWidth = max(minSize.width, visible.width - 2 * margin)
@@ -23,8 +25,7 @@ enum HUDLayout {
     }
 }
 
-/// Non-activating panel. It only accepts key status while the user is typing a task or can select text of an answer,
-/// which ends once they have said the next instruction, begin to say it hands-free, or send it.
+/// Non-activating panel. It only accepts key status while the user is typing a task.
 class HUDPanel: NSPanel {
     var allowsKey = false
     var place: ((CGSize) -> CGRect)?
@@ -54,7 +55,6 @@ class HUDPanel: NSPanel {
     let state = HUDController()
     private let panel: HUDPanel
     private var watches: Set<AnyCancellable> = []
-    private var canSelectAnswer = false
 
     init(model: AppModel, connect: @escaping () -> Void,
          makePanel: (CGRect, NSWindow.StyleMask) -> HUDPanel = {
@@ -97,17 +97,6 @@ class HUDPanel: NSPanel {
         model.$mode.dropFirst().filter { $0 != .live }
             .sink { [weak self] _ in self?.discardTyping() }
             .store(in: &watches)
-        // Copying selected text needs the keyboard. Runs at once, so the next task finds it back with the user's app:
-        // the words of an instruction come back only after this.
-        model.$hud.map { $0.answer != nil }.combineLatest(model.$instructing) { $0 && !$1 }.removeDuplicates()
-            .sink { [weak self] in self?.letSelectAnswer($0) }
-            .store(in: &watches)
-        // By itself the panel follows its content only on a later turn of the main loop.
-        model.onAnswerClosed = { [weak self, weak host] in
-            guard let self, let host else { return }
-            host.view.layoutSubtreeIfNeeded()
-            panel.setContentSize(host.preferredContentSize)
-        }
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.updateMaxHeight() }
             .store(in: &watches)
@@ -153,14 +142,9 @@ class HUDPanel: NSPanel {
         cancelTyping()
     }
 
-    private func letSelectAnswer(_ can: Bool) {
-        canSelectAnswer = can
-        if can { panel.allowsKey = true } else if !state.typing { yieldFocus() }
-    }
-
     /// Hands the keyboard back to the app the user was in, without activating SkySteer.
     private func yieldFocus() {
-        panel.allowsKey = canSelectAnswer
+        panel.allowsKey = false
         guard panel.isKeyWindow else { return }
         panel.orderOut(nil)
         panel.orderFrontRegardless()
@@ -186,35 +170,6 @@ class HUDPanel: NSPanel {
     }
 }
 
-/// The whole answer: as tall as it needs up to a limit, then it scrolls.
-struct AnswerView: View {
-    static let maxHeight: CGFloat = 320
-    let text: String
-    let close: () -> Void
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ScrollView {
-                Text(text).font(.body).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: Self.maxHeight)
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Button(copied ? "Copied" : "Copy") {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(text, forType: .string)
-                }
-                .accessibilityLabel("Copy answer")
-                Button("Close", action: close).accessibilityLabel("Close answer")
-            }
-            .buttonStyle(CapsuleButtonStyle())
-        }
-    }
-}
-
 struct HUDView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var hud: HUDController
@@ -227,12 +182,13 @@ struct HUDView: View {
         // A plain stack has a definite ideal height, so the panel never sizes itself to 0 x 0.
         VStack(alignment: .leading, spacing: 8) {
             header
-            if let detail = model.hud.detail {
+            if model.hud.phase == .answered, let answer = model.hud.detail {
+                answerView(answer)
+            } else if let detail = model.hud.detail {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.updatesFrequently)
             }
-            if let answer = model.hud.answer { AnswerView(text: answer, close: model.closeAnswer).id(answer) }
             if hud.typing { taskField }
             modeRow
             if model.mode == .live {
@@ -280,6 +236,25 @@ struct HUDView: View {
             .buttonStyle(CapsuleButtonStyle(tint: .red))
             .disabled(!model.canStop)
             .accessibilityHint("Stops the current task now.")
+        }
+    }
+
+    /// A summary can be long: it scrolls inside the capsule, can be selected, and copied in one click.
+    private func answerView(_ answer: String) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            ScrollView {
+                Text(answer).font(.callout).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxHeight: HUDLayout.answerHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(answer, forType: .string)
+            }
+            .buttonStyle(CapsuleButtonStyle())
+            .accessibilityHint("Copies the answer to the clipboard.")
         }
     }
 
@@ -369,7 +344,7 @@ struct HUDView: View {
         switch phase {
         case .blocked, .paused, .unverified, .asking: return .orange
         case .failed: return .red
-        case .done: return .green
+        case .done, .answered: return .green
         default: return .accentColor
         }
     }

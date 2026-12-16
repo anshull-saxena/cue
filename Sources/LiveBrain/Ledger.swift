@@ -14,12 +14,48 @@ struct ActionRecord: Equatable {
 struct Ledger {
     private(set) var instructions: [String] = []
     private(set) var actions: [ActionRecord] = []
-    /// What the model wrote down while reading. Only ever sent back to the model.
+
+    /// What the model wrote down from screens it no longer sees. Task content: in memory only, never logged.
     private(set) var notes: [String] = []
 
-    mutating func told(_ text: String) { instructions.append(text) }
+    static let notesLimit = 6000, noteLimit = 600
+    /// From here on every request says the notes are nearly full.
+    static let notesWarning = 4800
 
-    mutating func note(_ text: String) { notes.append(text) }
+    var notesLength: Int { notes.reduce(0) { $0 + $1.count } }
+
+    enum NoteResult: Equatable { case kept, cut, full }
+
+    /// A note longer than `noteLimit` is cut; one that does not fit is refused, so nothing older is lost.
+    mutating func note(_ text: String) -> NoteResult {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kept = String(text.prefix(Self.noteLimit))
+        guard notesLength + kept.count <= Self.notesLimit else { return .full }
+        notes.append(kept)
+        return kept.count < text.count ? .cut : .kept
+    }
+
+    /// Replaces every note. Refused when the new version does not fit either.
+    mutating func rewriteNotes(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count <= Self.notesLimit else { return false }
+        notes = text.isEmpty ? [] : [text]
+        return true
+    }
+
+    /// The block every full request carries. Nil while there are none.
+    var notesBlock: String? {
+        guard !notes.isEmpty else { return nil }
+        var text = "Your notes from earlier screens of this task, oldest first:\n"
+            + notes.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        let length = notesLength
+        if length >= Self.notesWarning {
+            text += "\nNotes are nearly full (\(length) of \(Self.notesLimit) characters): rewrite them shorter with notes_rewrite before you add more."
+        }
+        return text
+    }
+
+    mutating func told(_ text: String) { instructions.append(text) }
 
     mutating func queue(_ name: String) -> Int {
         let id = (actions.last?.id ?? 0) + 1
@@ -35,7 +71,7 @@ struct Ledger {
 
     var hasSent: Bool { count(.sent, .partial, .verified) > 0 }
 
-    /// For the model: the words so far, the latest steps and all its notes. Short on purpose; the new picture says the rest.
+    /// For the model: the words so far and the latest steps. Short on purpose; the new picture says the rest.
     var summary: String {
         func list(_ states: [ActionRecord.State]) -> String {
             let found = actions.filter { states.contains($0.state) }.suffix(20).map { "#\($0.id) \($0.name)\($0.state == .partial ? " (partly)" : "")" }
@@ -43,6 +79,5 @@ struct Ledger {
         }
         return "Instruction: " + instructions.suffix(6).joined(separator: "\nThen: ")
             + "\nSent to the Mac: " + list([.sent, .partial, .verified]) + ". Not done: " + list([.queued, .refused, .cancelled]) + "."
-            + (notes.isEmpty ? "" : "\nYour notes:\n" + notes.joined(separator: "\n"))
     }
 }

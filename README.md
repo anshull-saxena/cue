@@ -68,7 +68,7 @@ The task, the microphone and the session end separately:
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, open **Model** and set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
-Ask about what is on the screen, such as "Summarize this page", and the answer appears in the capsule, where you can scroll, select and copy it. SkySteer scrolls through a long page to read it. The answer stays until the next task begins, you close it, or the session ends.
+Ask about what is on the screen, such as "Summarize this page", and the answer appears in the capsule, where you can scroll and copy it. SkySteer scrolls through a long page to read it. The answer stays until the next task begins or the session ends.
 
 **Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the capsule says **No Action Taken**, **Sent · Not Verified**, **Question for You** or why the task failed. The final look only looks: it never sends input.
 

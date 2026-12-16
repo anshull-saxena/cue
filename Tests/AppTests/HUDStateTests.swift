@@ -25,6 +25,23 @@ final class HUDStateTests: XCTestCase {
         XCTAssertFalse(hud.isActive)
     }
 
+    func testAnAnswerEndsTheRunAndKeepsTheWholeText() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.instruction, run: 1, note: "Summarize this page"))
+        let summary = String(repeating: "A long summary line.\n", count: 40)
+        hud.apply(LabEvent(.answered, run: 1, note: summary))
+        XCTAssertEqual(hud.phase, .answered)
+        XCTAssertEqual(hud.title, "Answer")
+        XCTAssertEqual(hud.detail, summary)
+        XCTAssertFalse(hud.isActive)
+        XCTAssertFalse(hud.isResumable)
+        hud.voice(listening: true)
+        hud.voice(listening: false)
+        XCTAssertEqual(hud.detail, summary, "talking does not hide it")
+        hud.apply(LabEvent(.instruction, run: 2))
+        XCTAssertNil(hud.detail)
+    }
+
     func testStaleRejectionShowsBlockedAndRelooks() {
         var hud = HUDState()
         hud.apply(LabEvent(.command, run: 1, turn: 1, verb: "click"))
@@ -120,27 +137,6 @@ final class HUDStateTests: XCTestCase {
         var hud = HUDState()
         hud.apply(LabEvent(.failed, run: 1, reason: .stuck, note: "No such button"))
         XCTAssertEqual(hud.detail, "No such button")
-    }
-
-    func testAnAnswerStaysUntilTheNextTaskOrTheUserClosesIt() {
-        var hud = HUDState()
-        hud.apply(LabEvent(.instruction, run: 1))
-        hud.apply(LabEvent(.answered, run: 1, note: "One\nTwo"))
-        XCTAssertEqual(hud.title, "Answer")
-        XCTAssertFalse(hud.isActive)
-        XCTAssertFalse(hud.isResumable)
-        hud.voice(listening: true)
-        hud.voice(listening: false)
-        XCTAssertEqual(hud.phase, .answered)
-        // A sentence that was dropped says so above the answer.
-        hud.apply(LabEvent(.stopped, run: 2, reason: .cancelled))
-        hud.voice(listening: true)
-        XCTAssertEqual(hud.answer, "One\nTwo")
-        var closed = hud
-        closed.closeAnswer()
-        XCTAssertNil(closed.answer)
-        hud.apply(LabEvent(.instruction, run: 3))
-        XCTAssertNil(hud.answer)
     }
 
     func testVoiceListeningOnlyWhileIdleOrPlanning() {

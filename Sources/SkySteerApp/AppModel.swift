@@ -19,9 +19,6 @@ import SkySteerCore
     @Published private(set) var talking = false
     /// The talk key is held, and the microphone open only for as long.
     @Published private(set) var holding = false
-    /// The user is giving an instruction by voice that no task has yet. It ends when the words are delivered or come to
-    /// nothing.
-    @Published private(set) var instructing = false
     /// The last hold had no words in it.
     @Published private(set) var unheard = false
     /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
@@ -164,10 +161,6 @@ import SkySteerCore
             onEvent: { [weak self] event in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(event, generation: current) } }
             },
-            onTaken: { [weak self] in
-                guard let self, current == generation else { return }
-                closeAnswer()
-            },
             onCaptureStopped: { [weak self] in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.captureStopped(generation: current) } }
             },
@@ -211,7 +204,7 @@ import SkySteerCore
             Task { await old.shutdown() }
         }
         hud = HUDState()
-        (holding, unheard, instructing) = (false, false, false)
+        (holding, unheard) = (false, false)
         starting = false
         missingForExecute = nil
         notice = nil
@@ -256,8 +249,6 @@ import SkySteerCore
         }
         // Advice for before the first task. Anything that still needs the user stays.
         if notice == Self.readyNotice { notice = nil }
-        // The keyboard and the screen below the answer belong to the user's app from here on.
-        closeAnswer()
         live.submit(text, sentAt: sentAt)
     }
 
@@ -269,15 +260,6 @@ import SkySteerCore
         guard live != nil else { return }
         live?.stop()
         hud.stoppedByUser()
-    }
-
-    /// Set by the capsule, which has shrunk when this returns.
-    var onAnswerClosed: () -> Void = {}
-
-    func closeAnswer() {
-        guard hud.answer != nil else { return }
-        hud.closeAnswer()
-        onAnswerClosed()
     }
 
     /// Only ever the user's own press. The task goes on from a new picture and from what it has done; nothing queued
@@ -342,13 +324,8 @@ import SkySteerCore
         talkRequest += 1
         talkPending = false
         guard talking else { return }
-        (talking, instructing) = (false, false)
+        talking = false
         hud.voice(listening: false)
-    }
-
-    /// Follows a microphone. The words of a sentence are delivered before the microphone says that it listens again.
-    private func follow(_ status: VoiceStatus, from start: VoiceStatus) {
-        if status == start { instructing = true } else if [.listening, .off, .failed].contains(status) { instructing = false }
     }
 
     // MARK: Talk key
@@ -364,8 +341,6 @@ import SkySteerCore
     }
 
     private func held(_ status: VoiceStatus) {
-        // Until the key is let go it may still turn out to be part of a shortcut, such as one that copies the answer.
-        follow(status, from: .transcribing)
         if status == .unheard {
             unheard = true
             return
@@ -413,7 +388,6 @@ import SkySteerCore
 
     private func voice(_ status: VoiceStatus, request: Int) {
         guard request == talkRequest else { return }
-        follow(status, from: .speaking)
         switch status {
         case .listening, .speaking: hud.voice(listening: true)
         case .transcribing: hud.voice(listening: false)
