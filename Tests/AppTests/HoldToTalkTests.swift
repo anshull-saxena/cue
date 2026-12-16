@@ -263,6 +263,156 @@ import SkySteerCore
     }
 }
 
+/// An answer on the screen, its text selected, and the next instruction spoken: real app state, capsule, session, voice
+/// engine and brain. The panel is never shown.
+@MainActor final class TalkAfterAnswerTests: XCTestCase {
+    /// The Mac as it is while the capsule is there: it may have the keyboard, and a tall one covers the app.
+    private final class CapsuleDesktop: LiveDesktop {
+        private let app = PlainDesktop(), own = ElementRef(pid: getpid(), role: "AXStaticText", object: NSObject())
+        var panel: FakePanel!, small: CGFloat = 0
+        /// Whether the capsule was still tall at each look at the windows.
+        var looks: [Bool] = []
+        private var isTall: Bool { panel.frame.height > small + 100 }
+        func target(at point: CGPoint) -> LiveTarget { app.target(at: point) }
+        /// macOS takes a moment to give the keyboard to the app again.
+        private var hasFocus: Bool { panel.hasKeyboard || nowMs() < panel.gaveKeyboardBackAt + 60 }
+        func focus() -> LiveTarget { hasFocus ? LiveTarget(isPassword: false, pid: getpid(), element: own) : app.focus() }
+        func focusedElement() -> ElementRef? { focus().element }
+        func display() -> CGRect { app.display() }
+        func frontApp() -> (pid: Int32, bundleID: String?)? { app.frontApp() }
+        func bundleID(pid: Int32) -> String? { app.bundleID(pid: pid) }
+        func windows() -> [WindowStamp] {
+            looks.append(isTall)
+            let capsule = CGRect(x: 0, y: 0, width: 200, height: isTall ? 100 : 10)
+            return [WindowStamp(id: 9, pid: getpid(), bounds: capsule, isOwn: true, layer: 25)] + app.windows()
+        }
+        var secureInput: Bool { false }
+        var ownsKeyboard: Bool { panel.hasKeyboard }
+        func text(of field: ElementRef) -> String? { nil }
+        func apps() -> [String] { [] }
+        func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws {}
+    }
+
+    private let script = ScriptedModel(), events = EventList(), sink = ListSink(), desk = Desk(), desktop = CapsuleDesktop()
+    private var model: AppModel!, controller: HUDPanelController!, bridge: LiveBridge!, panel: FakePanel!
+
+    override func setUp() async throws {
+        let backend = FakeBackend(grants: .executeAndTalk)
+        backend.makeRun = { [unowned self, unowned backend] in
+            let (script, events, desk, callbacks) = (script, events, desk, backend.callbacks[0])
+            let brain = LiveBrain(options: LiveOptions(), key: "k", frames: StillScreen(), desktop: desktop, sink: sink, log: nil,
+                                  onEvent: { events.add($0); callbacks.onEvent($0) },
+                                  reader: { request, _, first, line in try await script.reply(to: request, first: first, line: line) })
+            brain.onTaken = callbacks.onTaken
+            brain.start()
+            bridge = LiveBridge(gate: brain.gate) { work in DispatchQueue.main.async { MainActor.assumeIsolated { work(brain) } } }
+            let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
+                VoiceInput(target: target, audio: desk.microphone(), connect: { desk.connect() }, onStatus: status)
+            }
+            run.listenToTalkKey(apiKey: "k", log: nil, mayListen: { true }, notify: callbacks.onTalkKey)
+            return run
+        }
+        model = await connectedModel(backend)
+        await model.startExecute()
+        controller = HUDPanelController(model: model, connect: {}, makePanel: { [unowned self] in
+            panel = FakePanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
+            return panel
+        })
+        desktop.panel = panel
+        await drainMain()
+        desktop.small = panel.frame.height
+    }
+
+    override func tearDown() async throws {
+        model.endSession()
+        await drainMain()
+    }
+
+    private func until(line: UInt = #line, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() {
+            if Date() > deadline { return XCTFail("Condition not met in time", line: line) }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    /// Shows a long answer and puts the keyboard on its text.
+    private func showAnswer(then next: [[String]]) async {
+        script.script = [["answer " + String(repeating: "Line\n", count: 30)]] + next
+        model.submitTask("Summarize this")
+        await until { self.model.hud.answer != nil && self.panel.frame.height > self.desktop.small + 100 }
+        XCTAssertTrue(panel.allowsKey)
+        panel.makeKeyAndOrderFront(nil)
+        desktop.looks = []
+    }
+
+    /// Holds the key and speaks, then lets go. Up to then it may be a slow Command-C on the answer.
+    private func say() async {
+        bridge.talk(.pressed)
+        await until { self.desk.open == 1 }
+        desk.feed()
+        await until { self.model.holding }
+        for _ in 0..<4 { desk.feed() }
+        XCTAssertTrue(panel.hasKeyboard)
+        bridge.talk(.released)
+        await until { self.desk.commits == 1 && self.model.instructing }
+    }
+
+    func testTheFirstCommandsOfASpokenTaskAreNotRefused() async {
+        await showAnswer(then: [["type hello", "click 100 60"], ["done"]])
+        await say()
+        XCTAssertFalse(panel.hasKeyboard)
+        XCTAssertFalse(panel.allowsKey, "a click on the answer does not take it back")
+        XCTAssertNotNil(model.hud.answer, "it can be read while asking about it")
+        // The transcript takes longer than the keyboard.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        desk.final("a", "Write hello")
+        await until { self.events.kinds.contains(.finished) }
+        XCTAssertFalse(events.kinds.contains(.rejected), "\(events.all.compactMap(\.reason))")
+        XCTAssertEqual(sink.actions, [.text("hello"), .click(CGPoint(x: 100, y: 60), count: 1)])
+        XCTAssertEqual(desktop.looks.first, false, "the answer is gone before the first look")
+        XCTAssertNil(model.hud.answer)
+    }
+
+    func testSpeechWithoutWordsLeavesTheAnswerToSelect() async {
+        await showAnswer(then: [])
+        await say()
+        XCTAssertFalse(panel.hasKeyboard || panel.allowsKey)
+        desk.final("a", "")
+        await until { !self.model.instructing }
+        XCTAssertNotNil(model.hud.answer)
+        XCTAssertTrue(panel.allowsKey)
+        XCTAssertFalse(panel.hasKeyboard)
+    }
+
+    func testCopyingTheAnswerWithTheTalkKeyLeavesItTheKeyboard() async {
+        await showAnswer(then: [])
+        for slowly in [false, true] {
+            bridge.talk(.pressed)
+            await until { self.desk.open == 1 }
+            if slowly { await until { self.model.holding } }
+            bridge.talk(.cancelled)
+            await until { self.desk.open == 0 && !self.model.holding }
+            await drainMain()
+            XCTAssertTrue(panel.hasKeyboard && panel.allowsKey, "slowly: \(slowly)")
+        }
+    }
+
+    func testHandsFreeGivesTheKeyboardBackWhenTheUserBeginsToSpeak() async {
+        await showAnswer(then: [["type hello"], ["done"]])
+        await model.toggleTalk()
+        await until { self.desk.open == 1 }
+        XCTAssertTrue(panel.hasKeyboard, "listening alone changes nothing")
+        for _ in 0..<4 { desk.feed() }
+        await until { self.model.instructing }
+        XCTAssertFalse(panel.hasKeyboard || panel.allowsKey)
+        XCTAssertNotNil(model.hud.answer)
+        await model.toggleTalk()
+        XCTAssertFalse(model.instructing, "closing the microphone ends it")
+        XCTAssertTrue(panel.allowsKey)
+    }
+}
+
 // MARK: Scripted parts
 
 /// Hands out microphones and connections, and knows how many microphones are open.

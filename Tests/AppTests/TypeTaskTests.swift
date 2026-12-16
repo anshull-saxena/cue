@@ -1,4 +1,5 @@
 import AppKit
+import LiveBrain
 import XCTest
 import SkySteerCore
 @testable import SkySteerApp
@@ -128,6 +129,27 @@ import SkySteerCore
         XCTAssertFalse(panel.allowsKey)
     }
 
+    func testSendingATaskTakesTheAnswerAndItsKeyboardAwayAtOnce() async {
+        let backend = FakeBackend(grants: .execute)
+        let model = await connectedModel(backend)
+        await model.startExecute()
+        let controller = makeController(model)
+        await drainMain()
+        let small = panel.frame.height
+        model.receive(LabEvent(.answered, run: 1, note: String(repeating: "Line\n", count: 30)), generation: model.generation)
+        await drainMain()
+        XCTAssertGreaterThan(panel.frame.height, small + 100)
+        panel.makeKeyAndOrderFront(nil)
+        controller.typeTask()
+        controller.state.text = "Open Notes"
+        controller.submit()
+        XCTAssertEqual(backend.runs[0].submits, ["Open Notes"])
+        XCTAssertFalse(panel.hasKeyboard)
+        XCTAssertFalse(panel.allowsKey, "a click on the capsule no longer takes it")
+        XCTAssertNil(model.hud.answer)
+        XCTAssertLessThan(panel.frame.height, small + 100, "nothing waits for a later turn of the main loop")
+    }
+
     func testClosingTheFieldKeepsTheDraftAndSendsNothing() async {
         let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
@@ -160,9 +182,13 @@ import SkySteerCore
 final class FakePanel: HUDPanel {
     private(set) var hasKeyboard = false
     private(set) var shown = false
+    private(set) var gaveKeyboardBackAt = 0.0
 
     override var isKeyWindow: Bool { hasKeyboard }
     override func makeKeyAndOrderFront(_ sender: Any?) { (hasKeyboard, shown) = (true, true) }
     override func orderFrontRegardless() { shown = true }
-    override func orderOut(_ sender: Any?) { (hasKeyboard, shown) = (false, false) }
+    override func orderOut(_ sender: Any?) {
+        if hasKeyboard { gaveKeyboardBackAt = nowMs() }
+        (hasKeyboard, shown) = (false, false)
+    }
 }

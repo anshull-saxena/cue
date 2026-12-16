@@ -117,6 +117,27 @@ import SkySteerCore
         XCTAssertFalse(server.texts[3].contains("Your notes:"), "notes belong to their task")
     }
 
+    /// The capsule takes the last answer away then. An earlier sentence that still waits counts once the next one was empty.
+    func testWordsAreReportedInTheStepThatTakesThem() async {
+        let brain = start([])
+        var taken = 0
+        brain.onTaken = { taken += 1 }
+        let first = brain.gate.advance(held: true)
+        brain.holdForSpeech(ticket: first)
+        let second = brain.gate.advance(held: true)
+        brain.holdForSpeech(ticket: second)
+        brain.hearEarlier(text: "Open the report", ticket: first)
+        XCTAssertEqual(taken, 0)
+        brain.releaseSpeech(ticket: brain.gate.advance(from: second)!)
+        XCTAssertEqual(taken, 1)
+        await ended(brain, .finishedWithoutAction)
+        brain.hear(text: "Too late", ticket: second)
+        XCTAssertEqual(taken, 1)
+        brain.submit("Open Notes")
+        XCTAssertEqual(taken, 2)
+        await ended(brain, .finishedWithoutAction, 2)
+    }
+
     func testNotesOutliveAPause() async {
         let brain = start(["note total is 42", "wait 3000", "answer 42"])
         brain.submit("What is the total?")

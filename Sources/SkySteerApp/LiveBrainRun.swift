@@ -124,6 +124,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(),
                               sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
                               connect: { try ResponsesSocket(apiKey: key) })
+        brain.onTaken = callbacks.onTaken
         let box = WeakBrain(brain)
         let bridge = LiveBridge(gate: brain.gate) { work in
             DispatchQueue.main.async { MainActor.assumeIsolated { if let brain = box.brain { work(brain) } } }

@@ -48,6 +48,8 @@ public struct Sent: Sendable {
     private var taskLog: LiveRunLog?, requestLog: LiveRunLog?
     private var taskCount = 0, taskEnded = true
     private let onEvent: (LabEvent) -> Void
+    /// Words were taken and will be acted on. Called within that step, so before any of the Mac is read for them.
+    public var onTaken: () -> Void = {}
     private let reader: LiveReader
     /// The session's lasting connection. Nil means HTTPS for every request.
     private let socket: LiveSocket?
@@ -135,6 +137,7 @@ public struct Sent: Sendable {
         guard interrupted != nil, !pending.contains(where: { $0.sent != nil || $0.isContinue }),
               let ticket = gate.replaceSpeech(held: false) else { return }
         log?.write("task_continued")
+        onTaken()
         (run, heardAt, speaking, emptyReplies) = (ticket, ticket, false, 0)
         pending = [Words(utterance: ticket, text: "", at: nowMs())]
         emit(LabEvent(.preparing, run: run))
@@ -153,6 +156,7 @@ public struct Sent: Sendable {
         guard !text.isEmpty else { return }
         let ticket = ticket ?? gate.advance()
         guard gate.accept(ticket) else { return }
+        onTaken()
         let words = Words(utterance: ticket, text: text, at: nowMs(), sent: sent)
         log?.write("text_submitted", at: words.at, ["utterance": ticket])
         speaking = false
@@ -278,6 +282,7 @@ public struct Sent: Sendable {
         (isGoing ? taskLog : log)?.write("speech_empty")
         // Also words of an earlier sentence that still wait here are open to takeover from now on.
         guard isGoing, gate.accept(ticket) else { return }
+        onTaken()
         run = ticket
         emit(LabEvent(.preparing, run: run))
     }
