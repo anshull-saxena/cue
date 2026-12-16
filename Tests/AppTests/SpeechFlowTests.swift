@@ -90,28 +90,36 @@ import SkySteerCore
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)])
     }
 
-    func testAnEmptyFinalOrALostConnectionPausesTheRunningTask() async {
-        for dropped in [false, true] {
-            if dropped {
-                try? await tearDown()
-                try? await setUp()
-            }
-            model.script = [["wait 400", "click 100 60"]]
-            brain.submit("Open the report")
-            await until { self.events.kinds.contains(.command) }
-            audio.feed(loud: true, chunks: 4)
-            await until { self.brain.gate.isSpeaking }
-            if dropped { socket.drop() } else {
-                audio.feed(loud: false, chunks: 6)
-                final("a", "")
-            }
-            await until { self.events.kinds.contains(.stopped) && !self.brain.isTaskOpen }
-            XCTAssertFalse(brain.isAwaitingSpeech)
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            XCTAssertTrue(sink.actions.isEmpty)
-            XCTAssertEqual(events.all.last?.reason, .speechLost)
-            XCTAssertTrue(brain.canContinue)
-        }
+    func testALostConnectionPausesTheRunningTask() async {
+        model.script = [["wait 400", "click 100 60"]]
+        brain.submit("Open the report")
+        await until { self.events.kinds.contains(.command) }
+        audio.feed(loud: true, chunks: 4)
+        await until { self.brain.gate.isSpeaking }
+        socket.drop()
+        await until { self.events.kinds.contains(.stopped) && !self.brain.isTaskOpen }
+        XCTAssertFalse(brain.isAwaitingSpeech)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(events.all.last?.reason, .speechLost)
+        XCTAssertTrue(brain.canContinue)
+    }
+
+    func testNoiseHoldsTheRunningTaskButDoesNotPauseIt() async {
+        model.script = [["wait 400", "click 100 60"], ["click 20 20"], ["done"]]
+        brain.submit("Open the report")
+        await until { self.events.kinds.contains(.command) }
+        audio.feed(loud: true, chunks: 4)
+        await until { self.brain.gate.isSpeaking }
+        audio.feed(loud: false, chunks: 6)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(model.calls, 1, "nothing is planned before the transcript is back")
+        final("a", "")
+        await until { self.events.kinds.contains(.finished) }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "what was voided stays void")
+        XCTAssertFalse(events.kinds.contains(.stopped))
+        XCTAssertFalse(brain.isAwaitingSpeech)
     }
 
     func testEscapeDropsTheFinalThatFollows() async {

@@ -284,8 +284,8 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
-    func testAnEmptyFailedOrMissingFinalStopsWhatWasHeld() async throws {
-        for ending in ["empty", "failed", "missing", "dropped"] {
+    func testAFailedOrMissingFinalStopsWhatWasHeld() async throws {
+        for ending in ["failed", "missing", "dropped"] {
             resetFakes()
             let voice = makeVoice()
             try await voice.start(continuous: true)
@@ -294,7 +294,6 @@ final class VoiceInputTests: XCTestCase {
             socket.push(Server.delta("i1", "Open the report"))
             await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
             switch ending {
-            case "empty": socket.push(Server.completed("i1", " "))
             case "failed": socket.push(Server.failed("i1"))
             case "missing": clock.advance(6); await tick(voice)
             default: socket.drop()
@@ -303,6 +302,19 @@ final class VoiceInputTests: XCTestCase {
             XCTAssertEqual(submits, [], ending)
             await voice.abort()
         }
+    }
+
+    func testAnEmptyFinalReleasesWhatWasHeldWithoutStoppingIt() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(Server.updated)
+        speak(); pause()
+        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
+        let held = target.speechTicket
+        socket.push(Server.completed("i1", " "))
+        await waitUntil { self.target.calls.count == 2 }
+        XCTAssertEqual(target.calls, [.hold, .release(ticket: held)])
+        await voice.abort()
     }
 
     func testNoiseBeforeANewSentenceDoesNotStopThatSentence() async throws {
@@ -315,7 +327,7 @@ final class VoiceInputTests: XCTestCase {
         socket.push(Server.committed("a"))
         socket.push(Server.completed("a", ""))
         await waitUntil { self.events.all.contains(.empty) }
-        XCTAssertFalse(target.calls.contains(.stop))
+        XCTAssertEqual(target.calls, [.hold, .hold], "the new sentence still holds the task")
         await voice.abort()
     }
 

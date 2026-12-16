@@ -30,6 +30,8 @@ public protocol SpeechTarget: AnyObject, Sendable {
     /// Words that began with `ticket` were lost. Whatever runs must not go on by itself, unless something newer has
     /// already replaced them.
     func stop(_ reason: String, ticket: Int?)
+    /// What began with `ticket` had no words in it, so it changes nothing: whatever ran goes on, from a new picture.
+    func release(ticket: Int?)
 }
 
 public struct VoiceOptions: Sendable {
@@ -481,8 +483,8 @@ actor VoiceEngine {
             onEvent(.final(text, accepted: accepted))
         case .empty:
             onEvent(.empty)
-            // Without words nobody knows what was really said. A newer sentence goes on by itself.
-            if utterances.isEmpty { target.stop("Speech without recognizable words.", ticket: u.ticket) }
+            // Noise must not pause the work. A newer sentence decides by itself what happens next.
+            if utterances.isEmpty { target.release(ticket: u.ticket) }
         case .failed:
             // The lost words may have been a correction or a stop, so what was running does not go on.
             onEvent(.failed(.invalidResponse("A sentence could not be transcribed.")))

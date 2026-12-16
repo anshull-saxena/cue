@@ -60,6 +60,12 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         return next
     }
 
+    /// Anything newer than `ticket`, such as a stop or the next sentence, has already decided what happens.
+    func release(ticket: Int?) {
+        guard let next = lock.withLock({ hearing ? ticket.flatMap { gate.advance(from: $0) } : nil }) else { return }
+        main { $0.releaseSpeech(ticket: next) }
+    }
+
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
         enum Action { case ignore, earlier(Int), words(Int) }
         let action: Action = lock.withLock {
