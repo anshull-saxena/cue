@@ -83,6 +83,30 @@ final class MacTests: XCTestCase {
         for type in [CGEventType.leftMouseDown, .leftMouseDragged, .scrollWheel] { XCTAssertNil(reason(type)) }
     }
 
+    /// Scrolling an answer in the capsule, or pressing one of its buttons, leaves the task alone.
+    func testInputOnSkySteersOwnWindowIsNoTakeoverAndKeepsItsWindowToTheEnd() throws {
+        var own = OwnInput()
+        func take(_ type: CGEventType, phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none, over: Bool) throws -> Bool {
+            let event = try XCTUnwrap(CGEvent(source: nil))
+            event.type = type
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+            event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+            return own.take(type, event, isForUs: false, isOverUs: { over })
+        }
+        for over in [true, false] {
+            XCTAssertEqual(try take(.leftMouseDown, over: over), over)
+            XCTAssertEqual(try take(.leftMouseDragged, over: !over), over)
+            XCTAssertEqual(try take(.scrollWheel, over: over), over, "a wheel")
+            XCTAssertEqual(try take(.scrollWheel, over: !over), !over, "each turn of it by itself")
+            XCTAssertEqual(try take(.scrollWheel, phase: .began, over: over), over, "a trackpad")
+            XCTAssertEqual(try take(.scrollWheel, phase: .changed, over: !over), over)
+            XCTAssertEqual(try take(.scrollWheel, phase: .ended, over: !over), over)
+            XCTAssertEqual(try take(.scrollWheel, momentum: .begin, over: !over), over)
+            XCTAssertEqual(try take(.scrollWheel, momentum: .continuous, over: !over), over)
+            XCTAssertEqual(try take(.scrollWheel, phase: .mayBegin, over: !over), !over)
+        }
+    }
+
     // MARK: Talk key
 
     private let rightCommand = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
