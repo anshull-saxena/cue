@@ -64,16 +64,15 @@ final class MacTests: XCTestCase {
         XCTAssertNil(try reason(53, marker: 55))
     }
 
-    func testMovingAndClickingNeverTakeOverAndDraggingAndScrollingSayWhatTheyWere() throws {
+    func testNoMouseInputTakesOver() throws {
         let event = try XCTUnwrap(CGEvent(source: nil))
         func reason(_ type: CGEventType) -> Rejection? { TakeoverDetector.reason(type: type, event: event, marker: 55) }
         XCTAssertNil(reason(.mouseMoved))
         XCTAssertNil(reason(.leftMouseDown), "clicking in another app leaves the task running")
         XCTAssertNil(reason(.rightMouseDown))
         XCTAssertNil(reason(.otherMouseDown))
-        XCTAssertEqual(reason(.leftMouseDragged), .takeoverDrag)
-        XCTAssertEqual(reason(.scrollWheel), .takeoverScroll)
-        for type in [CGEventType.leftMouseDragged, .scrollWheel] { XCTAssertTrue(reason(type)?.isPause == true) }
+        XCTAssertNil(reason(.leftMouseDragged), "dragging in another app leaves the task running")
+        XCTAssertNil(reason(.scrollWheel), "nor does scrolling")
         event.setIntegerValueField(.eventSourceUserData, value: 55)
         for type in [CGEventType.leftMouseDown, .leftMouseDragged, .scrollWheel] { XCTAssertNil(reason(type)) }
     }

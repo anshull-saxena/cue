@@ -3,9 +3,8 @@ import Foundation
 import SkySteerCore
 
 enum TakeoverDetector {
-    /// How the user took over, or nil when this event leaves the task running. Moving the mouse and clicking never pause,
-    /// and of the keys only Esc does: typing and clicking elsewhere while the agent works is the user's own business.
-    /// Dragging and scrolling still pause.
+    /// How the user took over, or nil when this event leaves the task running. Only Esc pauses: typing, clicking,
+    /// dragging and scrolling elsewhere while the agent works are the user's own business.
     /// The answer names only the kind of input: no position, no key.
     static func reason(type: CGEventType, event: CGEvent, marker: Int64) -> Rejection? {
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return nil }
@@ -13,8 +12,6 @@ enum TakeoverDetector {
         case .keyDown:
             guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
             return event.getIntegerValueField(.keyboardEventKeycode) == 53 ? .takeoverEscape : nil
-        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return .takeoverDrag
-        case .scrollWheel: return .takeoverScroll
         default: return nil
         }
     }
