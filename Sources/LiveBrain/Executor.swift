@@ -183,7 +183,8 @@ public final class LiveGate: @unchecked Sendable {
     /// Only the identity of the focused element, cheap enough to ask between pieces of typed text.
     func focusedElement() -> ElementRef?
     /// The focused field of this app could not be read: asks it to show its accessibility tree in the way VoiceOver does.
-    func wakeAccessibility(pid: Int32)
+    /// True when it was asked just now, so its tree may be a moment away.
+    func wakeAccessibility(pid: Int32) -> Bool
     func display() -> CGRect
     func frontApp() -> (pid: Int32, bundleID: String?)?
     func bundleID(pid: Int32) -> String?
@@ -202,7 +203,7 @@ public final class LiveGate: @unchecked Sendable {
 
 public extension LiveDesktop {
     /// A desktop without accessibility trees to wake, such as a test's, has nothing to do here.
-    func wakeAccessibility(pid: Int32) {}
+    func wakeAccessibility(pid: Int32) -> Bool { false }
 }
 
 public enum Outcome: Equatable, Sendable {
@@ -274,6 +275,8 @@ struct StepContext {
     private(set) var posted: (first: Double, count: Int)?
     /// The newest picture from before the latest command, when that is a left click.
     private(set) var beforeClick: LiveFrame?
+    /// Accessibility could not say what is at the target of the latest command, or what has the keyboard. It runs all the same.
+    private(set) var unreadable = false
     private let quick = QuickGuard()
 
     /// What already shows that the latest command worked, without another look at the screen.
@@ -303,7 +306,7 @@ struct StepContext {
     }
 
     func perform(_ step: Step, _ context: StepContext) async -> Outcome {
-        (posted, beforeClick, evidence) = (nil, nil, .none)
+        (posted, beforeClick, evidence, unreadable) = (nil, nil, .none, false)
         do { return try await run(step, context) } catch let refusal as Refusal {
             return .refused(code: refusal.code, message: refusal.message, reason: refusal.reason, changed: refusal.changed)
         } catch let rejection as Rejection {
@@ -383,7 +386,11 @@ struct StepContext {
         return .executed(startedAt: started, finishedAt: nowMs(), changed: changed)
     }
 
-    private struct Click { let turn: Int, target: LiveTarget, pid: Int32?, focusBefore: ElementRef? }
+    private struct Click {
+        let turn: Int, target: LiveTarget, pid: Int32?, focusBefore: ElementRef?
+        /// The keyboard had its time to follow this click. The next key does not wait again.
+        var waited = false
+    }
 
     /// The last click that ran, so typing that follows can be checked against the field it focused.
     private var lastClick: Click?
@@ -416,7 +423,8 @@ struct StepContext {
         if let front = expected.front, desktop.frontApp()?.pid != front {
             throw Refusal(code: "front_app", message: "another app came to the front; look at the new image", reason: .focusChanged)
         }
-        if let seen = expected.focus, let focus, focus != seen {
+        // Only a focus that could be read can have changed. Not being able to read it any more is a change too.
+        if let planned = expected.focus, let seen = planned, focus != seen {
             throw Refusal(code: "focus_changed", message: "something else has the keyboard now; look at the new image", reason: .focusChanged)
         }
         // A small dialog may take the key although the same field is still said to have the keyboard. Windows of other apps
@@ -448,8 +456,9 @@ struct StepContext {
     }
 
     /// Why the keyboard is not where the last click should have put it. Nil when it is, or when no click says otherwise.
+    /// A click on something that could not be read says nothing about where the keyboard should be.
     private func focusDoubt(_ step: Step, focus: LiveTarget, turn: Int) -> String? {
-        guard let last = lastClick, focus.isKnown, !focus.isRelated(to: last.target) else { return nil }
+        guard let last = lastClick, last.target.isKnown, focus.isKnown, !focus.isRelated(to: last.target) else { return nil }
         let types: Bool
         if case .type = step.command { types = true } else { types = false }
         let edits = LiveKeys.edits(step.command)
@@ -467,22 +476,37 @@ struct StepContext {
     /// Apps move keyboard focus a moment after the click is posted, so typing in the same turn waits briefly for it.
     private func waitForFocus(_ step: Step, turn: Int) async throws {
         guard step.command.usesKeyboard else { return }
-        let deadline = nowMs() + 300
-        while desktop.ownsKeyboard, nowMs() < deadline {
+        let released = nowMs() + 300
+        while desktop.ownsKeyboard, nowMs() < released {
             try await Task.sleep(nanoseconds: 10_000_000)
             try user()
         }
-        guard let last = lastClick, last.turn == turn else { return }
+        // Counted from here: an app is asked for its tree only once, so it must get the whole time to build it.
+        let deadline = nowMs() + 300
+        guard let last = lastClick, last.turn == turn else {
+            // An app that hides its tree builds it a moment after being asked, so a password field in it is still recognized.
+            guard LiveKeys.edits(step.command), !desktop.focus().isKnown, let front = desktop.frontApp(),
+                  !LiveHardLines.isBlocked(bundleID: front.bundleID), desktop.wakeAccessibility(pid: front.pid) else { return }
+            while nowMs() < deadline, !desktop.focus().isKnown {
+                try await Task.sleep(nanoseconds: 10_000_000)
+                try user()
+            }
+            return
+        }
+        guard !last.waited else { return }
         while nowMs() < deadline {
             let focus = desktop.focus()
-            // An app that hides its tree builds it a moment after being asked, while this still waits.
-            if !focus.isKnown, let pid = desktop.frontApp()?.pid { desktop.wakeAccessibility(pid: pid) }
-            if focus.isKnown, desktop.frontApp()?.pid == last.pid ?? focus.pid {
+            // The same here: it has the rest of this wait to build its tree.
+            if !focus.isKnown, let pid = desktop.frontApp()?.pid { _ = desktop.wakeAccessibility(pid: pid) }
+            // After a click on something unreadable, only a focus that moved shows that the click has arrived.
+            if focus.isKnown, last.target.isKnown || focus.element != last.focusBefore,
+               desktop.frontApp()?.pid == last.pid ?? focus.pid {
                 if focusDoubt(step, focus: focus, turn: turn) == nil { return }
             }
             try await Task.sleep(nanoseconds: 10_000_000)
             try user()
         }
+        lastClick?.waited = true
     }
 
     /// The quick stale check: newest frame in memory versus the one the model saw, plus the window under the point.
@@ -542,22 +566,20 @@ struct StepContext {
         Refusal(code: code, message: message, reason: reason)
     }
 
-    /// Hard lines first, then what is known about the target. Nobody is asked about a target that cannot be read,
-    /// so it is refused: it could be a password field or any button.
+    /// Hard lines first, then what is known about the target. One that cannot be read is no reason to refuse, so a password
+    /// field in an app without Accessibility is caught only while secure input is on.
     private func inspect(_ step: Step, _ points: [CGPoint], turn: Int)
         throws -> Inspection {
         let own = getpid()
         switch step.command {
         case .click, .drag, .scroll, .move, .hold, .release:
             let windows = desktop.windows()
-            var owners: [Int32?] = []
             for point in points {
                 let window = WindowList.top(at: point, in: windows)
                 if window?.isOwn == true { throw Self.refuse("own_window", "SkySteer's own window is at the target", .ownWindow) }
                 if LiveHardLines.isBlocked(bundleID: window.flatMap { desktop.bundleID(pid: $0.pid) }) {
                     throw Self.refuse("blocked_app", "this app is off limits", .blockedApp)
                 }
-                owners.append(window?.pid)
             }
             let targets = points.map(desktop.target(at:))
             // Taken after the accessibility queries, so anything that opens over the target later is caught before posting.
@@ -570,7 +592,7 @@ struct StepContext {
             if fronts.contains(where: { $0.front.map { LiveHardLines.isBlocked(bundleID: desktop.bundleID(pid: $0.pid)) } == true }) {
                 throw Self.refuse("blocked_app", "this app is off limits", .blockedApp)
             }
-            for (owner, target) in zip(owners, targets) {
+            for target in targets {
                 if target.pid == own { throw Self.refuse("own_window", "SkySteer's own window is at the target", .ownWindow) }
                 if let pid = target.pid, LiveHardLines.isBlocked(bundleID: desktop.bundleID(pid: pid)) {
                     throw Self.refuse("blocked_app", "this app is off limits", .blockedApp)
@@ -578,17 +600,9 @@ struct StepContext {
                 if target.isPassword == true, step.command.isPointer {
                     throw Self.refuse("password", "password entry is active; the user must do this", .secureField)
                 }
-                // A canvas with no accessible label is fine when a real window owns the point.
-                if owner == nil, target.pid == nil {
-                    throw Self.refuse("unknown_target", "nothing identifiable is at the target; look at the new image", .unknownTarget)
-                }
             }
+            unreadable = !targets.allSatisfy(\.isKnown)
             if case .scroll = step.command { return Inspection(fronts: fronts) }
-            // A window that owns the point but whose accessibility query failed is not the same as a canvas the
-            // query read and found unlabeled: the first could be anything.
-            guard targets.allSatisfy(\.isKnown) else {
-                throw Self.refuse("unknown_target", "SkySteer could not read what is at the target; look at the new image", .unknownTarget)
-            }
             return Inspection(targets: targets, fronts: fronts, app: Self.app(at: fronts[0], target: targets[0]))
         case .type, .key:
             if case .key(let chord) = step.command, LiveHardLines.isBlocked(chord) {
@@ -608,11 +622,7 @@ struct StepContext {
             if let pid = focus.pid, pid != front.pid {
                 throw Self.refuse("focus_changed", "keyboard focus is in another app; look at the new image", .focusChanged)
             }
-            if !focus.isKnown, LiveKeys.edits(step.command) {
-                // So that the next try, after the model clicks the field again, can read it.
-                desktop.wakeAccessibility(pid: front.pid)
-                throw Self.refuse("unknown_target", "SkySteer cannot read the focused field; click a text field first", .unknownTarget)
-            }
+            unreadable = !focus.isKnown
             // Typing right after a click must land in what that click focused, not some other field or app.
             if let pid = lastClick?.pid, pid != front.pid {
                 throw Self.refuse("focus_changed", "another app has the keyboard since the click; look at the new image", .focusChanged)
@@ -787,7 +797,7 @@ struct StepContext {
     public func target(at point: CGPoint) -> LiveTarget { LiveAccessibility.target(at: point) }
     public func focus() -> LiveTarget { LiveAccessibility.focus() }
     public func focusedElement() -> ElementRef? { LiveAccessibility.focusedElement() }
-    public func wakeAccessibility(pid: Int32) { LiveAccessibility.voiceOver.expose(pid) }
+    public func wakeAccessibility(pid: Int32) -> Bool { LiveAccessibility.voiceOver.expose(pid) }
     public func display() -> CGRect { CGDisplayBounds(CGMainDisplayID()) }
     public func frontApp() -> (pid: Int32, bundleID: String?)? {
         NSWorkspace.shared.frontmostApplication.map { ($0.processIdentifier, $0.bundleIdentifier) }

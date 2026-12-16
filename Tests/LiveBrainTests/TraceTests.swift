@@ -36,6 +36,22 @@ import SkySteerCore
 
     // MARK: Written by the brain
 
+    func testTheLogCountsCommandsOnWhatCouldNotBeRead() async throws {
+        let log = try LiveRunLog(folder: folder), events = Collector(), desktop = FakeDesktop()
+        desktop.targets = [LiveTarget()]
+        let brain = LiveBrain(options: LiveOptions(), key: "k", frames: FakeFrames(makeFrame(id: 1)), desktop: desktop, sink: RecordingSink(),
+                              log: log, onEvent: { events.add($0) }, reader: { _, _, first, line in
+            first()
+            for text in ["click 20 20", "click 40 20", "done"] { line(text) }
+        })
+        brain.start()
+        brain.submit("Open it")
+        _ = await waitUntil { events.kinds().filter { $0 == .posted }.count >= 2 }
+        brain.stopTask(.cancelled)
+        let lines = try String(contentsOfFile: log.path, encoding: .utf8).split(separator: "\n").filter { $0.contains("command_executed") }
+        XCTAssertEqual(lines.prefix(2).map { $0.contains("\"unreadable\":true") }, [true, false])
+    }
+
     func testTasksKeepTheirOwnLinesTimesAndEnds() async throws {
         let log = try LiveRunLog(folder: folder), events = Collector()
         let brain = brain([["click 20 20", "click 40 20"], ["done"], ["wait 3000", "click 60 20"], ["done"]], sink: RecordingSink(), log: log, events: events)

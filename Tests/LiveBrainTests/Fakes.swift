@@ -51,7 +51,10 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     func focusedElement() -> ElementRef? { onFocus?(); return focused.element }
     /// Apps asked to show their accessibility tree, in order.
     var woken: [Int32] = []
-    func wakeAccessibility(pid: Int32) { woken.append(pid) }
+    func wakeAccessibility(pid: Int32) -> Bool {
+        defer { woken.append(pid) }
+        return !woken.contains(pid)
+    }
     func display() -> CGRect { displayRect }
     func frontApp() -> (pid: Int32, bundleID: String?)? { front }
     func bundleID(pid: Int32) -> String? { bundles[pid] }
