@@ -4,9 +4,9 @@
 # ///
 """On macOS with uv and FFmpeg (libx264), run: uv run Scripts/arena-race.py
 
-Replay both finishers in the Dec 15–16 five-product leaderboard. The three
-timeouts outlast the clip, so show their final scores separately. Freefall
-had no interval export. Do not mix in the separate same-model retest.
+Replay the middle of three Quick runs ranked by median gap and the earlier
+Skydive reference. The footer summarizes a separate same-model retest.
+One OpenSky run was affected by the test setup and is excluded there.
 The JSON keeps the original first-hit intervals in ms and local test dates.
 """
 import json
@@ -28,7 +28,7 @@ N = DATA["targets"]
 SIZE = DATA["size"]
 HITS = [list(accumulate(run["reactions"], initial=0)) for run in RUNS]
 WIDTH, HEIGHT = 840, 500
-FPS, SECONDS, LEAD_MS = 50, 13, 480
+FPS, SECONDS, LEAD_MS = 50, 11, 480
 BG, WHITE, MUTED, RULE = "#0b1220", "#f6f9ff", "#afbed2", "#2a394f"
 LANES = [(28, "#53ebd0", "#183e42"), (436, "#b4acff", "#302e52")]
 
@@ -37,9 +37,11 @@ TITLE = "Speed Grid"
 CLOCK = "Timing starts on the first hit"
 GAP = "median gap"
 HIT_COUNT = "{count}/{total} hits"
-MISSES = "  ({misses} misses)"
 FINISH = "Finished"
-LIMIT = f"Timed out at {DATA['seconds']} s"
+RETEST = DATA["retest"]
+RETEST_TITLE = f"{RETEST['model']} retest"
+FREEFALL = "{hitsPerRun}/{total} at {seconds} s ({runs} runs)"
+OPENSKY = "stopped at {hitsPerRun}/{total} ({validRuns} valid runs)"
 DATES = sorted(date.fromisoformat(run["date"]) for run in RUNS)
 NOTE = (f"1× replay of recorded hits  ·  {DATES[0]:%b %d}–{DATES[-1]:%d, %Y}  ·  "
         f"Seed {DATA['seed']}  ·  conditions differ, see docs/arena.md")
@@ -89,22 +91,22 @@ def backdrop():
     for y in (59, 405, 456):
         rect(d, 28, y, 784, 1, 0, RULE)
     rect(d, 419.5, 79, 1, 307, 0, RULE)
-    for (left, color, _), run in zip(LANES, RUNS):
+    for (left, color, dim), run in zip(LANES, RUNS):
         label(d, left, 88, run["agent"], 26, color, "bold")
+        if "setting" in run:
+            rect(d, left+121, 76, 58, 25, 6, dim)
+            label(d, left+150, 88, run["setting"], 15, color, "bold", "mm")
         label(d, left+283, 88, f'{median(run["reactions"]):,.0f} ms', 22, WHITE, "bold", "rm")
         label(d, left+376, 89, GAP, 15, MUTED, anchor="rm")
         for i in range(SIZE**2):
             x, y = center(left, i)
             rect(d, x-22, y-12, 44, 24, 5, "#19263a", "#26364c")
             rect(d, x-1, y-1, 2, 2, 1, "#465975")
-    label(d, 28, 430, LIMIT, 16, MUTED)
-    for x, row in zip((207, 413, 595), DATA["timeouts"]):
-        score = f'{row["hits"]}/{N}'
-        if row["misses"]:
-            score += MISSES.format(misses=row["misses"])
-        label(d, x, 430, row["agent"], 16)
-        offset = font(16, "medium").getlength(row["agent"]) / 2
-        label(d, x+offset+9, 430, score, 16, MUTED)
+    label(d, 28, 430, RETEST_TITLE, 16, MUTED)
+    label(d, 231, 430, "Freefall", 16, WHITE, "bold")
+    label(d, 297, 430, FREEFALL.format(**RETEST["Freefall"], total=N, seconds=DATA["seconds"]), 16, MUTED)
+    label(d, 505, 430, "OpenSky", 16, WHITE, "bold")
+    label(d, 582, 430, OPENSKY.format(**RETEST["OpenSky"], total=N), 16, MUTED)
     label(d, 420, 478, NOTE, 15, MUTED, anchor="mm")
     return image
 

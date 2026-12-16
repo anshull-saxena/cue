@@ -6,25 +6,26 @@
   "finishers": [
     {
       "agent": "SkySteer",
-      "source": "2026-12-16-demo-558c0f8/raw/arena-export.json",
+      "setting": "Quick",
+      "source": "docs/arena.md#standard-and-quick-speed",
       "date": "2026-12-16",
-      "ms": 10525.5,
-      "id": "1269017916-2586941555-1788112576-967159269",
+      "ms": 8633.299999952316,
+      "id": "762184589-1276768926-3456028308-2248221870",
       "reactions": [
-        1103.7999999523163,
-        935.1000001430511,
-        1153.8999998569489,
-        1174,
-        1234.7000000476837,
-        1586.4000000953674,
-        1202.1999998092651,
-        1112,
-        1023.4000000953674
+        866.2000000476837,
+        967.5999999046326,
+        1616.9000000953674,
+        911.6999998092651,
+        936.7000000476837,
+        749.9000000953674,
+        900.2000000476837,
+        913.8999998569489,
+        770.2000000476837
       ]
     },
     {
       "agent": "Skydive",
-      "source": "2026-12-15-1858/arena.json",
+      "source": "docs/arena.md#skydive-reference-run",
       "date": "2026-12-15",
       "ms": 6332.5,
       "id": "1893223853-1965179867-3202983532-1234231017",
@@ -41,22 +42,18 @@
       ]
     }
   ],
-  "leaderboard": "2026-12-16-leaderboard/CUA-Arena-Leaderboard.html",
-  "timeouts": [
-    {
-      "agent": "VoiceCursor",
-      "hits": 7,
-      "misses": 0
+  "retest": {
+    "source": "docs/arena.md#same-model-retest",
+    "model": "GPT-6.1 Terra",
+    "Freefall": {
+      "runs": 3,
+      "hitsPerRun": 5,
+      "end": "time limit"
     },
-    {
-      "agent": "OpenSky",
-      "hits": 6,
-      "misses": 0
-    },
-    {
-      "agent": "Freefall",
-      "hits": 7,
-      "misses": 3
+    "OpenSky": {
+      "validRuns": 2,
+      "hitsPerRun": 1,
+      "end": "agent stopped"
     }
-  ]
+  }
 }
