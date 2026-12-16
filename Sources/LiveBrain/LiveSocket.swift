@@ -156,15 +156,16 @@ final class LiveSocket: @unchecked Sendable {
 
     /// `reason` is one of the fixed names in `TraceSchema`. Only the first one counts: closing also ends the receiving.
     private func lose(_ link: Link, _ reason: String) {
-        let now = nowMs()
-        let (inboxes, ended) = lock.withLock { () -> ([Inbox], [String: Any]?) in
+        let (inboxes, ended, now) = lock.withLock { () -> ([Inbox], [String: Any]?, Double) in
+            // Read under the lock, so it is never earlier than the last use.
+            let now = nowMs()
             let ended: [String: Any]? = link.state == .closed ? nil
                 : ["reason": reason, "alive_ms": now - link.madeAt, "idle_ms": now - link.usedAt, "requests": link.requests]
             if link.state == .opening { handshakeFailed = true }
             link.state = .closed
             if self.link === link { self.link = nil }
             defer { (link.inboxes, link.steerings) = ([:], [:]) }
-            return (Array(link.inboxes.values), ended)
+            return (Array(link.inboxes.values), ended, now)
         }
         if let ended { log?.write("socket_closed", at: now, ended) }
         link.channel.close()

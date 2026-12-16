@@ -446,7 +446,8 @@ import SkySteerCore
         XCTAssertEqual(server.openNow, 0, "it does not come back by itself")
         brain.openConnection()
         brain.openConnection()
-        _ = await waitUntil { self.server.openNow == 1 }
+        let isBack = await waitUntil { self.server.openNow == 1 }
+        XCTAssertTrue(isBack, "it connects again before Send")
         XCTAssertEqual(server.requests.count, 0, "only a handshake")
         XCTAssertFalse(brain.isTaskOpen)
         await run(brain, "Open the report")
