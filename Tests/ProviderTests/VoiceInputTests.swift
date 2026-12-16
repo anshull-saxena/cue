@@ -284,7 +284,7 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
-    func testAnEmptyFailedOrMissingFinalStopsWhatWasHeld() async throws {
+    func testLostWordsStopWhatWasHeld() async throws {
         for ending in ["empty", "failed", "missing", "dropped"] {
             resetFakes()
             let voice = makeVoice()
@@ -303,6 +303,19 @@ final class VoiceInputTests: XCTestCase {
             XCTAssertEqual(submits, [], ending)
             await voice.abort()
         }
+    }
+
+    func testSoundWithoutAnyWordsLetsGoInsteadOfStopping() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(Server.updated)
+        speak(); pause()
+        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
+        socket.push(Server.completed("i1", " "))
+        await waitUntil { self.target.calls.last == .nothing }
+        XCTAssertEqual(target.calls, [.hold, .nothing])
+        XCTAssertEqual(submits, [])
+        await voice.abort()
     }
 
     func testNoiseBeforeANewSentenceDoesNotStopThatSentence() async throws {

@@ -15,6 +15,8 @@ enum TraceSchema {
         "task_continued", "checking_result", "looked_closer",
         // Lengths only: notes and answers are task content.
         "note_kept", "answer_given",
+        // Sound without words held a task, which then went on.
+        "speech_released",
     ]
 
     /// Moments on the monotonic clock. An export gives them relative to the start of the task.

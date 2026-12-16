@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The capsule tells **Done** from **No Action Taken**, **Sent · Not Verified** and **Question for You**, and names how you took over.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
 - Task notes: the model can `note` what a screen shows and keep it for the rest of the task, up to 6,000 characters, then rewrite them shorter. Notes survive new words, pauses and Continue, and are cleared when a new task starts or you stop. They stay in memory and never reach the log. A task that keeps writing notes may take up to 80 turns instead of 30.
-- **Answer** in the capsule: the model can end a task with a reply, such as the summary of a page, that scrolls in the capsule and can be copied.
+- **Answer** bubble: the model can end a task with a reply, such as the summary of a page, shown as a frosted-glass card next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll; right-click copies. A close button appears over its corner on hover, and it also closes with the next task or the end of the session. The capsule shows the start of it and **Show Answer** reopens it.
 - A pasted key that passes **Check Model** is saved in the Keychain and filled in again at the next launch, so restarting SkySteer no longer asks for it. **Forget Key** removes it.
 
 ### Removed
@@ -30,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Setup numbers its three steps and marks each one when done. The floating panel highlights the main action for its current state.
-- Takeover pauses on `Esc`, or on typing, clicking, dragging or scrolling in another app, rather than on mouse movement. The listener must see one user input event before the first task.
+- Takeover pauses only on `Esc`. Mouse movement, clicks, drags, scrolls and other key presses leave the task running. The listener must see one user input event before the first task.
 - Targets and fields that Accessibility cannot read are refused. A spoken sentence is planned on only once it is complete.
 - Changes on the screen no longer cancel a request that is under way. Keys are checked right before they are sent, as clicks were, so a dialog that opens between typing and Return does not get the Return.
 - `Scripts/package.sh` and `Scripts/try.sh` prefer a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available so macOS preserves permissions across rebuilds.
@@ -38,3 +38,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Typing into Electron apps such as Slack, VS Code or chat apps. SkySteer asks each app to expose its accessibility tree, so their focused field can be read instead of being refused as an unknown target.
+- Sound without words, such as music, a cough or typing near the microphone, no longer pauses a task as speech that could not be understood. The task goes on from a new picture. Words that were heard and then lost still pause it.
+- Typing into web-based apps that ignore that request, such as Spotify. When an app's focused field cannot be read, SkySteer asks that app once for its accessibility tree the way VoiceOver does (`AXEnhancedUserInterface`), then reads the field again. Apps that ship the Chromium Embedded Framework are asked at once. No app that reads fine is asked.

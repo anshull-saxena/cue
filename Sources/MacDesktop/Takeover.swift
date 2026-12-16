@@ -3,17 +3,15 @@ import Foundation
 import SkySteerCore
 
 enum TakeoverDetector {
-    /// How the user took over, or nil when this event leaves the task running. Moving the mouse never pauses.
+    /// How the user took over, or nil when this event leaves the task running. Only Esc pauses: typing, clicking,
+    /// dragging and scrolling elsewhere while the agent works are the user's own business.
     /// The answer names only the kind of input: no position, no key.
     static func reason(type: CGEventType, event: CGEvent, marker: Int64) -> Rejection? {
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return nil }
         switch type {
         case .keyDown:
             guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
-            return event.getIntegerValueField(.keyboardEventKeycode) == 53 ? .takeoverEscape : .takeoverKey
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: return .takeoverClick
-        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return .takeoverDrag
-        case .scrollWheel: return .takeoverScroll
+            return event.getIntegerValueField(.keyboardEventKeycode) == 53 ? .takeoverEscape : nil
         default: return nil
         }
     }
@@ -165,7 +163,9 @@ public final class Takeover: @unchecked Sendable {
             }
             guard event.getIntegerValueField(.eventSourceUserData) != sink.marker else { return }
             sink.observedInput(port)
-            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !isOwn(type, event) { session.stop(reason.rawValue) }
+            // Asked on every event: a press that pauses nothing still decides whether the drag after it is SkySteer's own.
+            let own = isOwn(type, event)
+            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !own { session.stop(reason.rawValue) }
         }
     }
 }
