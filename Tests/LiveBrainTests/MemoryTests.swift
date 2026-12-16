@@ -210,6 +210,20 @@ import SkySteerCore
         XCTAssertNil(bodies.notes(1))
     }
 
+    func testATaskGoesOnForAsManyRequestsAsItNeeds() async {
+        var options = LiveOptions()
+        options.settle = 0
+        let events = Collector()
+        let (brain, bodies) = brain(lines: Array(repeating: ["scroll 100 60 down 10"], count: 100) + [["answer the end"]],
+                                    frames: FakeFrames(makeFrame(id: 1)), events: events, options: options)
+        brain.submit("Scroll to the end")
+        let over = await waitUntil(30) { !brain.isTaskOpen && !bodies.all.isEmpty }
+        XCTAssertTrue(over)
+        XCTAssertEqual(answered(events), "the end")
+        XCTAssertEqual(bodies.all.count, 101)
+        XCTAssertFalse(events.kinds().contains(.failed))
+    }
+
     func testTurnsThatWriteNotesGetMoreTurns() async {
         var options = LiveOptions()
         (options.maxTurns, options.maxTurnsWithNotes) = (3, 8)
@@ -222,7 +236,7 @@ import SkySteerCore
         XCTAssertEqual(answered(events), "five parts")
     }
 
-    func testTurnsWithoutNotesKeepTheUsualLimit() async {
+    func testTurnsWithoutNotesKeepTheLimitThatWasSet() async {
         var options = LiveOptions()
         (options.maxTurns, options.maxTurnsWithNotes) = (3, 8)
         let scrolling = (1...5).map { _ in ["scroll 100 60 down 10"] }

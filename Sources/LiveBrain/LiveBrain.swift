@@ -439,7 +439,7 @@ public struct Sent: Sendable {
         history = Array(history.suffix(12))
         var lookAt = posted ? lastInputAt.map { $0 + options.settle } : nil, click: ClickResult?, first = true, outdated = 0
         var turns = 0, limit = options.maxTurns
-        while turns < limit {
+        while limit.map({ turns < $0 }) ?? true {
             turns += 1
             try Task.checkCancellation()
             var frame: LiveFrame?
@@ -465,7 +465,7 @@ public struct Sent: Sendable {
             compact()
             let result = try await turn(frame)
             // Reading something long takes a turn per screen; a turn that learned nothing new still counts.
-            if wroteNote { limit = min(max(options.maxTurns, options.maxTurnsWithNotes), limit + 1) }
+            if wroteNote, let most = options.maxTurns, let now = limit { limit = min(max(most, options.maxTurnsWithNotes), now + 1) }
             click = result.pacing.click
             lookAt = result.pacing.lookAt(settle: options.settle, interval: 1000 / max(1, options.fps))
             if stopRequested { break }
