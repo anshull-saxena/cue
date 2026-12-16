@@ -52,11 +52,11 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 
 1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key that has not been checked yet.
 2. Paste your key, choose **Check Model**, and wait for **Connected**.
-3. Read the lines above **Start Execute** and choose **Start Execute**. The floating capsule shows **Ready**. Move the mouse or press a key once, so SkySteer knows it can notice you.
+3. Read the lines above **Start Execute** and choose **Start Execute**. The floating capsule then shows a keyboard, a microphone and an ✕ button. Move the mouse or press a key once, so SkySteer knows it can notice you.
 4. Bring a blank TextEdit document to the front on your main display and choose the keyboard button, **Type a Task**, on the capsule.
 5. Enter `Type hello in the document.` and press **Send**.
 
-Choose **End Session**, the power button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again, on the capsule, which stays on screen, or in **Settings…**.
+Choose **End Session**, the ✕ button on the capsule, to turn Execute off and stop screen capture, or **Quit SkySteer** to exit. SkySteer never starts Execute by itself: after a changed key, model, speed or permission, or an ended session, you choose **Start Execute** again, on the capsule, which stays on screen, or in **Settings…**.
 
 <details>
 <summary>Build with an AI coding agent (build only, no launch or key access)</summary>
@@ -89,16 +89,16 @@ The task, the microphone and the session end separately:
 | --- | --- |
 | Take over | Press **Esc**. Input stops at once and the task pauses with what it has done. Clicking, dragging, scrolling, typing in another app and moving the mouse do not pause it. **Esc** also drops a sentence you are still saying. |
 | Go on after taking over | **Continue**. SkySteer looks at the screen as it is now and does not repeat what it already sent. |
-| Add to or correct a task | **Add to Task** pauses it while you type. Or hold **Right Command** and say it. |
+| Add to or correct a task | The keyboard button, now **Add to task**, pauses it while you type. Or hold **Right Command** and say it. |
 | Stop a task by button | **Stop**. The task is over, the microphone and session stay. |
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
 | Turn hands-free off | Right Command twice, the microphone button or **Stop Talking**. It is never turned on again by itself. |
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
-Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. SkySteer takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends. The capsule keeps the start of the answer, and **Show Answer** opens a closed bubble again.
+Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. SkySteer takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends. **Show Answer**, under the capsule, opens a closed bubble again.
 
-**Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the capsule says **No Action Taken**, **Sent · Not Verified**, **Question for You** or why the task failed. The final look only looks: it never sends input.
+**Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the status under the capsule says **No Action**, **Not Verified**, **Question**, or **Failed** and why. The final look only looks: it never sends input.
 
 ## Cost and privacy
 
