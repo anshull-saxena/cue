@@ -8,7 +8,7 @@ enum TraceSchema {
         "task_started", "words_used", "task_ended", "task_stopped", "send_dropped", "done_without_action",
         "text_submitted", "partial_submitted", "speech_hold", "speech_empty", "prime_done",
         "request_sent", "first_output", "response_done", "request_failed", "stream_cancelled",
-        "request_accepted", "request_uploaded", "request_retried", "transport_fallback", "socket_opened",
+        "request_accepted", "request_uploaded", "request_retried", "transport_fallback", "socket_opened", "socket_closed",
         "command_ready", "command_executed", "command_refused", "line_rejected", "no_command",
         // Only in logs of versions that asked for approval.
         "approval_asked", "approval_answered",
@@ -26,6 +26,7 @@ enum TraceSchema {
     static let amounts: Set<String> = [
         "wait_ms", "connect_ms", "encode_ms", "body_bytes", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
         "input_tokens", "cached_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak", "notes_length",
+        "alive_ms", "idle_ms", "requests",
     ]
     /// Needed to sort lines into tasks. Never exported.
     static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]
@@ -50,6 +51,8 @@ enum TraceSchema {
         "words", "speech", "stop", "screen",
         // Why a request was sent again, or over HTTPS after all.
         "chain_missing", "connection_lost", "connection_limit", "tier_refused", "handshake", "no_answer", "not_supported",
+        // Why a connection was closed, besides those above.
+        "idle", "age", "session_ended",
         // Why a reply had nothing to run.
         "empty_reply", "text_only", "no_command",
     ])

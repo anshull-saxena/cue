@@ -19,6 +19,8 @@ import SkySteerCore
     func submit(_ text: String, sentAt: Double) { submits.append(text) }
     var pauses = 0, continues = 0
     func stop() { stops += 1 }
+    var connects = 0
+    func openConnection() { connects += 1 }
     func pauseForTyping() { pauses += 1 }
     func continueTask() { continues += 1 }
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {

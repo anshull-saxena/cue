@@ -132,6 +132,7 @@ import SkySteerCore
         model.primeForTask()
         await model.toggleTalk()
         XCTAssertEqual(backend.primedModels, Array(repeating: model.draft.model, count: 3))
+        XCTAssertEqual(backend.runs[0].connects, 2, "for typing and for hands-free")
         await model.toggleTalk()
         model.draft.model = "another-model"
         model.primeForTask()

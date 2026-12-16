@@ -32,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Opening the task field or turning on hands-free connects to OpenAI again if the connection was lost, as holding the talk key already did, so the first action after Send does not wait for it. Trace logs record when and why a connection closed as `socket_closed`.
 - Noise and speech without recognizable words no longer pause a running task. It goes on from a new picture.
 - Setup numbers its three steps and marks each one when done. The floating panel highlights the main action for its current state.
 - Takeover pauses on `Esc`, or on typing, clicking, dragging or scrolling in another app, rather than on mouse movement. The listener must see one user input event before the first task.

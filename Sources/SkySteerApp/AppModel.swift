@@ -240,7 +240,9 @@ import SkySteerCore
         "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Start Execute again."
     }
 
+    /// The user is about to type or say a task.
     func primeForTask() {
+        live?.openConnection()
         guard hasLive, vision == .passed,
               case .success(let config) = draft.config(environment: backend.environment) else { return }
         backend.prime(config)

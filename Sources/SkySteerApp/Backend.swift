@@ -43,6 +43,8 @@ enum Permission: String, CaseIterable, Identifiable {
 
 /// One live connection: capture, session and the takeover monitor.
 @MainActor protocol LiveRun: AnyObject {
+    /// Makes sure the connection for tasks is there or on its way. Sends nothing.
+    func openConnection()
     /// `sentAt` is when the user pressed Send, before the keyboard went back to their app.
     func submit(_ text: String, sentAt: Double)
     func stop()

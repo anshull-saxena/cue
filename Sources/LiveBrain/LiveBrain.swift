@@ -139,6 +139,10 @@ public struct Sent: Sendable {
 
     // MARK: Input
 
+    /// The user is about to give a task. Connects again if the connection is gone, so that Send does not wait for the
+    /// handshake. Sends nothing and touches no task.
+    public func openConnection() { socket?.open() }
+
     /// Typed text, or a voice transcript that is already final.
     public func submit(_ text: String) {
         hear(text: text)

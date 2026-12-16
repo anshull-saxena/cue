@@ -226,6 +226,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     func stop() { end(.cancelled) }
+    func openConnection() { if !closed { brain.openConnection() } }
     func pauseForTyping() { if brain.isTaskOpen { end(.typing) } }
     /// Words just sent go on with the paused task themselves.
     func continueTask() { if !closed, sending == 0 { brain.continueTask() } }
