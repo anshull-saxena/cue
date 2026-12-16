@@ -3,8 +3,9 @@ import Foundation
 import SkySteerCore
 
 enum TakeoverDetector {
-    /// How the user took over, or nil when this event leaves the task running. Moving the mouse never pauses, and of the
-    /// keys only Esc does: typing elsewhere while the agent works is the user's own business.
+    /// How the user took over, or nil when this event leaves the task running. Moving the mouse and clicking never pause,
+    /// and of the keys only Esc does: typing and clicking elsewhere while the agent works is the user's own business.
+    /// Dragging and scrolling still pause.
     /// The answer names only the kind of input: no position, no key.
     static func reason(type: CGEventType, event: CGEvent, marker: Int64) -> Rejection? {
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return nil }
@@ -12,7 +13,6 @@ enum TakeoverDetector {
         case .keyDown:
             guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
             return event.getIntegerValueField(.keyboardEventKeycode) == 53 ? .takeoverEscape : nil
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: return .takeoverClick
         case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return .takeoverDrag
         case .scrollWheel: return .takeoverScroll
         default: return nil
@@ -166,7 +166,9 @@ public final class Takeover: @unchecked Sendable {
             }
             guard event.getIntegerValueField(.eventSourceUserData) != sink.marker else { return }
             sink.observedInput(port)
-            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !isOwn(type, event) { session.stop(reason.rawValue) }
+            // Asked on every event: a press that pauses nothing still decides whether the drag after it is SkySteer's own.
+            let own = isOwn(type, event)
+            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !own { session.stop(reason.rawValue) }
         }
     }
 }

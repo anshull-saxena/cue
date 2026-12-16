@@ -29,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Setup numbers its three steps and marks each one when done. The floating panel highlights the main action for its current state.
-- Takeover pauses on `Esc`, or on clicking, dragging or scrolling in another app, rather than on mouse movement or other key presses. The listener must see one user input event before the first task.
+- Takeover pauses on `Esc`, or on dragging or scrolling in another app, rather than on mouse movement, clicks or other key presses. The listener must see one user input event before the first task.
 - Targets and fields that Accessibility cannot read are refused. A spoken sentence is planned on only once it is complete.
 - Changes on the screen no longer cancel a request that is under way. Keys are checked right before they are sent, as clicks were, so a dialog that opens between typing and Return does not get the Return.
 - `Scripts/package.sh` and `Scripts/try.sh` prefer a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available so macOS preserves permissions across rebuilds.

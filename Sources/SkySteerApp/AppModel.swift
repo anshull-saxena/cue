@@ -207,7 +207,7 @@ import SkySteerCore
 
     static let readyNotice =
         "Execute is on. SkySteer clicks and types without asking first. Move the mouse or press a key once before your first "
-        + "task. Esc, clicking, dragging or scrolling pauses it."
+        + "task. Esc, dragging or scrolling pauses it."
 
     static let captureNotice = "Screen capture stopped. Choose Start Execute in Settings."
 
