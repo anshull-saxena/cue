@@ -39,7 +39,8 @@ final class VoiceInputTests: XCTestCase {
     private func tick(_ voice: VoiceInput) async { await voice.currentEngine?.tick() }
 
     private func speak(_ seconds: Double = 0.3) { audio.feed(loud: true, seconds: seconds) }
-    private func pause() { audio.feed(loud: false, seconds: 0.5) }
+    /// Quiet for long enough to end a hands-free sentence.
+    private func pause() { audio.feed(loud: false, seconds: VoiceOptions().pauseAfter + 0.2) }
 
     private var submits: [RecordingTarget.Call] { target.calls.filter { if case .submit = $0 { return true } else { return false } } }
 
@@ -99,6 +100,26 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertEqual(types.first, "session.update")
         XCTAssertEqual(types.last, "input_audio_buffer.commit")
         XCTAssertTrue(types.dropFirst().dropLast().allSatisfy { $0 == "input_audio_buffer.append" })
+        await voice.abort()
+    }
+
+    func testAShortPauseStaysInOneHandsFreeSentence() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(Server.updated)
+        await waitUntil { self.events.all.contains(.connected) }
+        speak(0.3)
+        audio.feed(loud: false, seconds: 0.5)
+        speak(0.3)
+        audio.feed(loud: false, seconds: 0.65)
+        // All 35 pieces of sound are out, and a commit for the first pause would have gone out among them.
+        await waitUntil { self.count(self.append) == 35 }
+        XCTAssertEqual(count(commit), 0)
+        audio.feed(loud: false, seconds: 0.05)
+        await waitUntil { self.count(self.commit) == 1 }
+        XCTAssertEqual(socket.sentTypes.last, commit)
+        XCTAssertEqual(count(append), 36)
+        XCTAssertEqual(target.calls, [.hold], "one sentence, held once")
         await voice.abort()
     }
 
@@ -714,8 +735,9 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertNil(vad.feed(pcm(loud: true, seconds: 0.05)))
         XCTAssertEqual(vad.feed(pcm(loud: true, seconds: 0.1)), .started)
         XCTAssertTrue(vad.speaking)
-        XCTAssertNil(vad.feed(pcm(loud: false, seconds: 0.2)))
-        XCTAssertEqual(vad.feed(pcm(loud: false, seconds: 0.3)), .paused)
+        XCTAssertNil(vad.feed(pcm(loud: false, seconds: 0.5)), "a short pause does not end speech")
+        XCTAssertTrue(vad.speaking)
+        XCTAssertEqual(vad.feed(pcm(loud: false, seconds: 0.2)), .paused)
         XCTAssertGreaterThan(EnergyVAD.rms(pcm(loud: true, seconds: 0.05)), 0.1)
         XCTAssertEqual(EnergyVAD.rms(pcm(loud: false, seconds: 0.05)), 0)
     }

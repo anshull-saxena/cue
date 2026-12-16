@@ -44,8 +44,8 @@ public struct VoiceOptions: Sendable {
     public var endpoint = OpenAITranscriptionSocket.endpoint
     /// Optional transcription prompt; omitted by default so language detection stays unbiased.
     public var prompt: String? = nil
-    /// Quiet that ends a sentence in continuous mode.
-    public var pauseAfter: TimeInterval = 0.3
+    /// Quiet that ends a sentence in continuous mode. Long enough to pause for a moment within one.
+    public var pauseAfter: TimeInterval = 0.7
     public var threshold = 0.012
     /// Audio kept from just before speech so first syllables are not cut off.
     public var preroll: TimeInterval = 0.4

@@ -49,6 +49,9 @@ import SkySteerCore
         socket.push(#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"\#(id)","transcript":"\#(text)"}"#)
     }
 
+    /// Quiet for long enough to end the sentence.
+    private func endSentence() { audio.feed(loud: false, chunks: Int((VoiceOptions().pauseAfter / 0.05).rounded()) + 1) }
+
     /// Says `text` and pauses 250 ms, too short to end the sentence.
     private func sayWithShortPause(_ id: String, _ text: String) async {
         let before = brain.gate.ticket
@@ -64,7 +67,7 @@ import SkySteerCore
         await sayWithShortPause("a", "Type ALPHA-42")
         try? await Task.sleep(nanoseconds: 200_000_000)
         audio.feed(loud: true, chunks: 2)
-        audio.feed(loud: false, chunks: 6)
+        endSentence()
         try? await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(model.calls, 0, "a partial is no instruction")
         final("a", "Type ALPHA-43")
@@ -84,7 +87,7 @@ import SkySteerCore
         try? await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertTrue(sink.actions.isEmpty, "the old click never lands, with no final yet")
         XCTAssertEqual(model.calls, 1, "and nothing is planned while the user talks")
-        audio.feed(loud: false, chunks: 6)
+        endSentence()
         final("a", "No, the folder")
         await until { self.events.kinds.contains(.finished) }
         XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)])
@@ -112,7 +115,7 @@ import SkySteerCore
         await until { self.events.kinds.contains(.command) }
         audio.feed(loud: true, chunks: 4)
         await until { self.brain.gate.isSpeaking }
-        audio.feed(loud: false, chunks: 6)
+        endSentence()
         try? await Task.sleep(nanoseconds: 450_000_000)
         XCTAssertTrue(sink.actions.isEmpty)
         XCTAssertEqual(model.calls, 1, "nothing is planned before the transcript is back")
@@ -146,7 +149,7 @@ import SkySteerCore
     func testEscapeDropsTheFinalThatFollows() async {
         await sayWithShortPause("a", "Open the report")
         bridge.stop(Rejection.takeoverEscape.rawValue)
-        audio.feed(loud: false, chunks: 1)
+        endSentence()
         final("a", "Open the report from Friday")
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertTrue(sink.actions.isEmpty)
@@ -157,14 +160,14 @@ import SkySteerCore
     func testTwoSentencesInARowAreBothHeard() async {
         model.script = [["done"]]
         audio.feed(loud: true, chunks: 4)
-        audio.feed(loud: false, chunks: 6)
+        endSentence()
         await until { self.brain.gate.ticket == 1 }
         audio.feed(loud: true, chunks: 4)
         await until { self.brain.gate.ticket == 2 }
         final("a", "Open the report")
         try? await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(model.calls, 0, "nothing runs while the second sentence is being said")
-        audio.feed(loud: false, chunks: 6)
+        endSentence()
         final("b", "Then save it")
         await until { self.events.kinds.contains(.finishedWithoutAction) }
         XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
@@ -174,7 +177,7 @@ import SkySteerCore
     func testTypedWordsReplaceSpeechThatNoRequestUsed() async {
         model.script = [["done"]]
         audio.feed(loud: true, chunks: 4)
-        audio.feed(loud: false, chunks: 6)
+        endSentence()
         await until { self.brain.gate.ticket == 1 }
         audio.feed(loud: true, chunks: 4)
         await until { self.brain.gate.ticket == 2 }
@@ -197,7 +200,7 @@ import SkySteerCore
             await until { self.brain.gate.ticket > ticket }
             let typed = brain.holdForTyping()
             brain.hear(text: "Open Notes", ticket: brain.gate.advance(from: typed))
-            audio.feed(loud: false, chunks: 6)
+            endSentence()
             final("late\(ending.count)", ending)
             await until { self.events.kinds.filter { $0 == .finished }.count == finals + 1 }
             XCTAssertEqual(sink.actions.count, before + 1)
@@ -211,7 +214,7 @@ import SkySteerCore
         audio.feed(loud: true, chunks: 4)
         await until { self.brain.gate.ticket == 1 }
         bridge.stop(Rejection.takeoverClick.rawValue)
-        audio.feed(loud: false, chunks: 6)
+        endSentence()
         final("a", "Open the report")
         await until { self.model.calls == 1 }
         XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
