@@ -139,7 +139,7 @@ import SkySteerCore
             case .quiet(let ms): try await feed(ms, loud: false)
             }
         }
-        try await feed(400, loud: false)
+        try await feed(VoiceOptions().pauseAfter * 1000 + 100, loud: false)
         let result = lost ? try await nothing(brain, world, model, spokenUntil) : await finish(brain, world, model, events, from: spokenUntil)
         await voice.abort()
         brain.shutdown()

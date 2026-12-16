@@ -15,7 +15,7 @@ public struct EnergyVAD: Sendable {
     private var loud: TimeInterval = 0
     private var quiet: TimeInterval = 0
 
-    public init(threshold: Double = 0.012, startAfter: TimeInterval = 0.12, pauseAfter: TimeInterval = 0.3) {
+    public init(threshold: Double = 0.012, startAfter: TimeInterval = 0.12, pauseAfter: TimeInterval = VoiceOptions().pauseAfter) {
         self.threshold = threshold
         self.startAfter = startAfter
         self.pauseAfter = pauseAfter
