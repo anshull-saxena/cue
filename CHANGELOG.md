@@ -43,13 +43,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Talk Key** in setup: press or click one of six modifier keys. The keycap lights up when the key reaches SkySteer.
 - SkySteer has an app icon, so it can be told apart in Finder, Spotlight and Launchpad. Opening it again while it runs brings back setup, or the capsule during a session.
 - Takeover pauses only on `Esc`. Mouse movement, clicks, drags, scrolls and other key presses leave the task running. The listener must see one user input event before the first task.
-- Targets and fields that Accessibility cannot read are refused. A spoken sentence is planned on only once it is complete.
+- SkySteer clicks and types also where Accessibility cannot read the target or the focused field, instead of refusing. A password field in such an app is not recognized unless secure input is on.
+- A spoken sentence is planned on only once it is complete.
 - Changes on the screen no longer cancel a request that is under way. Keys are checked right before they are sent, as clicks were, so a dialog that opens between typing and Return does not get the Return.
 - `Scripts/package.sh` and `Scripts/try.sh` prefer a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available so macOS preserves permissions across rebuilds.
 
 ### Fixed
 
 - With hands-free on, music or other sound that goes on without a pause no longer keeps a running task waiting. After five seconds without any words the task goes on from a new picture. Words that come later still stop what is running.
-- Typing into Electron apps such as Slack, VS Code or chat apps. SkySteer asks each app to expose its accessibility tree, so their focused field can be read instead of being refused as an unknown target.
+- Typing into Electron apps such as Slack, VS Code or chat apps. SkySteer asks each app to expose its accessibility tree, so their focused field can be read.
 - Sound without words, such as music, a cough or typing near the microphone, no longer pauses a task as speech that could not be understood. The task goes on from a new picture. Words that were heard and then lost still pause it.
 - Typing into web-based apps that ignore that request, such as Spotify. When an app's focused field cannot be read, SkySteer asks that app once for its accessibility tree the way VoiceOver does (`AXEnhancedUserInterface`), then reads the field again. Apps that ship the Chromium Embedded Framework are asked at once. No app that reads fine is asked.

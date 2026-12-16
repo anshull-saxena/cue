@@ -46,25 +46,83 @@ import SkySteerCore
         XCTAssertEqual(sink.actions.count, 1)
     }
 
-    func testATargetNobodyCanReadIsRefused() async throws {
+    func testATargetNobodyCanReadIsActedOn() async throws {
         desktop.targets = [LiveTarget()]
         let click = try await perform("click 100 60")
-        XCTAssertEqual(click, .unknownTarget)
+        XCTAssertNil(click)
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
+        XCTAssertTrue(executor.unreadable)
         desktop.targets = [known("", role: "AXCell"), LiveTarget()]
         let drag = try await perform("drag 10 10 150 90")
-        XCTAssertEqual(drag, .unknownTarget, "either end of a drag")
-        desktop.focused = LiveTarget()
-        let type = try await perform("type hello")
-        XCTAssertEqual(type, .unknownTarget)
+        XCTAssertNil(drag, "either end of a drag")
+        XCTAssertTrue(executor.unreadable)
+        // No window at the point either, as on the desktop.
+        desktop.windowList = []
+        desktop.targets = [LiveTarget()]
+        let bare = try await perform("click 100 60")
+        XCTAssertNil(bare)
+        desktop.targets = [known("Open")]
+        try await perform("click 100 60")
+        XCTAssertFalse(executor.unreadable, "said of the latest command only")
+    }
+
+    func testAnUnreadableTargetStillAnswersToTheOtherChecks() async throws {
+        desktop.targets = [LiveTarget()]
+        let before = desktop.windowList
+        desktop.windowList.insert(popup(layer: 8), at: 0)
+        let moved = try await perform("click 100 60", windows: before)
+        XCTAssertEqual(moved, .windowChanged)
+        desktop.windowList = before
+        desktop.bundles[42] = "com.1password.1password"
+        let blocked = try await perform("click 100 60")
+        XCTAssertEqual(blocked, .blockedApp)
         XCTAssertTrue(sink.actions.isEmpty)
     }
 
-    func testAFieldThatCannotBeReadWakesItsAppAndIsStillRefused() async throws {
+    func testTypingGoesOnWhenTheFocusCannotBeRead() async throws {
+        desktop.targets = [LiveTarget()]
         desktop.focused = LiveTarget()
-        let refused = try await perform("type hello")
-        XCTAssertEqual(refused, .unknownTarget, "waking the app changes nothing about this try")
+        for line in ["click 100 60", "type hello", "key return"] {
+            let refused = try await perform(line)
+            XCTAssertNil(refused, line)
+            XCTAssertTrue(executor.unreadable, line)
+        }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1), .text("hello"), .key(KeyChord("return")!)])
+        desktop.secureInput = true
+        let secret = try await perform("type hunter2")
+        XCTAssertEqual(secret, .secureField, "secure input says what Accessibility cannot")
+        XCTAssertEqual(sink.actions.count, 3)
+    }
+
+    func testAnAppThatShowsItsTreeLateIsReadBeforeTyping() async throws {
+        desktop.focused = LiveTarget()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            self.desktop.focused = known("", role: "AXTextField", isPassword: true)
+        }
+        let refused = try await perform("type hunter2")
+        XCTAssertEqual(refused, .secureField)
         XCTAssertEqual(desktop.woken, [42], "the app in front is asked to show its tree, whatever it is built with")
         XCTAssertTrue(sink.actions.isEmpty)
+    }
+
+    func testTypingAfterAClickOnSomethingUnreadableWaitsForTheKeyboardToMove() async throws {
+        let old = field("Old"), new = field("New")
+        desktop.focused = old
+        desktop.targets = [LiveTarget()]
+        try await perform("click 100 60")
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            self.desktop.focused = new
+        }
+        let typed = try await perform("type hello world")
+        XCTAssertNil(typed, "the text would be cut off if it began in the old field")
+        // The field may have had the keyboard all along.
+        turn += 1
+        desktop.targets = [LiveTarget()]
+        try await perform("click 100 60")
+        let same = try await perform("type hello")
+        XCTAssertNil(same)
     }
 
     func testAClickThatLeavesTheFieldUnreadableWakesTheAppWhileWaiting() async throws {
@@ -217,14 +275,10 @@ import SkySteerCore
     }
 
     func testEditingKeysAreProtectedLikeTyping() async throws {
-        for line in ["key delete", "key cmd+v", "key cmd+x", "key space", "key a"] {
-            desktop.focused = LiveTarget()
-            let unknown = try await perform(line)
-            XCTAssertEqual(unknown, .unknownTarget, line)
-        }
-        for line in ["key cmd+a", "key down", "key cmd+c"] {
-            let harmless = try await perform(line)
-            XCTAssertNil(harmless, line)
+        for line in ["key delete", "key cmd+v", "key space", "key a"] {
+            desktop.focused = LiveTarget(isPassword: true)
+            let secret = try await perform(line)
+            XCTAssertEqual(secret, .secureField, line)
         }
         desktop.focused = field()
         desktop.targets = [field()]

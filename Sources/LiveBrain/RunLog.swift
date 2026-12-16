@@ -69,16 +69,18 @@ public final class LiveRunLog: @unchecked Sendable {
     /// `position` counts earlier commands of the same response, whose own effects also change the screen.
     /// `stale` says the screen changed somewhere, not that the command was refused.
     /// `dry_run` tells this from a preview in the log of an older version, where it could be true.
+    /// `unreadable` says that Accessibility could not read what the command acted on.
     /// `posted` is the real input that went out, also when the command was refused halfway.
     func command(_ step: Step, _ outcome: Outcome, on frame: LiveFrame, current: LiveFrame?, position: Int, readyAt: Double,
                  action: Int?, state: ActionRecord.State, utterance: Int, guardMs: Double? = nil,
-                 posted: (first: Double, count: Int)? = nil, wokeEarly: Bool = false) {
+                 posted: (first: Double, count: Int)? = nil, wokeEarly: Bool = false, unreadable: Bool = false) {
         let cells = current?.changedCells(since: frame) ?? 0, stale = current?.differsMaterially(from: frame) ?? false
         var fields: [String: Any] = ["name": step.name, "frame_ms": frame.capturedAt, "position": position, "stale": stale,
                                      "changed_cells": cells, "utterance": utterance, "ready_ms": readyAt, "dry_run": false]
         if let action { fields.merge(["action": action, "state": state.rawValue]) { $1 } }
         if case .type(let text) = step.command { fields["text_length"] = text.count }
         if case .wait = step.command { fields["woke_early"] = wokeEarly }
+        if unreadable { fields["unreadable"] = true }
         fields["patch_changed"] = outcome.changed
         fields["guard_ms"] = guardMs
         fields["posted_ms"] = posted?.first

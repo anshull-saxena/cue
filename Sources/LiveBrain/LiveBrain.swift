@@ -825,7 +825,8 @@ public struct Sent: Sendable {
             }
             if executor.posted != nil { lastInputAt = nowMs() }
             log?.command(step, outcome, on: frame, current: latest, position: commands, readyAt: arrived, action: action, state: state,
-                         utterance: utterance, guardMs: lastGuardMs, posted: executor.posted, wokeEarly: executor.wokeEarly)
+                         utterance: utterance, guardMs: lastGuardMs, posted: executor.posted, wokeEarly: executor.wokeEarly,
+                         unreadable: executor.unreadable)
             if executor.posted != nil { posted = true }
             switch outcome {
             case .executed:
