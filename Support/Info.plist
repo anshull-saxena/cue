@@ -37,7 +37,7 @@
 	<key>NSAccessibilityUsageDescription</key>
 	<string>SkySteer uses Accessibility to send the clicks and keys for your tasks and to check targets such as password fields before acting.</string>
 	<key>NSInputMonitoringUsageDescription</key>
-	<string>SkySteer monitors your mouse and keyboard so that pressing Esc, typing, clicking, dragging or scrolling pauses the task, and to notice when you hold the talk key. Moving the mouse does not pause it. SkySteer never records what you type.</string>
+	<string>SkySteer monitors your mouse and keyboard so that pressing Esc pauses the task, and to notice when you hold the talk key. SkySteer never records what you type.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>
