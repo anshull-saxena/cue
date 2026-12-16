@@ -665,8 +665,11 @@ actor VoiceEngine {
         switch outcome {
         case .text(let text):
             let stillSpeaking = continuous && openIndex != nil
+            // Let go of as sound without words, and the words come all at once: they hold first, like words that come
+            // piece by piece, so nothing older is posted while they are on their way. A newer sentence already holds.
+            let ticket = u.isReleased && utterances.isEmpty ? target.holdAgain(ticket: u.ticket) : u.ticket
             // The ticket was taken at this sentence's hold. A stop or newer words in between make the target refuse it.
-            let accepted = target.submit(text, stillSpeaking: stillSpeaking, ticket: u.ticket)
+            let accepted = target.submit(text, stillSpeaking: stillSpeaking, ticket: ticket)
             lastAccepted = accepted
             onEvent(.final(text, accepted: accepted))
         case .empty:
@@ -685,10 +688,10 @@ actor VoiceEngine {
         }
     }
 
-    /// Music and the like can keep a sentence open without an end. The talk key says by itself when one is over, and
-    /// words of an earlier sentence that are still on their way come first.
+    /// Music and the like can keep a sentence open without an end. The talk key says by itself when one is over. Runs
+    /// after `drain`, which by then has delivered or given up every sentence before this one.
     private func releaseEndlessSound(_ now: TimeInterval) {
-        guard continuous, ready, utterances.count == 1, let i = openIndex, !utterances[i].isReleased, !utterances[i].hasWords,
+        guard continuous, ready, let i = openIndex, !utterances[i].isReleased, !utterances[i].hasWords,
               now - utterances[i].startedAt >= options.finalTimeout else { return }
         utterances[i].isReleased = true
         target.heardNothing(ticket: utterances[i].ticket)

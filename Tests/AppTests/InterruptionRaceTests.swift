@@ -294,18 +294,19 @@ import SkySteerCore
             await until { self.events.kinds.filter { $0 == .command }.count == 3 }
             XCTAssertEqual(sink.actions, [.dragDown(CGPoint(x: 20, y: 20))], "it went on")
             let old = brain.gate.ticket
+            // The voice engine holds again with the first word, or with the whole sentence when no part came before it.
+            sound = try XCTUnwrap(bridge.holdAgain(ticket: sound))
+            XCTAssertTrue(brain.gate.isSpeaking && bridge.awaitsHandsFree)
+            XCTAssertEqual(sink.actions.last, .dragUp(CGPoint(x: 20, y: 20)), "before the main thread hears of it")
+            XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink))
             if piecewise {
-                sound = try XCTUnwrap(bridge.holdAgain(ticket: sound))
-                XCTAssertTrue(brain.gate.isSpeaking && bridge.awaitsHandsFree)
-                XCTAssertEqual(sink.actions.last, .dragUp(CGPoint(x: 20, y: 20)), "before the main thread hears of it")
-                XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink))
                 deliver()
                 await pause()
                 XCTAssertEqual(model.calls, 2, "nothing is planned before the sentence is whole")
             }
             XCTAssertTrue(bridge.submit("Open Notes", stillSpeaking: false, ticket: sound))
+            XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink), "before the main thread hears of it")
             deliver()
-            XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink))
             await until { self.events.kinds.contains(.finished) }
             XCTAssertEqual(sink.actions, [.dragDown(CGPoint(x: 20, y: 20)), .dragUp(CGPoint(x: 20, y: 20)),
                                           .click(CGPoint(x: 40, y: 20), count: 1)], "piecewise: \(piecewise)")

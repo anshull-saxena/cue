@@ -602,7 +602,7 @@ final class VoiceInputTests: XCTestCase {
 
     /// Music: loud all the time, so the sentence never ends by itself.
     func testSoundThatGoesOnWithoutWordsLetsGoAndWordsHoldAgain() async throws {
-        for ending in ["words", "empty"] {
+        for ending in ["words", "words at once", "empty"] {
             resetFakes()
             let voice = makeVoice()
             try await voice.start(continuous: true)
@@ -631,13 +631,15 @@ final class VoiceInputTests: XCTestCase {
             }
             pause()
             await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-            socket.push(Server.completed("i1", ending == "words" ? "No, the folder" : ""))
-            if ending == "words" {
-                await waitUntil { !self.submits.isEmpty }
-                XCTAssertEqual(submits, [.submit("No, the folder", stillSpeaking: false, ticket: 4)])
-            } else {
+            socket.push(Server.completed("i1", ending == "empty" ? "" : "No, the folder"))
+            if ending == "empty" {
                 await waitUntil { self.events.all.contains(.empty) }
                 XCTAssertFalse(target.calls.contains(.stop))
+            } else {
+                await waitUntil { !self.submits.isEmpty }
+                // Held again before the words are handed over, also when no part of them came first.
+                XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2), .again(ticket: 2),
+                                              .submit("No, the folder", stillSpeaking: false, ticket: 4)], ending)
             }
             await voice.abort()
         }
@@ -669,21 +671,23 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
-    func testEndlessSoundWaitsForTheSentenceBeforeIt() async throws {
+    /// The next sentence has begun by the time the words of the sound come. It holds everything by itself.
+    func testWordsOfASoundThatWasLetGoOfDoNotHoldAgainUnderANewerSentence() async throws {
         let voice = makeVoice()
         try await voice.start(continuous: true)
         socket.push(Server.updated)
-        speak(); pause()
-        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-        clock.advance(4)
         speak()
-        await waitUntil { self.target.calls == [.hold, .hold] }
-        socket.push(Server.committed("a"))
-        socket.push(Server.completed("a", "Open Notes."))
-        await waitUntil { self.submits.count == 1 }
+        await waitUntil { self.target.calls == [.hold] && self.events.all.contains(.connected) }
         clock.advance(5.1)
         await tick(voice)
-        XCTAssertEqual(target.calls.last, .nothing(ticket: 3))
+        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
+        pause()
+        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
+        speak()
+        await waitUntil { self.target.calls == [.hold, .nothing(ticket: 2), .hold] }
+        socket.push(Server.completed("i1", "No, the folder"))
+        await waitUntil { !self.submits.isEmpty }
+        XCTAssertEqual(target.calls.last, .submit("No, the folder", stillSpeaking: true, ticket: 2))
         await voice.abort()
     }
 
