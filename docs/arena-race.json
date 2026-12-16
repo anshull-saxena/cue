@@ -1,0 +1,59 @@
+{
+  "seed": 3141,
+  "size": 8,
+  "seconds": 30,
+  "targets": 10,
+  "finishers": [
+    {
+      "agent": "SkySteer",
+      "setting": "Quick",
+      "source": "docs/arena.md#standard-and-quick-speed",
+      "date": "2026-12-16",
+      "ms": 8633.299999952316,
+      "id": "762184589-1276768926-3456028308-2248221870",
+      "reactions": [
+        866.2000000476837,
+        967.5999999046326,
+        1616.9000000953674,
+        911.6999998092651,
+        936.7000000476837,
+        749.9000000953674,
+        900.2000000476837,
+        913.8999998569489,
+        770.2000000476837
+      ]
+    },
+    {
+      "agent": "Skydive",
+      "source": "docs/arena.md#skydive-reference-run",
+      "date": "2026-12-15",
+      "ms": 6332.5,
+      "id": "1893223853-1965179867-3202983532-1234231017",
+      "reactions": [
+        580.2999999523163,
+        649.7000000476837,
+        750.0999999046326,
+        723,
+        679.2000000476837,
+        703.9000000953674,
+        749.2999999523163,
+        567.4000000953674,
+        929.5999999046326
+      ]
+    }
+  ],
+  "retest": {
+    "source": "docs/arena.md#same-model-retest",
+    "model": "GPT-6.1 Terra",
+    "Freefall": {
+      "runs": 3,
+      "hitsPerRun": 5,
+      "end": "time limit"
+    },
+    "OpenSky": {
+      "validRuns": 2,
+      "hitsPerRun": 1,
+      "end": "agent stopped"
+    }
+  }
+}
