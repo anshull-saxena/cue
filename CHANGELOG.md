@@ -18,33 +18,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Speech and text in any language, detected automatically. The model decides what words mean, including stopping the current task.
 - **Continue** goes on with a paused task from the current screen without repeating input. **Add to Task** corrects a running one. Task, microphone and session end separately.
 - The capsule tells **Done** from **No Action**, **Not Verified** and **Question**, and names how you took over.
-- Hold Right Command to talk; letting go ends the sentence. Pressing it twice turns hands-free on or off. The microphone is off when a session starts.
+- Hands-free turns on when a session starts, and macOS asks for microphone access the first time. Without it the session still starts and typing works. Muting lasts for that session.
+- With hands-free off, hold Right Command to talk; letting go ends the sentence. Pressing it twice turns hands-free on or off.
+- The capsule shows **Listening** while you speak and **Transcribing** while your words are turned into text.
 - The talk key is a setting. Right Command stays the default; `defaults write io.github.withalignai.skysteer talkKey rightOption` picks another modifier key.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
 - Opt-in **Record Sessions for Review** menu-bar switch (off by default, remembered until you turn it off, with a red dot on the capsule during a session and **Show Recordings in Finder**) that saves local-only session recordings (`events.jsonl`, `meta.json`, and uploaded request JPEGs) under `~/Library/Logs/SkySteer/recordings/`, and packaged build revision stamping (`SkySteerRevision`) recorded in trace `session_started` events and recording metadata.
 - Task notes: the model can `note` what a screen shows and keep it for the rest of the task, up to 6,000 characters, then rewrite them shorter. Notes survive new words, pauses and Continue, and are cleared when a new task starts or you stop. They stay in memory and never reach the task log; only a recording you turn on saves them.
-- **Answer** bubble: the model can end a task with a reply, such as the summary of a page, shown as a frosted-glass card next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll; right-click copies. A close button appears over its corner on hover, and it also closes with the next task or the end of the session. **Show Answer**, under the capsule, reopens it.
+- **Answer** bubble: the model can end a task with a reply, such as the summary of a page, shown as a frosted-glass card next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll; right-click copies. A close button appears over its corner on hover, and it also closes with the next task or the end of the session.
 - A pasted key that passes **Check Model** is saved in the Keychain and filled in again at the next launch, so restarting SkySteer no longer asks for it. **Forget Key** removes it.
 
 ### Removed
 
 - The list of allowed keyboard shortcuts. The model can press any key chord it can name; only log out (`cmd+shift+q`, `cmd+opt+shift+q`) and lock screen (`ctrl+cmd+q`) are refused.
 - Rehearsal, ghost-cursor previews and approval prompts. Execute is the only way to run a task and does not ask before each step. Task History still reads older logs.
+- The **Stop** button on the capsule. **Stop** is in the menu bar.
+- **Show Answer**. A closed answer bubble is not opened again.
 
 ### Changed
 
 - The README is shorter: a real-time recording, three numbers, the speed table and a short start guide. The first task, voice and controls and known limits moved to `docs/setup.md`, and cost, privacy and safety details to `docs/privacy-and-safety.md`.
 - SkySteer asks fewer questions. It acts on the most likely meaning, and asks only when what to send or type is missing or a wrong guess could not be taken back. Talk that is not meant for it gets no question and does not change a running task.
 - A task has no limit on requests any more. It goes on until it is done, needs you, cannot go on, or you stop it. It used to fail after 30.
-- The floating HUD is now a compact frosted-glass pill with the animated Viki cloud avatar, reactive four-bar voice waveform (and marquee dots while thinking or working), microphone mute/unmute, type, and end-session controls, a detached Stop button while a task is active or paused, and a clean floating status bubble below the pill.
+- The floating HUD is now a compact frosted-glass pill with the animated Viki cloud avatar, reactive four-bar voice waveform (and marquee dots while thinking or working), microphone mute/unmute, type, and end-session controls, and a clean floating status bubble below the pill.
 - Hands-free waits for 0.7 seconds of quiet before it ends a sentence, up from 0.3, so a short pause no longer cuts a sentence in two.
 - Opening the task field or turning on hands-free connects to OpenAI again if the connection was lost, as holding the talk key already did, so the first action after Send does not wait for it. Trace logs record when and why a connection closed as `socket_closed`.
 - Sound without words, such as music or a cough, no longer pauses a running task. It goes on from a new picture. Words that were heard and then lost still pause it.
-- Setup reads from top to bottom: allow Mac access, connect OpenAI, choose the speed, start. A finished step folds to one line, **Execute Speed** is always in view, and what Execute does stands in one short paragraph above **Start Execute**.
-- The status bubble appears only when there is something to say. Advice about moving the mouse shows only when SkySteer has not seen any input.
-- The capsule stays after **End Session** and says **SkySteer Is Off**, with **Start Execute** to go on, or **Open Settings** when something is missing. It also takes over when the setup window is closed or behind other windows.
+- Setup reads from top to bottom: allow Mac access, connect OpenAI, choose the speed, start. A finished step folds to one line, **Execute Speed** is always in view, and what Execute does stands in one short paragraph above **Start Now**, which was called **Start Execute**.
+- The status bubble appears only when there is something to say. **Done** goes away by itself after 2 seconds. Advice about moving the mouse shows only when SkySteer has not seen any input.
+- The capsule stays after **End Session** and says **SkySteer Is Off**, with **Start** to go on, or **Open Settings** when something is missing. It also takes over when the setup window is closed or behind other windows.
 - **Talk Key** in setup: press or click one of six modifier keys. The keycap lights up when the key reaches SkySteer.
-- SkySteer has an app icon, so it can be told apart in Finder, Spotlight and Launchpad. Opening it again while it runs brings back setup, or the capsule during a session.
+- SkySteer has an app icon, so it can be told apart in Finder, Spotlight and Launchpad. Opening it again while it runs brings back setup, or during a session opens the task field when no task is running and hands-free is off.
 - Takeover pauses only on `Esc`. Mouse movement, clicks, drags, scrolls and other key presses leave the task running. The listener must see one user input event before the first task.
 - SkySteer clicks and types also where Accessibility cannot read the target or the focused field, instead of refusing. A password field in such an app is not recognized unless secure input is on.
 - A spoken sentence is planned on only once it is complete.
