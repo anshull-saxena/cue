@@ -141,7 +141,7 @@ class HUDPanel: NSPanel {
         beginTyping()
     }
 
-    /// Start Execute, pressed on the capsule. Setup opens when something is still missing, and says what.
+    /// Start Now, pressed on the capsule. Setup opens when something is still missing, and says what.
     func start() {
         Task {
             if await !model.startExecute(), model.mode == .idle { connect() }
@@ -299,7 +299,7 @@ struct HUDView: View {
                     endSessionControl
                 }
             } else {
-                Button(model.canStart ? "Start" : "Open Settings", action: model.canStart ? start : type)
+                Button(model.canStart ? "Start Now" : "Open Settings", action: model.canStart ? start : type)
                     .buttonStyle(PillButtonStyle(kind: .primary))
                     .help(model.canStart ? "SkySteer clicks and types without asking. Esc takes over." : "Finish setting up SkySteer.")
             }

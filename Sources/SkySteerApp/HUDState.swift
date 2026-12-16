@@ -169,7 +169,7 @@ extension Rejection {
         case .takeoverClick: return "You clicked the mouse."
         case .takeoverDrag: return "You dragged the mouse."
         case .takeoverScroll: return "You scrolled."
-        case .listeningLost: return "SkySteer has not seen your mouse or keyboard. Move the mouse or press a key, then send the task again. If that fails, choose End Session and start Execute again."
+        case .listeningLost: return "SkySteer has not seen your mouse or keyboard. Move the mouse or press a key, then send the task again. If that fails, choose End Session, then Start Now."
         }
     }
 }
