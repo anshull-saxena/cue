@@ -34,7 +34,7 @@ To shorten the wait between clicks, SkySteer reads the model's reply as it strea
 
 ## Quickstart
 
-Build from source on **macOS 14+** with **Swift 5.9+**. Install Xcode Command Line Tools with `xcode-select --install` if needed. There is no prebuilt download or notarized installer yet.
+Build from source on **macOS 14+** with **Swift 5.10+**. We build and test with Swift 6.4.4 (Xcode 27.3) and have not tried older versions. Install Xcode Command Line Tools with `xcode-select --install` if needed. There is no prebuilt download or notarized installer yet.
 
 You need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`, and you can change it under **Connect OpenAI** in the setup window. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
 
