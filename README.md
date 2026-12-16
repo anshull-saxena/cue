@@ -46,6 +46,12 @@ CODESIGN_IDENTITY=- Scripts/try.sh
 
 `CODESIGN_IDENTITY=-` uses ad-hoc signing so the build does not pick up an existing signing certificate from your keychain. The script builds, signs, verifies, and opens `dist/try/SkySteer.app` with `OPENAI_API_KEY` cleared from the launch environment. Look for the cursor icon in the menu bar. If SkySteer is already running, choose **Quit SkySteer** first. To keep permissions across rebuilds with a personal local certificate, see [Setup and troubleshooting](docs/setup.md#keeping-permissions-across-rebuilds).
 
+### Known limits
+
+- **Hands-free hears everyone.** With hands-free on, speech that is not meant for SkySteer, such as music with lyrics, a video or someone else talking, can be taken as an instruction. Hold the talk key instead when there are other voices around.
+- **A keychain prompt after each rebuild.** A build signed without an Apple team identity, as in the command above, counts as a new app to the keychain. Once you have saved a key, macOS asks for your login keychain password at the first launch after a rebuild, and SkySteer shows no window until you answer. **Always Allow** stops the prompt for that build.
+- **Voice needs a second model.** Speech uses `gpt-live-transcribe`, which **Check Model** does not test. Your OpenAI key needs access to it as well as to the task model. Typed tasks work without it.
+
 ### First task in TextEdit
 
 **Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
@@ -105,6 +111,7 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 - **Direct to OpenAI.** SkySteer has no backend, account, or remote telemetry. Requests go straight to `api.openai.com`, HTTP redirects are refused, and you pay OpenAI for what you use.
 - **Screen and text.** While a session is open, SkySteer captures your main display locally to check targets. Each planning turn sends OpenAI one high-detail screenshot of it, your instruction, what was done so far, recent replies, the model's notes, and the identifier of the app in front, with `store` set to false. The model can also ask for part of that screen in full resolution and for the names of running apps.
 - **Model checks and warm-ups.** **Check Model** sends a synthetic image, not your screen. Passing it, opening the task field, holding the talk key, or turning on hands-free may also send a warm-up request with a synthetic image, at most once every 20 seconds per model. These can incur charges before your first task.
+- **Service tier.** Model checks, warm-ups and tasks ask OpenAI for `service_tier: "fast"`, which affects what you pay. There is no setting for it. If OpenAI refuses the tier for a model, SkySteer sends its requests without it.
 - **Audio.** The microphone is open only while you hold the talk key or hands-free is on. Audio then streams to OpenAI Realtime transcription, which is billed separately. Typed tasks need no microphone permission.
 - **API key.** A pasted key that passes **Check Model** is saved in your Keychain, on this Mac only, and filled in again at the next launch. **Forget Key** removes it. It is never written anywhere else. Changing the key, model or speed ends the session. [How launch keys work](docs/setup.md#check-model-and-gatekeeper)
 - **Diagnostics.** [Task logs](docs/setup.md#task-history-and-diagnostics) stay in `~/Library/Logs/SkySteer/` and are never uploaded. They hold timings, action names, counts, fixed reason codes and the build revision, without screenshots, audio, task text, answers or keys.

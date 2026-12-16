@@ -1,6 +1,6 @@
 # Setup, Permissions, and Troubleshooting
 
-This guide covers everyday controls, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. For installation and your first task, see [Quickstart](../README.md#quickstart).
+This guide covers everyday controls, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. For installation and your first task, see [Quickstart](../README.md#quickstart). If no window appears after a rebuild, or voice fails although **Check Model** passed, see [Known limits](../README.md#known-limits).
 
 ## Everyday controls
 
