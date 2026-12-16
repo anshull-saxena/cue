@@ -423,7 +423,8 @@ struct StepContext {
         if let front = expected.front, desktop.frontApp()?.pid != front {
             throw Refusal(code: "front_app", message: "another app came to the front; look at the new image", reason: .focusChanged)
         }
-        if let seen = expected.focus, let focus, focus != seen {
+        // Only a focus that could be read can have changed. Not being able to read it any more is a change too.
+        if let planned = expected.focus, let seen = planned, focus != seen {
             throw Refusal(code: "focus_changed", message: "something else has the keyboard now; look at the new image", reason: .focusChanged)
         }
         // A small dialog may take the key although the same field is still said to have the keyboard. Windows of other apps
@@ -475,11 +476,13 @@ struct StepContext {
     /// Apps move keyboard focus a moment after the click is posted, so typing in the same turn waits briefly for it.
     private func waitForFocus(_ step: Step, turn: Int) async throws {
         guard step.command.usesKeyboard else { return }
-        let deadline = nowMs() + 300
-        while desktop.ownsKeyboard, nowMs() < deadline {
+        let released = nowMs() + 300
+        while desktop.ownsKeyboard, nowMs() < released {
             try await Task.sleep(nanoseconds: 10_000_000)
             try user()
         }
+        // Counted from here: an app is asked for its tree only once, so it must get the whole time to build it.
+        let deadline = nowMs() + 300
         guard let last = lastClick, last.turn == turn else {
             // An app that hides its tree builds it a moment after being asked, so a password field in it is still recognized.
             guard LiveKeys.edits(step.command), !desktop.focus().isKnown, let front = desktop.frontApp(),

@@ -106,16 +106,73 @@ import SkySteerCore
         XCTAssertTrue(sink.actions.isEmpty)
     }
 
+    func testAFieldThatBecameReadableSinceThePictureTakesTheText() async throws {
+        desktop.focused = LiveTarget()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            self.desktop.focused = self.field()
+        }
+        let typed = try await perform("type hello")
+        XCTAssertNil(typed, "unreadable then and readable now is no change of focus")
+        XCTAssertEqual(sink.actions, [.text("hello")])
+    }
+
+    func testAKeyIsHeldBackWhenItsReadableFieldIsGone() async throws {
+        desktop.focused = field()
+        let planned = try await reply(["type hello"]) { _ in self.desktop.focused = LiveTarget() }
+        XCTAssertEqual(planned, [.focusChanged])
+        XCTAssertTrue(sink.actions.isEmpty)
+        desktop.focused = field()
+        let later = try await reply(["key cmd+a", "type hello"]) { if $0 == 1 { self.desktop.focused = LiveTarget() } }
+        XCTAssertEqual(later, [nil, .focusChanged])
+        XCTAssertEqual(sink.actions, [.key(KeyChord("cmd+a")!)])
+    }
+
+    func testALateTreeHasItsFullTimeAfterSkySteersPanelLetsGo() async throws {
+        desktop.focused = LiveTarget()
+        desktop.ownsKeyboard = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            self.desktop.ownsKeyboard = false
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            self.desktop.focused = known("", role: "AXTextField", isPassword: true)
+        }
+        let refused = try await perform("type hunter2")
+        XCTAssertEqual(refused, .secureField)
+        XCTAssertTrue(sink.actions.isEmpty)
+    }
+
+    func testStopDuringEitherWaitSendsNothing() async throws {
+        func typeThenStop() async throws -> Rejection? {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                self.gate.advance(stop: true)
+            }
+            return try await perform("type hello")
+        }
+        desktop.focused = LiveTarget()
+        let tree = try await typeThenStop()
+        XCTAssertEqual(tree, .superseded)
+        XCTAssertTrue(sink.actions.isEmpty)
+        desktop.targets = [LiveTarget()]
+        try await perform("click 100 60")
+        let focus = try await typeThenStop()
+        XCTAssertEqual(focus, .superseded)
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
+    }
+
     func testTypingAfterAClickOnSomethingUnreadableWaitsForTheKeyboardToMove() async throws {
         let old = field("Old"), new = field("New")
         desktop.focused = old
         desktop.targets = [LiveTarget()]
         try await perform("click 100 60")
-        Task { @MainActor in
+        let move = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertEqual(self.sink.actions.count, 1, "only the click so far")
             self.desktop.focused = new
         }
         let typed = try await perform("type hello world")
+        await move.value
         XCTAssertNil(typed, "the text would be cut off if it began in the old field")
         // The field may have had the keyboard all along.
         turn += 1
@@ -275,11 +332,19 @@ import SkySteerCore
     }
 
     func testEditingKeysAreProtectedLikeTyping() async throws {
-        for line in ["key delete", "key cmd+v", "key space", "key a"] {
-            desktop.focused = LiveTarget(isPassword: true)
-            let secret = try await perform(line)
-            XCTAssertEqual(secret, .secureField, line)
+        desktop.focused = LiveTarget()
+        for line in ["key delete", "key cmd+v", "key cmd+x", "key space", "key a"] {
+            desktop.woken = []
+            let sent = try await perform(line)
+            XCTAssertNil(sent, line)
+            XCTAssertEqual(desktop.woken, [42], "\(line) changes the field, so the app is asked for its tree first")
         }
+        desktop.woken = []
+        for line in ["key cmd+a", "key down", "key cmd+c"] {
+            let harmless = try await perform(line)
+            XCTAssertNil(harmless, line)
+        }
+        XCTAssertEqual(desktop.woken, [], "nothing is edited")
         desktop.focused = field()
         desktop.targets = [field()]
         try await perform("click 100 60")
