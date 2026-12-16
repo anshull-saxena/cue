@@ -59,6 +59,15 @@ import XCTest
         await drainMain()
         XCTAssertEqual(model.hud.phase, .listening)
         try draw(model, "execute-listening")
+        await model.toggleTalk()
+        let key = try XCTUnwrap(backend.callbacks.last).onTalkKey
+        key(.voice(.speaking))
+        await drainMain()
+        try draw(model, "execute-holding")
+        key(.voice(.unheard))
+        key(.voice(.listening))
+        await drainMain()
+        try draw(model, "execute-unheard")
     }
 
     func testReturnSendsAndEscapeClosesTheField() async throws {

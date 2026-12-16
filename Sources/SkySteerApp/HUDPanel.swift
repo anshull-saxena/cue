@@ -187,6 +187,9 @@ struct HUDView: View {
             }
             if hud.typing { taskField }
             modeRow
+            if model.mode == .live {
+                Text(model.talkHint).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
             if let notice = model.notice, notice != model.hud.detail {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(6)
@@ -214,9 +217,9 @@ struct HUDView: View {
             Spacer(minLength: 4)
             if model.mode == .live {
                 Button { Task { await model.toggleTalk() } } label: {
-                    Image(systemName: model.talking ? "mic.fill" : "mic")
+                    Image(systemName: model.holding ? "mic.circle.fill" : model.talking ? "mic.fill" : "mic")
                 }
-                .buttonStyle(CapsuleButtonStyle(tint: model.talking ? .accentColor : nil))
+                .buttonStyle(CapsuleButtonStyle(tint: model.holding ? .orange : model.talking ? .accentColor : nil))
                 .help(talkLabel)
                 .accessibilityLabel(talkLabel)
             }
@@ -233,7 +236,7 @@ struct HUDView: View {
     }
 
     private var talkLabel: String {
-        model.talking ? "Stop listening" : model.talkPending ? "Cancel Talk" : "Talk"
+        model.talking ? "Turn hands-free off" : model.talkPending ? "Cancel Talk" : "Talk hands-free"
     }
 
     private var taskField: some View {

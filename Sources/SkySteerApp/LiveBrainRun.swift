@@ -13,6 +13,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private let lock = NSLock()
     private var hearing = true
     private var stopReason = Rejection.cancelled
+    private var onTalk: (@Sendable (TalkGesture) -> Void)?
     private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
 
     init(gate: LiveGate, main: @escaping @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void) {
@@ -20,18 +21,22 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         self.main = main
     }
 
-    /// Off while voice is being closed: nothing said then can act any more.
+    /// Off while hands-free is being closed: nothing it hears then can act any more. The talk key has its own microphone.
     func setHearing(_ on: Bool) { lock.withLock { hearing = on } }
 
     var lastStop: Rejection { lock.withLock { stopReason } }
     func note(_ reason: Rejection) { lock.withLock { stopReason = reason } }
 
+    func setTalk(_ take: (@Sendable (TalkGesture) -> Void)?) { lock.withLock { onTalk = take } }
+    func talk(_ gesture: TalkGesture) { lock.withLock { onTalk }?(gesture) }
+
     // MARK: Takeover
 
     /// Speech that could not be understood. Typed words, Continue or a stop since then have already replaced it, and a
     /// microphone that has been closed has nothing more to say.
-    func stop(_ reason: String, ticket: Int?) {
-        halt(.speechLost) { hearing ? ticket.flatMap(gate.stop(losing:)) : nil }
+    func stop(_ reason: String, ticket: Int?) { stop(reason, ticket: ticket, byKey: false) }
+    func stop(_ reason: String, ticket: Int?, byKey: Bool) {
+        halt(.speechLost) { byKey || hearing ? ticket.flatMap(gate.stop(losing:)) : nil }
     }
 
     /// The user takes over, or the monitor is lost. While nothing is said or runs there is nothing to take over.
@@ -54,22 +59,25 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     var speechTicket: Int { gate.ticket }
 
-    func holdForSpeech() -> Int? {
-        guard let next = lock.withLock({ hearing ? gate.advance(held: true) : nil }) else { return nil }
+    func holdForSpeech() -> Int? { holdForSpeech(byKey: false) }
+    func holdForSpeech(byKey: Bool) -> Int? {
+        guard let next = lock.withLock({ byKey || hearing ? gate.advance(held: true) : nil }) else { return nil }
         main { $0.holdForSpeech(ticket: next) }
         return next
     }
 
     /// Anything newer than `ticket`, such as a stop or the next sentence, has already decided what happens.
-    func release(ticket: Int?) {
-        guard let next = lock.withLock({ hearing ? ticket.flatMap { gate.advance(from: $0) } : nil }) else { return }
+    func release(ticket: Int?) { release(ticket: ticket, byKey: false) }
+    func release(ticket: Int?, byKey: Bool) {
+        guard let next = lock.withLock({ byKey || hearing ? ticket.flatMap { gate.advance(from: $0) } : nil }) else { return }
         main { $0.releaseSpeech(ticket: next) }
     }
 
-    func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
+    func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool { submit(text, ticket: ticket, byKey: false) }
+    func submit(_ text: String, ticket: Int?, byKey: Bool) -> Bool {
         enum Action { case ignore, earlier(Int), words(Int) }
         let action: Action = lock.withLock {
-            guard hearing, let ticket else { return .ignore }
+            guard byKey || hearing, let ticket else { return .ignore }
             if let next = gate.advance(from: ticket, accept: true) { return .words(next) }
             // Stopped or replaced since: gone, and the user has been told then. Otherwise the user is already saying the
             // next sentence, and both count.
@@ -91,7 +99,9 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private let screen: LiveScreen
     private let takeover: Takeover?
     private let makeVoice: MakeVoice
+    /// Hands-free.
     private var voice: VoiceInput?
+    private var hold: HoldToTalk?
     /// The latest start or close of voice. A start that finds a newer one gives up.
     private var voiceRequest = 0
     /// Closes every microphone taken away so far, in order.
@@ -110,9 +120,9 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             await screen.stop()
             throw error
         }
-        let sink = EventSink()
+        let sink = EventSink(), log = try? LiveRunLog()
         let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(),
-                              sink: sink, gate: gate, log: try? LiveRunLog(), onEvent: callbacks.onEvent,
+                              sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
                               connect: { try ResponsesSocket(apiKey: key) })
         let box = WeakBrain(brain)
         let bridge = LiveBridge(gate: brain.gate) { work in
@@ -126,7 +136,18 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
         brain.start()
         WarmUp.run(config) { brain.prime() }
-        return LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover)
+        let run = LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover)
+        run.listenToTalkKey(apiKey: key, log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
+        return run
+    }
+
+    /// Opens no microphone and no connection before the key is held.
+    func listenToTalkKey(apiKey: String, log: LiveRunLog?, mayListen: @escaping @Sendable () -> Bool,
+                         notify: @escaping @Sendable (TalkKeyEvent) -> Void) {
+        let input = makeVoice(HeldSpeech(bridge: bridge, log: log), apiKey) { notify(.voice($0)) }
+        let hold = HoldToTalk(input: input, mayListen: mayListen, log: log, notify: notify)
+        self.hold = hold
+        bridge.setTalk { [weak hold] in hold?.take($0) }
     }
 
     /// A lost capture ends all input on its own thread, before the app hears of it.
@@ -186,12 +207,16 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
         stopVoice()
-        let request = voiceRequest
+        let request = voiceRequest, hold = hold
+        hold?.handsFreeStarts(request)
         // The old microphone is closed before the new one opens, and before anything said counts again.
         await closing?.value
         guard request == voiceRequest, !closed else { throw CancellationError() }
         bridge.setHearing(true)
-        let input = makeVoice(bridge, apiKey, onStatus)
+        let input = makeVoice(bridge, apiKey) { status in
+            if status == .off || status == .failed { hold?.handsFreeEnded(request) }
+            onStatus(status)
+        }
         voice = input
         do { try await input.start(continuous: true) } catch {
             if voice === input { closeVoice() }
@@ -216,6 +241,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private func closeVoice() {
         voiceRequest += 1
         bridge.setHearing(false)
+        hold?.handsFreeEnded()
         guard let input = voice else { return }
         voice = nil
         let earlier = closing
@@ -231,6 +257,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         brain.shutdown()
         takeover?.stop()
         stopVoice()
+        bridge.setTalk(nil)
+        await hold?.close()
         await closing?.value
         await screen.stop()
     }

@@ -15,7 +15,12 @@ import SkySteerCore
     @Published private(set) var permissions: [Permission: Bool] = [:]
     @Published private(set) var vision: Vision = .unchecked
     @Published private(set) var notice: String?
+    /// Hands-free: the microphone stays open.
     @Published private(set) var talking = false
+    /// The talk key is held, and the microphone open only for as long.
+    @Published private(set) var holding = false
+    /// The last hold had no words in it.
+    @Published private(set) var unheard = false
     /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
     @Published private(set) var talkPending = false
     @Published private(set) var starting = false
@@ -44,7 +49,7 @@ import SkySteerCore
     var canStart: Bool { vision == .passed && !starting && !canTakeTask }
     var hasRequiredAccess: Bool { Permission.required.allSatisfy { permissions[$0] == true } }
     /// The user is busy with SkySteer, by task or by voice, so nothing may take the keyboard.
-    var isBusy: Bool { hud.isActive || talking || talkPending }
+    var isBusy: Bool { hud.isActive || talking || talkPending || holding }
     /// Also a paused task can be dropped for good.
     var canStop: Bool { hud.isActive || hud.phase == .paused }
     var canContinue: Bool { canTakeTask && hud.isResumable }
@@ -154,6 +159,9 @@ import SkySteerCore
             },
             onCaptureStopped: { [weak self] in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.captureStopped(generation: current) } }
+            },
+            onTalkKey: { [weak self] event in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.talkKey(event, generation: current) } }
             })
         do {
             let run = try await backend.makeLive(LiveRequest(config: config), callbacks: callbacks)
@@ -192,6 +200,7 @@ import SkySteerCore
             Task { await old.shutdown() }
         }
         hud = HUDState()
+        (holding, unheard) = (false, false)
         starting = false
         missingForExecute = nil
         notice = nil
@@ -304,6 +313,51 @@ import SkySteerCore
         guard talking else { return }
         talking = false
         hud.voice(listening: false)
+    }
+
+    // MARK: Talk key
+
+    private func talkKey(_ event: TalkKeyEvent, generation: Int) {
+        guard generation == self.generation, hasLive else { return }
+        switch event {
+        case .voice(let status): held(status)
+        case .toggleHandsFree: Task { await toggleTalk() }
+        case .needsMicrophone: Task { await askForMicrophone() }
+        case .failed(let error): notice = "The microphone could not start: \(Self.describe(error)). You can still type."
+        }
+    }
+
+    private func held(_ status: VoiceStatus) {
+        if status == .unheard {
+            unheard = true
+            return
+        }
+        let wasHolding = holding
+        holding = status == .speaking
+        if holding {
+            unheard = false
+            if !hud.isActive { primeForTask() }
+            hud.voice(listening: true)
+        } else if wasHolding {
+            hud.voice(listening: false)
+        }
+        if status == .failed { notice = "Voice stopped. Hold \(TalkKey.name) to try again, or type." }
+    }
+
+    private func askForMicrophone() async {
+        let current = generation
+        let granted = await check(.microphone, request: true)
+        guard current == generation else { return }
+        notice = granted ? "Microphone access is on. Hold \(TalkKey.name) and speak."
+            : "Microphone access is off. You can still type a task."
+    }
+
+    /// How to talk right now, in one line.
+    var talkHint: String {
+        if holding { return "Listening while you hold \(TalkKey.name)" }
+        if talking { return "Hands-free is on · Press \(TalkKey.name) twice to turn it off" }
+        if unheard { return "No words heard · Hold \(TalkKey.name) and say it again" }
+        return "Hold \(TalkKey.name) to talk · Press twice for hands-free"
     }
 
     func forgetKey() {

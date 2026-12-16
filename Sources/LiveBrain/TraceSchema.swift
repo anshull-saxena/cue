@@ -13,6 +13,8 @@ enum TraceSchema {
         // Only in logs of versions that asked for approval.
         "approval_asked", "approval_answered",
         "task_continued", "checking_result", "looked_closer",
+        // The talk key, and the moment the words said with it were back.
+        "talk_pressed", "talk_released", "talk_cancelled", "talk_final",
     ]
 
     /// Moments on the monotonic clock. An export gives them relative to the start of the task.
