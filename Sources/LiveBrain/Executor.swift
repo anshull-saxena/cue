@@ -34,6 +34,16 @@ public final class LiveGate: @unchecked Sendable {
         }
     }
 
+    /// Lets an open task go on under `ticket`, which brought no words. `words` are the newest it has taken in, so that a
+    /// takeover can still interrupt it. False when anything newer has happened, or the session is over.
+    func goOn(_ ticket: Int, with words: Int) -> Bool {
+        lock.withLock {
+            guard epoch == ticket, !closed else { return false }
+            accepted = max(accepted ?? words, words)
+            return true
+        }
+    }
+
     /// A ticket for words from before a hold that ended without any. Nil while the user speaks, or when the newest step
     /// has words of its own.
     func ticketForEarlierWords() -> Int? {

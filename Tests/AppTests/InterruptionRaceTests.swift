@@ -250,6 +250,37 @@ import SkySteerCore
         }
     }
 
+    /// The same while a task runs, which the end of the noise has let go on.
+    func testWordsThatArriveAfterTheNoiseBehindThemVoidTheRunningTask() async throws {
+        for typed in [false, true] {
+            start()
+            model.script = [["wait 20000"], ["hold 20 20", "wait 20000", "click 100 60"], ["click 40 20"], ["done"]]
+            brain.submit("Export it")
+            await until { self.events.kinds.contains(.command) }
+            let first = typed ? brain.holdForTyping() : try XCTUnwrap(bridge.holdForSpeech())
+            let noise = try XCTUnwrap(bridge.holdForSpeech())
+            bridge.release(ticket: noise)
+            deliver()
+            // The old task goes on and holds the mouse button down.
+            await until { self.events.kinds.filter { $0 == .command }.count == 3 }
+            XCTAssertEqual(sink.actions, [.dragDown(CGPoint(x: 20, y: 20))])
+            let old = brain.gate.ticket
+            if typed { brain.hearEarlier(text: "Open Notes", ticket: first, sent: Sent(at: nowMs(), waitMs: 1, focusReady: true)) } else {
+                XCTAssertTrue(bridge.submit("Open Notes", stillSpeaking: false, ticket: first))
+                deliver()
+            }
+            XCTAssertEqual(sink.actions.last, .dragUp(CGPoint(x: 20, y: 20)), "typed: \(typed)")
+            XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink))
+            XCTAssertEqual(events.all.last?.kind, .instruction)
+            XCTAssertEqual(events.all.last?.note, "Open Notes")
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertEqual(sink.actions.last, .click(CGPoint(x: 40, y: 20), count: 1))
+            XCTAssertFalse(sink.actions.contains(.click(CGPoint(x: 100, y: 60), count: 1)))
+            XCTAssertTrue(model.lastInput.contains("New words from the user: Open Notes"))
+            XCTAssertEqual(model.calls, 4)
+        }
+    }
+
     func testSpeechWithoutWordsChangesNothingWhileIdleOrPaused() async throws {
         let idle = try XCTUnwrap(bridge.holdForSpeech())
         deliver()

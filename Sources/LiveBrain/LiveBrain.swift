@@ -283,7 +283,7 @@ public struct Sent: Sendable {
         let isGoing = taskOpen && !stopRequested
         (isGoing ? taskLog : log)?.write("speech_empty")
         // Also words of an earlier sentence that still wait here are open to takeover from now on.
-        guard isGoing, gate.accept(ticket) else { return }
+        guard isGoing, gate.goOn(ticket, with: heardAt) else { return }
         // A short press can be over before the main thread hears that it began.
         replan("speech")
         running?.cancel()
