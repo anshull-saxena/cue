@@ -1,6 +1,6 @@
 # Security Policy
 
-SkySteer captures your main display and, once you choose **Start Execute**, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
+SkySteer captures your main display and, once you choose **Start Now** in setup or **Start** on the capsule, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
 
 ## Reporting a Vulnerability
 
@@ -24,15 +24,15 @@ SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial ac
 
 - **Screen Recording**: captures the main display during an active session, including notifications and background windows. Screenshots are sent to `api.openai.com` while a task runs, even when a blocked app is visible on screen.
 - **Accessibility**: used to inspect UI targets (such as password fields), to compare typed text with the field it went to, and to synthesize input. Revoking it ends Execute; you can do so anytime in **System Settings → Privacy & Security → Accessibility**.
-- **Input Monitoring**: used for human takeover. Before the first task, the listener must observe one user mouse or keyboard event to confirm it is active. During a task, ordinary mouse movement does not pause execution; only `Esc` pauses it, wherever it is pressed. Clicks, drags, scrolls and other key presses do not. The same listener notices the talk key, Right Command unless you change it, which does not pause a task either. While it is held, input is on hold. Only the kind of input is logged, never keys or positions.
-- **Microphone**: optional; open only while the talk key is held or hands-free is on, streaming audio to `api.openai.com` for realtime transcription.
+- **Input Monitoring**: used for human takeover. Before the first task, the listener must observe one user mouse or keyboard event to confirm it is active. During a task, ordinary mouse movement does not pause execution; only `Esc` pauses it, wherever it is pressed. Clicks, drags, scrolls and other key presses do not. The same listener notices the talk key, Right Command unless you change it, which does not pause a task either. With hands-free off, input is on hold while it is held. Only the kind of input is logged, never keys or positions.
+- **Microphone**: optional; open only while hands-free is on or the talk key is held, streaming audio to `api.openai.com` for realtime transcription. Hands-free turns on when a session starts and stays on until you mute it or the session ends.
 
 ### Prompt Injection and Untrusted Screen Content
 
 - Vision models cannot reliably separate user instructions from text shown inside web pages, emails, documents, or chat messages.
 - Hardcoded checks block listed apps (terminals, script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and the log out and lock screen shortcuts (`cmd+shift+q`, `cmd+opt+shift+q`, `ctrl+cmd+q`). Other key chords are sent as the model asks. Targets and fields that Accessibility cannot read are not refused: SkySteer clicks and types there without knowing what they are. In an app without Accessibility a password field cannot be recognized unless secure input is on, so SkySteer may click it or type into it.
 - **There is no approval step.** Sending, deleting, buying, dragging and changing System Settings run directly once Execute is on. Nothing local recognizes risky actions.
-- Stopping a task by voice or text depends on transcription and on the model's understanding. Input is held locally from the start of speech, but use `Esc` or **Stop** when it must not depend on either.
+- Stopping a task by voice or text depends on transcription and on the model's understanding. Input is held locally from the start of speech, but use `Esc` or **Stop** in the menu bar when it must not depend on either.
 - **Known limits**: embedded terminals inside editors are not detected by bundle ID; a short time-of-check-to-time-of-use (TOCTOU) gap exists between final pre-click verification and macOS delivering the synthetic `CGEvent`.
 
 ### Credentials and Data Boundaries
