@@ -218,6 +218,7 @@ enum TraceText {
             case "text_submitted" where task.isOlderLog, "partial_submitted" where task.isOlderLog: add(event, "Took in the task")
             case "send_dropped": add(event, "Stopped before it began: \(reason)")
             case "speech_hold": add(event, "Paused while you spoke or typed")
+            case "speech_released": add(event, "Heard no words and went on")
             case "request_sent":
                 sentAt[key] = event.ms
                 add(event, "\(request) sent")
@@ -243,6 +244,7 @@ enum TraceText {
             case "approval_answered": add(event, event.flag("allowed") == true ? "You allowed it" : "Not approved")
             case "checking_result": add(event, "Checking the result on a new picture")
             case "looked_closer": add(event, "Looked at a part of the screen closely")
+            case "note_kept": add(event, "Noted what it read")
             case "task_ended": add(event, outcome(task))
             case "task_stopped" where task.isOlderLog, "done_without_action" where task.isOlderLog: add(event, outcome(task))
             default: break

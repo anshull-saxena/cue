@@ -32,6 +32,16 @@ public struct Sent: Sendable {
         var fellBack: Bool { get { lock.withLock { fallback } } set { lock.withLock { fallback = newValue } } }
     }
 
+    /// Collects every raw line delivered by the reader for one turn when recording is active.
+    private final class ReceivedReply: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+        private var complete = false
+        func add(_ line: String) { lock.withLock { lines.append(line) } }
+        func finish() { lock.withLock { complete = true } }
+        func snapshot() -> (lines: [String], complete: Bool) { lock.withLock { (lines, complete) } }
+    }
+
     private enum Piece { case first(Double), line(String, Double) }
 
     /// Replies in a row that held no command before the task stops as unusable.
@@ -44,9 +54,13 @@ public struct Sent: Sendable {
     private let desktop: LiveDesktop
     private let executor: Executor
     private let log: LiveRunLog?
+    /// What the user turned on for review. Holds task content, so never the trace.
+    private let recorder: SessionRecorder?
     /// The same log, marked with the open task, and with its latest request.
     private var taskLog: LiveRunLog?, requestLog: LiveRunLog?
     private var taskCount = 0, taskEnded = true
+    /// The first utterance already recorded on `task_started`, and the last question asked of the user.
+    private var taskStartUtterance: Int?, askedQuestion: String?
     private let onEvent: (LabEvent) -> Void
     private let reader: LiveReader
     /// The session's lasting connection. Nil means HTTPS for every request.
@@ -95,9 +109,10 @@ public struct Sent: Sendable {
 
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
                 gate: LiveGate = LiveGate(), log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
-                connect: (@Sendable () throws -> any ResponsesChannel)? = nil) {
+                connect: (@Sendable () throws -> any ResponsesChannel)? = nil, recorder: SessionRecorder? = nil) {
         (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
             = (options, key, frames, desktop, gate, log, onEvent)
+        self.recorder = recorder
         socket = connect.map { LiveSocket(log: log, connect: $0) }
         self.reader = reader ?? { request, log, first, line in
             try await LiveAPI.read(request, log: log, onFirst: first, onLine: line)
@@ -117,11 +132,16 @@ public struct Sent: Sendable {
 
     public func start() {
         guard loop == nil else { return }
+        log?.write("session_started", ["build": BuildInfo.revision])
         socket?.open()
         loop = Task { [weak self] in await self?.runLoop() }
     }
 
     // MARK: Input
+
+    /// The user is about to give a task. Connects again if the connection is gone, so that Send does not wait for the
+    /// handshake. Sends nothing and touches no task.
+    public func openConnection() { socket?.open() }
 
     /// Typed text, or a voice transcript that is already final.
     public func submit(_ text: String) {
@@ -180,6 +200,8 @@ public struct Sent: Sendable {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if gate.isDiscarded(ticket) { return logDropped(sent, .superseded) }
+        // What interrupted it had no words and is over, so no others will start these.
+        if let next = gate.ticketForEarlierWords() { return hear(text: text, ticket: next, sent: sent) }
         log?.write("text_submitted", ["utterance": ticket])
         heardAt = max(heardAt, ticket)
         pending.append(Words(utterance: ticket, text: text, at: nowMs(), sent: sent))
@@ -243,11 +265,16 @@ public struct Sent: Sendable {
         taskLog = log?.scoped(["task": taskCount])
         let start = pending.first.map { $0.sent?.at ?? $0.at } ?? nowMs()
         taskLog?.write("task_started", ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": false])
+        let answering = interrupted != nil ? askedQuestion : nil
+        askedQuestion = nil
+        taskStartUtterance = pending.first?.utterance
+        recorder?.beginTask(taskCount, Self.recorded(pending.first, answering: answering))
     }
 
-    private func closeTask(_ outcome: String, reason: Rejection? = nil, failure: String? = nil) {
+    private func closeTask(_ outcome: String, reason: Rejection? = nil, failure: String? = nil, note: String? = nil) {
         guard !taskEnded else { return }
         taskEnded = true
+        recorder?.record("task_ended", task: taskCount, Self.recordedEnd(outcome, reason: reason, failure: failure, note: note))
         var fields: [String: Any] = ["outcome": outcome]
         fields["reason"] = reason?.rawValue
         fields["failure"] = failure
@@ -274,12 +301,17 @@ public struct Sent: Sendable {
 
     /// Sound without words held the task, and the gate has let go of it with `ticket`. The task goes on from a new picture
     /// and from what it has really done, as after new words; whatever was cancelled for the sound is not sent again.
+    /// Without an open task nothing happens, and a paused task stays paused.
     public func resumeAfterNoise(ticket: Int) {
         guard gate.isCurrent(ticket) else { return }
         speaking = false
-        guard taskOpen, !stopRequested else { return }
+        // Also words of an earlier sentence that still wait here are open to takeover from now on.
+        guard taskOpen, !stopRequested, gate.goOn(ticket, with: heardAt) else { return }
         taskLog?.write("speech_released")
-        (run, heardAt) = (ticket, ticket)
+        // A short press can be over before the main thread hears that it began.
+        replan("speech")
+        running?.cancel()
+        run = ticket
         emit(LabEvent(.preparing, run: run))
     }
 
@@ -304,7 +336,12 @@ public struct Sent: Sendable {
         }
         taskLog?.write("task_stopped", ["reason": reason.rawValue])
         // Words no request has used yet still belong to the task, but speech does not join one that was already paused.
-        waiting.filter { interrupted == nil || $0.sent != nil }.forEach { ledger.told($0.text) }
+        for words in waiting where interrupted == nil || words.sent != nil {
+            ledger.told(words.text)
+            if words.utterance != taskStartUtterance {
+                recorder?.record("words_added", task: taskCount, Self.recorded(words))
+            }
+        }
         keep(reason.isPause || reason == .listeningLost ? reason.text : nil)
         stopRequested = true
         replan("stop")
@@ -319,6 +356,7 @@ public struct Sent: Sendable {
         loop?.cancel()
         readerTask?.cancel()
         socket?.close()
+        recorder?.flush()
     }
 
     /// Takes the slow first-request cost with a synthetic image. Runs no command and sends no screen.
@@ -494,6 +532,7 @@ public struct Sent: Sendable {
             taskLog?.write("answer_given", ["text_length": text.count, "notes_length": ledger.notesLength, "confirmed": point != nil])
             end(run, LabEvent(.answered, run: run, note: text, point: point))
         case .asked(let question):
+            askedQuestion = question
             keep("You asked the user: " + question)
             end(run, LabEvent(.asked, run: run, note: question))
         case .stuck(let why):
@@ -561,8 +600,12 @@ public struct Sent: Sendable {
             fields["wait_ms"] = words.sent?.waitMs
             fields["focus_ready"] = words.sent?.focusReady
             taskLog?.write("words_used", fields)
+            if words.utterance != taskStartUtterance {
+                recorder?.record("words_added", task: taskCount, Self.recorded(words))
+            }
         }
         pending = []
+        if first { taskStartUtterance = nil }
         interrupted = nil
     }
 
@@ -594,13 +637,17 @@ public struct Sent: Sendable {
         let socket = socketFailed ? nil : socket, key = key, box = ReplyBox(), sending = request
         streaming = true
         let turn = turnCount, run = self.run, started = nowMs()
+        let received = recorder?.isRecording(taskCount) == true ? ReceivedReply() : nil
         emit(LabEvent(.request, run: run, turn: turn, frameID: frame.id))
         // Reading on its own task keeps arrival times right while a command is still running.
         let readerTask = Task.detached { [weak self] in
             let failure: Error?
             do {
                 let first: @Sendable () -> Void = { continuation.yield(.first(nowMs())) }
-                let line: (String) -> Void = { continuation.yield(.line($0, nowMs())) }
+                let line: (String) -> Void = {
+                    received?.add($0)
+                    continuation.yield(.line($0, nowMs()))
+                }
                 do {
                     guard let socket else { throw LiveSocket.Unavailable(reason: "") }
                     box.chain = try await socket.respond(sending, log: log, onFirst: first, onLine: line)
@@ -612,6 +659,7 @@ public struct Sent: Sendable {
                     try Task.checkCancellation()
                     try await read(sending.http(key: key), log, first, line)
                 }
+                if !Task.isCancelled { received?.finish() }
                 failure = nil
             } catch {
                 failure = error
@@ -621,16 +669,18 @@ public struct Sent: Sendable {
             continuation.finish(throwing: Task.isCancelled ? nil : failure)
         }
         self.readerTask = readerTask
+        recorder?.recordRequest(task: taskCount, request: turn, at: started, image: frame.jpeg, detail: request.detail?.jpeg,
+                                Self.recordedRequest(frame: frame, front: front?.bundleID, focus: focus?.role, detail: request.detail?.region))
         // A button the reply left held is let go here, however the reply ends.
         defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
-        var lineCount = 0, skipped = 0, refused = false, invalid: String?
+        var lineCount = 0, skipped = 0, refused = false, noted = false, invalid: String?
         var lost: Error?
         do { for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, so the rest of it must not run, whether or not it
             // has already arrived.
-            if !pending.isEmpty || stopRequested || speaking || readerTask.isCancelled { break }
+            if !pending.isEmpty || stopRequested || speaking || readerTask.isCancelled || self.run != run { break }
             guard case .line(let line, let arrived) = piece else {
                 if case .first(let at) = piece {
                     emit(LabEvent(.firstDelta, run: run, turn: turn, frameID: frame.id, ms: at - started))
@@ -640,10 +690,23 @@ public struct Sent: Sendable {
             if commands == options.maxCommandsPerTurn { results.append("only \(commands) commands run per turn"); break }
             said.append(line)
             lineCount += 1
+            // A note may quote the screen, so a page could otherwise have its own lines run.
+            if noted, Step.readsAsText(line) {
+                let known = Step.knownName(in: line), reason = CommandError.notACommand
+                log?.write("line_rejected", ["name": known ?? "other", "reason": reason, "line": lineCount, "utterance": utterance])
+                recorder?.record("line_rejected", task: taskCount,
+                                 Self.recordedRejected(request: turn, line: lineCount, text: line, reason: reason, name: known))
+                results.append("note: a line after it read like more of the note, so nothing from there on was kept or run; "
+                    + "write line breaks in a note as \\n")
+                break
+            }
             let step: Step
             do { step = try Step(line: line) } catch let error as CommandError {
                 // Only the fixed command name and reason code are logged, never the line itself.
-                log?.write("line_rejected", ["name": Step.knownName(in: line) ?? "other", "reason": error.code, "line": lineCount, "utterance": utterance])
+                let known = Step.knownName(in: line)
+                log?.write("line_rejected", ["name": known ?? "other", "reason": error.code, "line": lineCount, "utterance": utterance])
+                recorder?.record("line_rejected", task: taskCount,
+                                 Self.recordedRejected(request: turn, line: lineCount, text: line, reason: error.code, name: known))
                 if error.code == CommandError.notACommand {
                     // Explanatory text is never executed; the commands around it still are.
                     skipped += 1
@@ -659,8 +722,11 @@ public struct Sent: Sendable {
             case .cancelCurrentTask:
                 // Newer words decide instead.
                 isCancelled = pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
+                                                              "result": isCancelled ? "cancelled" : "ignored"])
             case .note(let text), .rewriteNotes(let text):
                 commands += 1
+                noted = true
                 let kept: Bool
                 if case .note = step.command {
                     let result = ledger.note(text)
@@ -681,36 +747,55 @@ public struct Sent: Sendable {
                 // Only lengths: a note is task content.
                 log?.write("note_kept", ["name": step.name, "text_length": text.count, "notes_length": ledger.notesLength,
                                          "confirmed": kept])
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": kept ? "kept" : "refused"])
                 continue
             case .done, .finish, .askUser, .answer:
                 // Nothing is finished when the reply explained instead of acting.
-                if step.command == .done, commands == 0, skipped > 0 { break }
+                if step.command == .done, commands == 0, skipped > 0 {
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": [:],
+                                                                  "result": "ignored", "reason": "text_only"])
+                    break
+                }
                 func short(_ text: String, _ length: Int = 200) -> String { String(text.trimmingCharacters(in: .whitespaces).prefix(length)) }
                 switch step.command {
-                case .askUser(let question): ending = .asked(short(question, 300))
+                case .askUser(let question):
+                    ending = .asked(short(question, 300))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "asked"])
+                case .finish(.unverified, let why):
+                    ending = .unverified(short(why))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "unverified"])
+                case .finish(.stuck, let why):
+                    ending = .stuck(short(why))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "stuck"])
                 case .answer(let text, let at):
                     // Two numbers outside the picture were the start of the reply, not a point: the bubble goes beside
                     // the capsule and keeps them.
                     let point = at.flatMap { frame.geometry.point($0.x, $0.y) }
                     let reply = at != nil && point == nil ? "\(Self.number(at!.x)) \(Self.number(at!.y)) \(text)" : text
                     ending = .answered(short(reply, 2000), point)
-                case .finish(.unverified, let why): ending = .unverified(short(why))
-                case .finish(.stuck, let why): ending = .stuck(short(why))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "answered"])
                 default:
                     let remark = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { short(String($0)) }
                     ending = .done(remark?.isEmpty == false ? remark : nil)
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name,
+                                                                  "args": remark.flatMap { $0.isEmpty ? nil : ["remark": $0] } ?? [:], "result": "done"])
                 }
             case .listApps:
                 commands += 1
-                results.append("list_apps: " + desktop.apps().prefix(40).joined(separator: ", "))
+                let apps = Array(desktop.apps().prefix(40))
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": [:], "result": "ok", "apps": apps])
+                results.append("list_apps: " + apps.joined(separator: ", "))
             case .inspect(let region):
                 commands += 1
                 closeUp = region
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "ok"])
                 results.append("inspect: see the new image")
             default: break
             }
             if verifying, step.command.sendsInput {
                 ending = .unverified("")
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
+                                                              "result": "refused", "reason": "verifying", "message": "not run, only looking was allowed"])
                 results.append("\(step.name): not run, only looking was allowed")
                 break
             }
@@ -759,6 +844,8 @@ public struct Sent: Sendable {
                 if reason == .listeningLost { stopTask(.listeningLost) }
             }
             let wokeEarly = step.name == "wait" && outcome.ran && executor.wokeEarly
+            recorder?.record("command", task: taskCount,
+                             Self.recordedCommand(request: turn, step: step, outcome: outcome, action: action, state: state, wokeEarly: wokeEarly))
             results.append((action.map { "#\($0) " } ?? "") + "\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
                                               : outcome.forModel))
             // A model that counts in pixels would otherwise jump past what it meant to read.
@@ -779,7 +866,13 @@ public struct Sent: Sendable {
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
             if !outcome.ran || wokeEarly { break }
         } } catch { lost = error }
-        let cancelled = readerTask.isCancelled
+        // Speech without words leaves no other trace than a new run.
+        let cancelled = readerTask.isCancelled || self.run != run
+        let replyCancelled = cancelled || stopRequested || speaking || !pending.isEmpty
+        recorder?.record("model_reply", task: taskCount,
+                         Self.recordedReply(request: turn, received: received?.snapshot(), fallback: said,
+                                            processed: lineCount, cancelled: replyCancelled,
+                                            failure: lost.map { Self.failure($0)?.code ?? "other" }))
         if lost != nil {
             // What already ran must reach the next request, or the model would do it again.
             if commands > 0 { results.append("The connection was lost, so the rest of your reply did not arrive or run.") }
@@ -805,7 +898,8 @@ public struct Sent: Sendable {
         }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
         try Task.checkCancellation()
-        if let lost, ending == nil, !isCancelled { throw lost }
+        // Speech has voided this request, so its end is no failure of the task.
+        if let lost, ending == nil, !isCancelled, !speaking, self.run == run { throw lost }
         return (ending, isCancelled, pacing)
     }
 
@@ -834,8 +928,80 @@ public struct Sent: Sendable {
         case .failed: outcome = "failed"
         default: outcome = "stopped"
         }
-        closeTask(outcome, reason: event.reason, failure: failure)
+        closeTask(outcome, reason: event.reason, failure: failure, note: event.note)
         guard ended.insert(run).inserted else { return }
         onEvent(event)
+    }
+
+    // MARK: Recording helpers
+
+    private static func recorded(_ words: Words?, answering: String? = nil) -> [String: Any] {
+        guard let words else { return [:] }
+        var fields: [String: Any] = ["utterance": words.utterance]
+        if words.isContinue {
+            fields["source"] = "continue"
+        } else {
+            fields["source"] = words.sent != nil ? "typed" : "voice"
+            fields["text"] = words.text
+            fields["answering_question"] = answering
+        }
+        return fields
+    }
+
+    private static func recordedEnd(_ outcome: String, reason: Rejection?, failure: String?, note: String?) -> [String: Any] {
+        var fields: [String: Any] = ["outcome": outcome]
+        fields["reason"] = reason?.rawValue
+        fields["failure"] = failure
+        fields["message"] = note
+        return fields
+    }
+
+    private static func recordedRequest(frame: LiveFrame, front: String?, focus: String?, detail: CGRect?) -> [String: Any] {
+        var fields: [String: Any] = ["width": Int(frame.geometry.pixels.width), "height": Int(frame.geometry.pixels.height)]
+        fields["front_app"] = front
+        fields["focus_role"] = focus
+        if let detail { fields["detail_region"] = ["x": detail.minX, "y": detail.minY, "w": detail.width, "h": detail.height] }
+        return fields
+    }
+
+    private static func recordedRejected(request: Int, line: Int, text: String, reason: String, name: String?) -> [String: Any] {
+        var fields: [String: Any] = ["request": request, "line": line, "text": text, "reason": reason]
+        fields["name"] = name
+        return fields
+    }
+
+    private static func recordedCommand(request: Int, step: Step, outcome: Outcome, action: Int?,
+                                        state: ActionRecord.State, wokeEarly: Bool) -> [String: Any] {
+        var fields: [String: Any] = ["request": request, "name": step.name, "args": step.command.recorded]
+        if let action {
+            fields["action"] = action
+            fields["state"] = state.rawValue
+        }
+        switch outcome {
+        case .executed(let started, let finished, _):
+            fields["result"] = "sent"
+            fields["duration_ms"] = ((finished - started) * 10).rounded() / 10
+            if wokeEarly { fields["woke_early"] = true }
+        case .refused(let code, let message, _, _):
+            fields["result"] = "refused"
+            fields["reason"] = code
+            fields["message"] = message
+        }
+        return fields
+    }
+
+    private static func recordedReply(request: Int, received: (lines: [String], complete: Bool)?, fallback: [String],
+                                      processed: Int, cancelled: Bool, failure: String?) -> [String: Any] {
+        let lines = received?.lines ?? fallback
+        var fields: [String: Any] = [
+            "request": request,
+            "lines": lines,
+            "text": lines.joined(separator: "\n"),
+            "processed_lines": processed,
+            "stream_complete": received?.complete ?? false,
+        ]
+        if cancelled { fields["cancelled"] = true }
+        fields["failure"] = failure
+        return fields
     }
 }

@@ -107,17 +107,20 @@ import SkySteerCore
 
     /// Music, a cough or typing near the microphone: loud enough to hold the task, no words in it.
     func testSoundWithoutWordsLetsTheTaskGoOn() async {
-        model.script = [["wait 400", "click 100 60"], ["click 20 20", "done"]]
+        model.script = [["wait 400", "click 100 60"], ["click 20 20"], ["done"]]
         brain.submit("Open the report")
         await until { self.events.kinds.contains(.command) }
         audio.feed(loud: true, chunks: 4)
         await until { self.brain.gate.isSpeaking }
         audio.feed(loud: false, chunks: 6)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(model.calls, 1, "nothing is planned before the transcript is back")
         final("a", "")
         await until { self.events.kinds.contains(.finished) }
-        XCTAssertFalse(events.kinds.contains(.stopped), "nothing paused")
-        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "the click the sound cancelled is not sent; the new plan is")
-        XCTAssertEqual(model.calls, 3, "the first plan, the new one after the sound, and the look that checks done")
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)], "what was voided stays void")
+        XCTAssertFalse(events.kinds.contains(.stopped))
+        XCTAssertFalse(brain.isAwaitingSpeech)
     }
 
     func testEscapeDropsTheFinalThatFollows() async {
@@ -254,6 +257,8 @@ final class ScriptedModel: @unchecked Sendable {
     }
     var calls: Int { lock.withLock { count } }
     var lastInput: String { lock.withLock { input } }
+    /// Of the first reply only: it never ends by itself, or its connection breaks once the lines are in.
+    var hangs = false, failsAfterReply = false
 
     func reply(to request: URLRequest, first: () -> Void, line: (String) -> Void) async throws {
         let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
@@ -265,6 +270,9 @@ final class ScriptedModel: @unchecked Sendable {
         }
         first()
         lines.forEach(line)
+        guard calls == 1 else { return }
+        if hangs { try await Task.sleep(nanoseconds: 20_000_000_000) }
+        if failsAfterReply { throw URLError(.networkConnectionLost) }
     }
 }
 

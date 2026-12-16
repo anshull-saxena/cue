@@ -4,7 +4,7 @@ This guide covers everyday controls, keeping macOS permissions across rebuilds, 
 
 ## Everyday controls
 
-- **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. When connected, idle, and with **Talk** off, reopening SkySteer jumps straight to the task field.
+- **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. When connected, idle, and with hands-free off, reopening SkySteer jumps straight to the task field.
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **Settings… → End Session** to stop screen capture. **Stop** interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and control](../README.md#voice-and-control) for what each control ends and what it keeps.
@@ -47,7 +47,7 @@ Open **System Settings → Privacy & Security** and check the entry for the SkyS
 | **Screen Recording** *(Screen & System Audio Recording on some Macs)* | Execute cannot start | Allow SkySteer to capture the display, then retry **Start Execute**. If it is already enabled, quit and reopen SkySteer. |
 | **Accessibility** | Execute cannot start | Enable SkySteer in **Accessibility**, then retry **Start Execute**. |
 | **Input Monitoring** | Execute cannot start, or a task stops because input monitoring was lost | Enable SkySteer in **Input Monitoring**. After **Start Execute**, move the mouse or press a key once before the first task. |
-| **Microphone** | Talk cannot start | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
+| **Microphone** | Holding the talk key or hands-free does nothing | Allow SkySteer in **Microphone**, check the selected sound input, or use **Type a Task**. |
 
 Turning one of the first three off ends Execute. Turning it on again does not start it: choose **Start Execute**.
 
@@ -64,7 +64,17 @@ Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks
 
 To report a slow or failed task, choose **Export This Task…** and attach the exported file yourself. The export contains that single task only.
 
-Local diagnostics live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, and fixed reason codes only — never API keys, screenshots, audio, transcripts, or task text.
+Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, fixed reason codes, and the packaged build revision only — never API keys, screenshots, audio, transcripts, or task text.
+
+### Session recordings for review
+
+To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It starts off at every launch, is never remembered across restarts, and never uploads anything. Turning it on shows a red **REC** badge on the capsule and affects only subsequent sessions or tasks; turning it off lets events already queued finish writing and records nothing new after that.
+
+- **Location and permissions:** Each recorded session creates a `0700` folder at `~/Library/Logs/SkySteer/recordings/<session>/` with `0600` files.
+- **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw `model_reply` entries with every received line in `lines`/`text`, `processed_lines`, `stream_complete`, and optional `cancelled`/`failure`, `line_rejected` entries, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Audio, API keys, request headers, and environment variables are never recorded.
+- **Passwords:** Even when typing into a password field is refused, the attempted text stays in `command.args.text` and `model_reply`, and any password you speak or type yourself stays in the recorded instruction text. Do not enter or speak passwords while recording is on.
+- **Disk space:** Roughly 170 KB per model request (one JPEG per request), plus a small JSONL log.
+- **How to delete:** Choose **Show Recordings in Finder** from the menu bar and delete individual session folders or the entire `recordings` folder.
 
 ## Building with an AI coding agent
 

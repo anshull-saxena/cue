@@ -21,6 +21,8 @@ enum TakeoverDetector {
 /// or monitoring is lost.
 public protocol TakeoverTarget: AnyObject, Sendable {
     func stop(_ reason: String)
+    /// The talk key alone never takes over. Called on the thread of the monitor, so it must not wait for anything.
+    func talk(_ gesture: TalkGesture)
 }
 
 public final class Takeover: @unchecked Sendable {
@@ -30,11 +32,11 @@ public final class Takeover: @unchecked Sendable {
     public init() {}
 
     /// Real input from `sink` is allowed only while this monitor is listening and has seen the user.
-    public func start(target: any TakeoverTarget, sink: EventSink) throws {
+    public func start(target: any TakeoverTarget, sink: EventSink, talkKey: TalkKeySetting) throws {
         guard CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
         try lock.withLock {
             guard listener == nil else { throw Rejection.unavailable }
-            let next = Listener(session: target, sink: sink)
+            let next = Listener(session: target, sink: sink, setting: talkKey)
             try next.start()
             listener = next
         }
@@ -54,20 +56,22 @@ public final class Takeover: @unchecked Sendable {
     private final class Listener: @unchecked Sendable {
         private let session: any TakeoverTarget
         private let sink: EventSink
+        private let setting: TalkKeySetting
         /// The button went down on one of SkySteer's own windows. Read and written on the tap thread only.
         private var ownGesture = false
+        /// On the tap thread only, too.
+        private var talkKey = TalkKeyDetector()
         private let lifecycle = NSLock()
         private var closed = false
         private var port: CFMachPort?
         private var inputSource: CFRunLoopSource?
 
-        init(session: any TakeoverTarget, sink: EventSink) {
-            self.session = session
-            self.sink = sink
+        init(session: any TakeoverTarget, sink: EventSink, setting: TalkKeySetting) {
+            (self.session, self.sink, self.setting) = (session, sink, setting)
         }
 
         func start() throws {
-            let types: [CGEventType] = [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+            let types: [CGEventType] = [.keyDown, .flagsChanged, .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
                                         .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
             let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
             let callback: CGEventTapCallBack = { _, type, event, context in
@@ -105,6 +109,7 @@ public final class Takeover: @unchecked Sendable {
                 }
                 while CFMachPortIsValid(tap) {
                     CFRunLoopRunInMode(.defaultMode, 0.25, false)
+                    if let gesture = talkKey.use(setting.key) ?? talkKey.check(isDown: talkKey.key.isPhysicallyDown) { session.talk(gesture) }
                     // A permission taken away ends this monitor for good: giving it back must not bring Execute back.
                     if CFMachPortIsValid(tap) && (!CGEvent.tapIsEnabled(tap: tap) || !CGPreflightListenEventAccess()
                                                   || !AXIsProcessTrusted() || !CGPreflightPostEventAccess()) {
@@ -123,6 +128,8 @@ public final class Takeover: @unchecked Sendable {
             sink.detach(port)
             CFMachPortInvalidate(port)
             session.stop(Rejection.listeningLost.rawValue)
+            // Its release would never be seen.
+            session.talk(.cancelled)
         }
 
         /// Using SkySteer itself is not taking over another app; its buttons say what they do to the task.
@@ -166,6 +173,9 @@ public final class Takeover: @unchecked Sendable {
             // Asked on every event: a press that pauses nothing still decides whether the drag after it is SkySteer's own.
             let own = isOwn(type, event)
             if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !own { session.stop(reason.rawValue) }
+            // After a takeover, so that dropping what was being said cannot let the task go on first.
+            if let gesture = talkKey.use(setting.key) { session.talk(gesture) }
+            if let gesture = talkKey.take(type, event, now: ProcessInfo.processInfo.systemUptime) { session.talk(gesture) }
         }
     }
 }

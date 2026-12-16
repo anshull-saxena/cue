@@ -424,6 +424,61 @@ import SkySteerCore
         XCTAssertEqual(https.count, 0)
     }
 
+    private func closed() throws -> [[String: Any]] {
+        let name = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder).first)
+        return try String(contentsOfFile: folder + "/" + name, encoding: .utf8).split(separator: "\n")
+            .compactMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+            .filter { $0["event"] as? String == "socket_closed" }
+    }
+
+    /// What opening the task field and turning on hands-free do.
+    func testGettingReadyForATaskConnectsOnlyWhenTheConnectionIsGone() async throws {
+        let brain = try start { request, _ in request.answer(["done"]) }
+        _ = await waitUntil { self.server.opened == 1 }
+        brain.openConnection()
+        brain.openConnection()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(server.opened, 1)
+
+        server.drop()
+        _ = await waitUntil { (try? self.closed().count) == 1 }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(server.openNow, 0, "it does not come back by itself")
+        brain.openConnection()
+        brain.openConnection()
+        let isBack = await waitUntil { self.server.openNow == 1 }
+        XCTAssertTrue(isBack, "it connects again before Send")
+        XCTAssertEqual(server.requests.count, 0, "only a handshake")
+        XCTAssertFalse(brain.isTaskOpen)
+        await run(brain, "Open the report")
+        XCTAssertEqual(server.opened, 2)
+        XCTAssertEqual(https.count, 0)
+        brain.shutdown()
+        brain.openConnection()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(server.opened, 2, "nor after the session")
+    }
+
+    func testAClosedConnectionIsLoggedOnceWithoutContent() async throws {
+        let brain = try start { request, _ in request.answer(["done"]) }
+        await run(brain, "Open the secret report")
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        server.drop()
+        _ = await waitUntil { (try? self.closed().count) == 1 }
+        brain.openConnection()
+        _ = await waitUntil { self.server.openNow == 1 }
+        brain.shutdown()
+        let lines = try closed()
+        XCTAssertEqual(lines.map { $0["reason"] as? String }, ["connection_lost", "session_ended"])
+        XCTAssertEqual(lines.map { $0["requests"] as? Int }, [1, 0])
+        for line in lines {
+            XCTAssertEqual(Set(line.keys), ["event", "t_ms", "brain", "reason", "alive_ms", "idle_ms", "requests"])
+        }
+        let alive = try XCTUnwrap(lines[0]["alive_ms"] as? Double), idle = try XCTUnwrap(lines[0]["idle_ms"] as? Double)
+        XCTAssertGreaterThanOrEqual(idle, 80)
+        XCTAssertGreaterThan(alive, idle)
+    }
+
     // MARK: The connection alone
 
     private func request(_ options: LiveOptions = LiveOptions()) -> LiveRequest {

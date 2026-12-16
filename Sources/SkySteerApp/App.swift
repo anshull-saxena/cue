@@ -22,20 +22,23 @@ enum SkySteerMain {
     private var items: [Item: NSMenuItem] = [:]
     private let activate: () -> Void
     private let makeWindow: (NSViewController) -> NSWindow
+    private let openRecordings: () -> Void
 
     private enum Item: CaseIterable {
-        case type, talk, stop, resume, history, settings, quit
+        case type, talk, stop, resume, history, record, recordings, settings, quit
     }
 
     let history: TraceModel
 
     init(model: AppModel, history: TraceModel? = nil,
          activate: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
-         makeWindow: @escaping (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }) {
+         makeWindow: @escaping (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) },
+         openRecordings: (() -> Void)? = nil) {
         self.model = model
         self.history = history ?? TraceModel()
         self.activate = activate
         self.makeWindow = makeWindow
+        self.openRecordings = openRecordings ?? { Self.revealRecordings(at: SessionRecorder.defaultFolder) }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -84,7 +87,7 @@ enum SkySteerMain {
         return main
     }
 
-    private func makeMenu() -> NSMenu {
+    func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -100,6 +103,8 @@ enum SkySteerMain {
         add(.resume, "Continue", "", #selector(resume))
         menu.addItem(.separator())
         add(.history, "Task History…", "", #selector(showHistory))
+        add(.record, "Record Sessions for Review", "", #selector(toggleRecording))
+        add(.recordings, "Show Recordings in Finder", "", #selector(showRecordings))
         add(.settings, "Settings…", ",", #selector(settings))
         menu.addItem(.separator())
         add(.quit, "Quit SkySteer", "q", #selector(quit))
@@ -110,6 +115,7 @@ enum SkySteerMain {
         items[.talk]?.title = model.talking ? "Stop Talking" : model.talkPending ? "Cancel Talk" : "Talk"
         items[.stop]?.isEnabled = model.canStop
         items[.resume]?.isEnabled = model.canContinue
+        items[.record]?.state = model.isRecording ? .on : .off
     }
 
     @objc private func typeTask() { hud?.typeTask() }
@@ -121,7 +127,19 @@ enum SkySteerMain {
 
     @objc private func stop() { model.stop() }
     @objc private func resume() { model.continueTask() }
+    @objc private func toggleRecording() { model.toggleRecording() }
+    @objc private func showRecordings() { openRecordings() }
     @objc private func settings() { showConnect() }
+
+    nonisolated static func revealRecordings(at folder: String, open: (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+        let manager = FileManager.default
+        if !manager.fileExists(atPath: folder) {
+            try? manager.createDirectory(atPath: folder, withIntermediateDirectories: true,
+                                         attributes: [.posixPermissions: 0o700])
+            chmod(folder, 0o700)
+        }
+        open(URL(fileURLWithPath: folder, isDirectory: true))
+    }
 
     @objc private func quit() {
         model.endSession()

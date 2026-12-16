@@ -39,6 +39,7 @@ import SkySteerCore
         XCTAssertTrue(controller.state.typing)
         XCTAssertEqual(controller.state.text, "Open No")
         XCTAssertEqual(backend.primedModels.count, before + 1)
+        XCTAssertEqual(backend.runs[0].connects, 1)
         XCTAssertEqual(backend.runs[0].submits, [])
         XCTAssertEqual(connects, 0)
     }

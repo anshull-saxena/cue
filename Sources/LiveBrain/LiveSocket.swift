@@ -101,23 +101,27 @@ final class LiveSocket: @unchecked Sendable {
 
     /// Makes sure a connection is there or on its way.
     func open() {
-        let (old, new): (Link?, Link?) = lock.withLock {
-            guard !closed, unusable == nil else { return (nil, nil) }
-            var old: Link?
+        let (old, new, isOld): (Link?, Link?, Bool) = lock.withLock {
+            guard !closed, unusable == nil else { return (nil, nil, false) }
+            var old: Link?, isOld = false
             if let link {
-                let now = nowMs(), isStale = now - link.usedAt > timeouts.idle || now - link.madeAt > timeouts.age
-                guard isStale, link.inboxes.isEmpty else { return (nil, nil) }
+                let now = nowMs()
+                isOld = now - link.madeAt > timeouts.age
+                guard isOld || now - link.usedAt > timeouts.idle, link.inboxes.isEmpty else { return (nil, nil, false) }
                 old = link
             }
             count += 1
             link = (try? connect()).map { Link(number: count, channel: $0) }
-            return (old, link)
+            return (old, link, isOld)
         }
-        if let old { lose(old) }
+        if let old { lose(old, isOld ? "age" : "idle") }
         guard let new else { return }
         Task.detached { [weak self, log] in
+            do { try await new.channel.opened() } catch {
+                self?.lose(new, "handshake")
+                return
+            }
             do {
-                try await new.channel.opened()
                 self?.markOpen(new)
                 log?.write("socket_opened", ["connect_ms": nowMs() - new.madeAt])
                 while true {
@@ -125,7 +129,7 @@ final class LiveSocket: @unchecked Sendable {
                     guard let self else { return new.channel.close() }
                     self.route(text, new)
                 }
-            } catch { self?.lose(new) }
+            } catch { self?.lose(new, "connection_lost") }
         }
     }
 
@@ -135,7 +139,7 @@ final class LiveSocket: @unchecked Sendable {
             closed = true
             return link
         }
-        if let old { lose(old) }
+        if let old { lose(old, "session_ended") }
     }
 
     private func markOpen(_ link: Link) {
@@ -150,14 +154,20 @@ final class LiveSocket: @unchecked Sendable {
         return Unavailable(reason: reason)
     }
 
-    private func lose(_ link: Link) {
-        let inboxes = lock.withLock { () -> [Inbox] in
+    /// `reason` is one of the fixed names in `TraceSchema`. Only the first one counts: closing also ends the receiving.
+    private func lose(_ link: Link, _ reason: String) {
+        let (inboxes, ended, now) = lock.withLock { () -> ([Inbox], [String: Any]?, Double) in
+            // Read under the lock, so it is never earlier than the last use.
+            let now = nowMs()
+            let ended: [String: Any]? = link.state == .closed ? nil
+                : ["reason": reason, "alive_ms": now - link.madeAt, "idle_ms": now - link.usedAt, "requests": link.requests]
             if link.state == .opening { handshakeFailed = true }
             link.state = .closed
             if self.link === link { self.link = nil }
             defer { (link.inboxes, link.steerings) = ([:], [:]) }
-            return Array(link.inboxes.values)
+            return (Array(link.inboxes.values), ended, now)
         }
+        if let ended { log?.write("socket_closed", at: now, ended) }
         link.channel.close()
         inboxes.forEach { $0.finish(throwing: Lost()) }
     }
@@ -203,14 +213,14 @@ final class LiveSocket: @unchecked Sendable {
             let link = try await ready()
             if chain?.link != link.number { chain = nil }
             guard let lane = takeLane(on: link, chain?.lane) else {
-                lose(link)
+                lose(link, "connection_limit")
                 continue
             }
             do {
                 return try await exchange(request, chain, lane, link, steering, connectMs: nowMs() - began, log: log,
                                           onFirst: onFirst, onLine: onLine)
             } catch let retry as Retry {
-                if retry.dropsLink { lose(link) }
+                if retry.dropsLink { lose(link, retry.reason) }
                 guard tried.insert(retry.reason).inserted else { throw Unavailable(reason: retry.reason) }
                 chain = nil
                 log?.write("request_retried", ["reason": retry.reason])
@@ -234,7 +244,7 @@ final class LiveSocket: @unchecked Sendable {
                 throw Unavailable(reason: "handshake")
             case .opening:
                 guard nowMs() < deadline else {
-                    lose(link)
+                    lose(link, "handshake")
                     throw Unavailable(reason: "handshake")
                 }
                 try await Task.sleep(nanoseconds: 5_000_000)
@@ -268,7 +278,7 @@ final class LiveSocket: @unchecked Sendable {
         let encoded = nowMs()
         let (events, inbox) = AsyncThrowingStream<Event, Error>.makeStream()
         steering?.begin { [weak self] text in
-            Task.detached { do { try await link.channel.send(text) } catch { self?.lose(link) } }
+            Task.detached { do { try await link.channel.send(text) } catch { self?.lose(link, "connection_lost") } }
         }
         let reused: Bool? = lock.withLock {
             guard link.state == .open, !Task.isCancelled else {
@@ -298,7 +308,7 @@ final class LiveSocket: @unchecked Sendable {
             do {
                 try await link.channel.send(String(decoding: message, as: UTF8.self))
                 log?.write("request_uploaded")
-            } catch { self?.lose(link) }
+            } catch { self?.lose(link, "connection_lost") }
         }
         let clock = Clock(), timeouts = timeouts
         let watchdog = Task.detached {
@@ -346,7 +356,7 @@ final class LiveSocket: @unchecked Sendable {
             let isSteered = try steering?.cutOff() ?? false
             throw reply.hasOutput || isSteered ? ProviderError.streamEnded : Retry(reason: "connection_lost", dropsLink: true)
         } catch is Silence {
-            lose(link)
+            lose(link, "no_answer")
             let isSteered = try steering?.cutOff() ?? false
             throw reply.hasOutput || isSteered ? ProviderError.timeout : giveUp("no_answer")
         }

@@ -29,6 +29,9 @@ public enum Access: String, CaseIterable, Sendable {
         }
     }
 
+    /// Looks without asking, from any thread.
+    public nonisolated static var mayUseMicrophone: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+
     public static func settingsURL(for kind: Access) -> URL {
         let pane: String
         switch kind {

@@ -34,6 +34,22 @@ public final class LiveGate: @unchecked Sendable {
         }
     }
 
+    /// Lets an open task go on under `ticket`, which brought no words. `words` are the newest it has taken in, so that a
+    /// takeover can still interrupt it. False when anything newer has happened, or the session is over.
+    func goOn(_ ticket: Int, with words: Int) -> Bool {
+        lock.withLock {
+            guard epoch == ticket, !closed else { return false }
+            accepted = max(accepted ?? words, words)
+            return true
+        }
+    }
+
+    /// A ticket for words from before a hold that ended without any. Nil while the user speaks, or when the newest step
+    /// has words of its own.
+    func ticketForEarlierWords() -> Int? {
+        lock.withLock { closed || speaking || accepted == epoch ? nil : step(held: false, stop: false) }
+    }
+
     /// The task of `run` is over. Words taken since then are still on their way and stay interruptible.
     func finish(_ run: Int) {
         lock.withLock { if let accepted, accepted <= run { self.accepted = nil } }
@@ -467,18 +483,20 @@ struct StepContext {
     private func guardPoint(_ step: Step, _ context: StepContext) throws -> Double {
         let started = nowMs()
         let now = desktop.windows()
+        // The picture leaves out SkySteer's own windows, so the model saw what was below them.
+        let seen = context.windows.filter { !$0.isOwn }
         var worst = 0.0
         for (x, y) in step.coordinates {
             guard let point = context.frame.geometry.point(x, y) else { continue }
             // Compares whatever is really in front, at any layer, and the normal window below it.
             let hit = WindowList.hit(at: point, in: now)
-            if hit.front?.isOwn != true, hit != WindowList.hit(at: point, in: context.windows) {
+            if hit.top?.isOwn != true, hit != WindowList.hit(at: point, in: seen) {
                 onGuard(nowMs() - started)
                 throw Refusal(code: "window_changed", message: "another window is now at the target; look at the new image",
                               reason: .windowChanged)
             }
             let verdict = quick.check(seen: context.frame, latest: frames.latest, pixel: CGPoint(x: x, y: y),
-                                      windowThen: WindowList.top(at: point, in: context.windows),
+                                      windowThen: WindowList.top(at: point, in: seen),
                                       windowNow: hit.top)
             switch verdict {
             case .clear(let fraction): worst = max(worst, fraction)

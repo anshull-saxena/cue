@@ -35,6 +35,11 @@ final class HUDStateTests: XCTestCase {
         XCTAssertEqual(hud.detail, summary)
         XCTAssertFalse(hud.isActive)
         XCTAssertFalse(hud.isResumable)
+        hud.voice(listening: true)
+        hud.voice(listening: false)
+        XCTAssertEqual(hud.detail, summary, "talking does not hide it")
+        hud.apply(LabEvent(.instruction, run: 2))
+        XCTAssertNil(hud.detail)
     }
 
     func testStaleRejectionShowsBlockedAndRelooks() {
@@ -140,6 +145,21 @@ final class HUDStateTests: XCTestCase {
         XCTAssertEqual(hud.phase, .listening)
         hud.voice(listening: false)
         XCTAssertEqual(hud.phase, .ready)
+    }
+
+    func testVoiceLeavesAnOpenTaskAsItIs() {
+        let events = [LabEvent(.instruction, run: 1, note: "Open Notes"), LabEvent(.command, run: 1, verb: "click"),
+                      LabEvent(.rejected, run: 1, reason: .staleTarget)]
+        for event in events {
+            var hud = HUDState()
+            hud.apply(event)
+            let before = hud
+            hud.voice(listening: true)
+            XCTAssertEqual(hud, before)
+            hud.voice(listening: false)
+            XCTAssertEqual(hud, before)
+            XCTAssertTrue(hud.isActive)
+        }
     }
 
     func testEveryRejectionHasEnglishText() {

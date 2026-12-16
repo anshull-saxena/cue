@@ -24,9 +24,9 @@ flowchart TD
 
 ### Streaming and pre-click verification
 
-- `LiveBrain` reads complete action lines as they stream from the OpenAI Responses API. Turns within one task share a WebSocket and send only what is new, falling back to HTTPS when the WebSocket path is unavailable.
+- `LiveBrain` reads complete action lines as they stream from the OpenAI Responses API. Turns within one task share a WebSocket and send only what is new, falling back to HTTPS when the WebSocket path is unavailable. The WebSocket opens with the session. If it is gone, opening the task field, holding the talk key or turning on hands-free connects again without sending a request.
 - SkySteer can begin checking one parsed action against the latest local ScreenCaptureKit frame while the model is still streaming the next line.
-- Before clicking, SkySteer compares the window at the target coordinates and the pixels around the proposed click with what the model saw. If the window changed or enough pixels differ, it drops the click and the rest of that response so the next turn can re-read the screen.
+- Before clicking, SkySteer compares the window at the target coordinates and the pixels around the proposed click with what the model saw. If the window changed or enough pixels differ, it drops the click and the rest of that response so the next turn can re-read the screen. SkySteer's own windows are not in the picture, so they are left out of what the model saw; one that covers the target now still refuses the click.
 - A target or focused field that Accessibility cannot read is refused. Nobody is asked to approve it.
 - Stop, takeover, speech, new words, and the end of a session advance the ticket of `LiveGate`, which voids every older post, including late callbacks, and releases a held mouse button.
 
@@ -34,8 +34,9 @@ flowchart TD
 
 - `gpt-live-transcribe` only transcribes, with automatic language detection. Nothing in the app looks for stop words or judges a language.
 - The task model decides what words mean. `cancel_current_task` ends the work, is bound to the newest words, and is ignored when anything newer has happened. Clicking a Cancel button is ordinary work.
-- Local control needs no model: the start of speech holds input at once, and Esc, Stop and input in another app end or pause a task.
-- The model gets only whole sentences. Partial transcripts are never planned on. Lost or empty transcripts pause the task instead of letting old input go on.
+- Local control needs no model: the start of speech holds input at once, and **Stop** ends a task and Esc pauses it. Nothing else the user does with the mouse or keyboard in another app pauses it.
+- The model gets only whole sentences. Partial transcripts are never planned on. A lost transcript pauses the task instead of letting old input go on. So does one whose partial transcript had words and whose end had none. Sound without any words only ends the hold: the task goes on with a new request from a new picture, and what speech voided stays void.
+- The talk key is read on the listen-only takeover tap and is no takeover itself. Pressing it holds input and opens the microphone at once; sound is uploaded only once the key has been down for 0.2 seconds. The microphone closes 0.15 seconds after the release, so the last word is whole. The transcription connection opens with the first press and is reused until hands-free starts or a transcript times out. Hands-free has its own connection and ends sentences by a pause. Only one of the two has the microphone at a time. Another key or a click while it is held makes it a shortcut and drops what was being said.
 - Words are open to takeover from the moment `LiveGate` takes them, before the main thread hears of them. **Continue** and typed words void everything said before, in the same step that voids old input. That includes speech already queued in `LiveBrain`: until a request has used a paused task, the paused task is what Continue goes on with.
 
 ### Interruptions and results
@@ -43,6 +44,8 @@ flowchart TD
 - `Ledger` lists each command with its own number and whether it is queued, sent, partly sent, refused, cancelled or verified. `sent` only means that macOS took the input.
 - A pause keeps the ledger. **Continue** makes a new request from a new picture with that list; the instruction is not submitted again and old commands are gone.
 - A `done` that comes with unseen input is checked once more on a newer picture, or against the very field the text was typed into. During that check no input is sent. A stalled capture or an unclear picture ends as not verified.
+- `answer` ends a task with text for the user and is not checked on another picture. It appears in a bubble next to the point the model gave, or under the capsule without one, until the user closes it, something else has to be said or the session ends. The bubble never takes the keyboard, and like every window of SkySteer it is in no picture.
+- `note` keeps what the model has read while it scrolls, as only the newest picture is sent. Notes live in the ledger, at most 600 characters each and 6,000 together, and every full request carries them, so they outlast the summary of a long task and a pause, and go with the task. `notes_rewrite` replaces them all with a shorter version. A note is one line and commands may follow it, but it can quote the screen: once a later line of the reply reads as prose or as a list item, nothing from there on runs. Logs hold only the length of notes and answers.
 - Nothing on the screen cancels a request. Each turn takes the newest picture, asks once and runs the reply as it streams. What has changed since the picture is looked at right before each command is sent, and a refused command drops the rest of the reply. A click is checked against the window and the pixels at its point. A key is checked against the app in front, the element that has the keyboard, new windows of that app, and whether a quarter or more of the screen is different. After three keys in a row held back for that last reason the task stops and says so.
 - The context holds the instructions, the ledger and recent steps, the app in front and the role of the focused element, and the newest picture. Long tasks are summarized. No Accessibility tree is sent.
 - When the screen capture fails, its own thread drops the picture and closes the gate for good. The app then ends the session and Talk, and only **Start Execute** begins again.
@@ -57,6 +60,6 @@ flowchart TD
 | `Sources/LiveBrain` | OpenAI Responses requests, WebSocket and HTTPS fallback, connection warm-up, action-line parser, pre-click screen/window/pixel target checks, Accessibility password-field and secure-input checks, action ledger, and input gate. |
 | `Sources/Providers` | OpenAI model verification, warm-up throttling, and OpenAI Realtime voice transcription. |
 | `Sources/MacDesktop` | macOS permissions, listen-only takeover monitoring, and `CGEvent` mouse/keyboard synthesis. |
-| `Sources/SkySteerCore` | Shared domain contracts (commands, desktop/window metadata, frames, events, rejections) and static hard-line policy lists (blocked app bundle IDs and allowed modifier key chords). |
+| `Sources/SkySteerCore` | Shared domain contracts (commands, desktop/window metadata, frames, events, rejections) and static hard-line policy lists (blocked app bundle IDs and the log out and lock screen key chords). |
 
 Unit tests in `Tests/` mirror these five targets and run completely offline using fake screens, fake models, and fake input sinks. See [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) for development commands and safety red lines.

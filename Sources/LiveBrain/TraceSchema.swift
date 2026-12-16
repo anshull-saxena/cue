@@ -8,13 +8,17 @@ enum TraceSchema {
         "task_started", "words_used", "task_ended", "task_stopped", "send_dropped", "done_without_action",
         "text_submitted", "partial_submitted", "speech_hold", "prime_done",
         "request_sent", "first_output", "response_done", "request_failed", "stream_cancelled",
-        "request_accepted", "request_uploaded", "request_retried", "transport_fallback", "socket_opened",
+        "request_accepted", "request_uploaded", "request_retried", "transport_fallback", "socket_opened", "socket_closed",
         "command_ready", "command_executed", "command_refused", "line_rejected", "no_command",
         // Only in logs of versions that asked for approval.
         "approval_asked", "approval_answered",
         "task_continued", "checking_result", "looked_closer",
         // Lengths only: notes and answers are task content.
         "note_kept", "answer_given",
+        // The talk key, and the moment the words said with it were back.
+        "talk_pressed", "talk_released", "talk_cancelled", "talk_final",
+        // Which build ran, in `build`.
+        "session_started",
         // Sound without words held a task, which then went on.
         "speech_released",
     ]
@@ -24,6 +28,7 @@ enum TraceSchema {
     static let amounts: Set<String> = [
         "wait_ms", "connect_ms", "encode_ms", "body_bytes", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
         "input_tokens", "cached_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak", "notes_length",
+        "alive_ms", "idle_ms", "requests",
     ]
     /// Needed to sort lines into tasks. Never exported.
     static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]
@@ -48,6 +53,8 @@ enum TraceSchema {
         "words", "speech", "stop", "screen",
         // Why a request was sent again, or over HTTPS after all.
         "chain_missing", "connection_lost", "connection_limit", "tier_refused", "handshake", "no_answer", "not_supported",
+        // Why a connection was closed, besides those above.
+        "idle", "age", "session_ended",
         // Why a reply had nothing to run.
         "empty_reply", "text_only", "no_command",
     ])
@@ -66,7 +73,9 @@ enum TraceSchema {
         guard let event = record["event"] as? String, events.contains(event) else { return nil }
         var result: [String: TraceValue] = [:]
         for (key, value) in record {
-            if let allowed = words[key] {
+            if key == "build" {
+                if let text = value as? String { result[key] = .word(BuildInfo.isRevision(text) ? text : "other") }
+            } else if let allowed = words[key] {
                 if let text = value as? String { result[key] = .word(allowed.contains(text) ? text : "other") }
             } else if let number = value as? NSNumber {
                 let isFlag = CFGetTypeID(number) == CFBooleanGetTypeID()

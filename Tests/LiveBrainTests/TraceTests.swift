@@ -250,9 +250,11 @@ import SkySteerCore
         let log = try LiveRunLog(folder: folder)
         log.write("my secret event")
         log.write("command_refused", ["reason": "secret words", "name": "click", "url": "https://secret", "posts": 2])
+        log.write("socket_closed", ["reason": "The secret host went away", "error": "secret", "alive_ms": "secret", "requests": 3])
         let text = try String(contentsOfFile: log.path, encoding: .utf8)
         XCTAssertFalse(text.contains("secret"))
         XCTAssertTrue(text.contains(#""reason":"other""#) && text.contains(#""posts":2"#))
+        XCTAssertTrue(text.contains(#""event":"socket_closed","reason":"other","requests":3"#))
     }
 
     func testAnExportHoldsOnlyTheChosenTask() throws {

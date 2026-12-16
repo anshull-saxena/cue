@@ -196,6 +196,9 @@ struct HUDView: View {
             }
             if hud.typing { taskField }
             modeRow
+            if model.mode == .live {
+                Text(model.talkHint).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
             if let notice = model.notice, notice != model.hud.detail {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(6)
@@ -223,9 +226,9 @@ struct HUDView: View {
             Spacer(minLength: 4)
             if model.mode == .live {
                 Button { Task { await model.toggleTalk() } } label: {
-                    Image(systemName: model.talking ? "mic.fill" : "mic")
+                    Image(systemName: model.holding ? "mic.circle.fill" : model.talking ? "mic.fill" : "mic")
                 }
-                .buttonStyle(CapsuleButtonStyle(tint: model.talking ? .accentColor : nil))
+                .buttonStyle(CapsuleButtonStyle(tint: model.holding ? .orange : model.talking ? .accentColor : nil))
                 .help(talkLabel)
                 .accessibilityLabel(talkLabel)
             }
@@ -242,7 +245,7 @@ struct HUDView: View {
     }
 
     private var talkLabel: String {
-        model.talking ? "Stop listening" : model.talkPending ? "Cancel Talk" : "Talk"
+        model.talking ? "Turn hands-free off" : model.talkPending ? "Cancel Talk" : "Talk hands-free"
     }
 
     private var taskField: some View {
@@ -264,6 +267,7 @@ struct HUDView: View {
                 Button("Open Settings", action: type).buttonStyle(CapsuleButtonStyle(tint: .accentColor))
             }
             Spacer(minLength: 4)
+            if model.isRecording { recordingBadge }
             HStack(spacing: 3) {
                 if model.mode == .live { Image(systemName: "cursorarrow").accessibilityHidden(true) }
                 Text(model.mode == .live ? "EXECUTE" : "IDLE")
@@ -276,6 +280,19 @@ struct HUDView: View {
                     .accessibilityHint("Turns Execute off and stops screen capture.")
             }
         }
+    }
+
+    private var recordingBadge: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Color.red).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text("REC")
+        }
+        .font(.caption2.weight(.semibold)).fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(Color.red.opacity(0.16), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.red.opacity(0.45)))
+        .help("Recording sessions locally for review.")
+        .accessibilityLabel("Recording for review")
     }
 
     private var typeLabel: String {

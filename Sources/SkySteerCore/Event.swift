@@ -63,7 +63,7 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
     }
 }
 
-/// In-memory only: a note can hold the user's words. Never log it.
+/// In-memory only: a note can hold the user's words or an answer. Never log it.
 public struct LabEvent: Sendable {
     public enum Kind: String, Sendable, Codable {
         case instruction, speechStarted, speechEnded, transcriptFinal, preparing

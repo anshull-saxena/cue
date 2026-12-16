@@ -35,7 +35,7 @@ struct ConnectView: View {
                             visionStatus
                         }
                         fact("photo", "Sends synthetic test images to \(ProviderDraft.host), never your screen. Starting a session, "
-                             + "opening the task field or turning on Talk may send another.")
+                             + "opening the task field or talking may send another.")
                         fact("dollarsign.circle", "Requests may cost money.")
                     }
                     DisclosureGroup("Model: \(model.draft.model)" + (model.draft.executeSpeed == .quick ? " · Quick" : "")) {

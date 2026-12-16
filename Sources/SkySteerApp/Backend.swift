@@ -35,14 +35,16 @@ enum Permission: String, CaseIterable, Identifiable {
         switch self {
         case .screen: return "Lets SkySteer see your main display. Allow it first: macOS may reopen SkySteer, which clears a key that has not been checked yet."
         case .accessibility: return "Sends clicks and keys and checks targets."
-        case .inputMonitoring: return "Notices when you take over the mouse or keyboard."
-        case .microphone: return "Optional, for Talk. Uploads what you say to OpenAI and detects the language. Typing always works."
+        case .inputMonitoring: return "Notices when you take over the mouse or keyboard, or hold the talk key."
+        case .microphone: return "Optional, for talking. Uploads what you say to OpenAI and detects the language. Typing always works."
         }
     }
 }
 
 /// One live connection: capture, session and the takeover monitor.
 @MainActor protocol LiveRun: AnyObject {
+    /// Makes sure the connection for tasks is there or on its way. Sends nothing.
+    func openConnection()
     /// `sentAt` is when the user pressed Send, before the keyboard went back to their app.
     func submit(_ text: String, sentAt: Double)
     func stop()
@@ -60,16 +62,25 @@ enum Permission: String, CaseIterable, Identifiable {
 
 struct LiveRequest {
     let config: ProviderConfig
+    let recording: RecordingSwitch
+    let talkKey: TalkKeySetting
+
+    init(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(), talkKey: TalkKeySetting = TalkKeySetting()) {
+        (self.config, self.recording, self.talkKey) = (config, recording, talkKey)
+    }
 }
 
 struct LiveCallbacks {
     let onEvent: @Sendable (LabEvent) -> Void
     let onCaptureStopped: @Sendable () -> Void
+    let onTalkKey: @Sendable (TalkKeyEvent) -> Void
 }
 
 /// Everything the app touches outside its own windows. Tests swap in a fake.
 @MainActor protocol Backend: AnyObject {
     var environment: [String: String] { get }
+    /// Kept between launches.
+    var talkKey: TalkKey { get set }
     func check(_ permission: Permission, request: Bool) async -> Bool
     func openSettings(for permission: Permission)
     func checkVision(_ config: ProviderConfig) async throws
@@ -102,6 +113,11 @@ enum WarmUp {
         unsetenv(name)
     }
 
+    var talkKey: TalkKey {
+        get { UserDefaults.standard.string(forKey: "talkKey").flatMap(TalkKey.init) ?? .standard }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "talkKey") }
+    }
+
     func check(_ permission: Permission, request: Bool) async -> Bool {
         await Permissions.check(permission.access, request: request)
     }
@@ -125,6 +141,7 @@ enum WarmUp {
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
-        try await LiveBrainRun.make(config: request.config, callbacks: callbacks)
+        try await LiveBrainRun.make(config: request.config, recording: request.recording, talkKey: request.talkKey,
+                                    callbacks: callbacks)
     }
 }
