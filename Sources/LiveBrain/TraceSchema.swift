@@ -17,6 +17,8 @@ enum TraceSchema {
         "note_kept", "answer_given",
         // The talk key, and the moment the words said with it were back.
         "talk_pressed", "talk_released", "talk_cancelled", "talk_final",
+        // Which build ran, in `build`.
+        "session_started",
     ]
 
     /// Moments on the monotonic clock. An export gives them relative to the start of the task.
@@ -66,7 +68,9 @@ enum TraceSchema {
         guard let event = record["event"] as? String, events.contains(event) else { return nil }
         var result: [String: TraceValue] = [:]
         for (key, value) in record {
-            if let allowed = words[key] {
+            if key == "build" {
+                if let text = value as? String { result[key] = .word(BuildInfo.isRevision(text) ? text : "other") }
+            } else if let allowed = words[key] {
                 if let text = value as? String { result[key] = .word(allowed.contains(text) ? text : "other") }
             } else if let number = value as? NSNumber {
                 let isFlag = CFGetTypeID(number) == CFBooleanGetTypeID()

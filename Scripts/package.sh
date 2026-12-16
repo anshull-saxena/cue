@@ -114,6 +114,18 @@ if [[ -d "${ROOT_DIR}/Support/Assets" ]]; then
   cp -R "${ROOT_DIR}/Support/Assets/." "${RESOURCES_DIR}/"
 fi
 
+# The commit the bundle was built from, so a trace or recording from another Mac says which version ran.
+REVISION="unknown"
+if git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  REVISION="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  if [[ "$REVISION" != "unknown" && -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]]; then
+    REVISION="${REVISION}-dirty"
+  fi
+fi
+echo "      Build revision: ${REVISION}"
+/usr/libexec/PlistBuddy -c "Delete :SkySteerRevision" "${CONTENTS_DIR}/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :SkySteerRevision string ${REVISION}" "${CONTENTS_DIR}/Info.plist"
+
 echo "[3/5] Validating Info.plist..."
 plutil -lint "${CONTENTS_DIR}/Info.plist"
 

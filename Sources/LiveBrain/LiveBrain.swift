@@ -32,6 +32,16 @@ public struct Sent: Sendable {
         var fellBack: Bool { get { lock.withLock { fallback } } set { lock.withLock { fallback = newValue } } }
     }
 
+    /// Collects every raw line delivered by the reader for one turn when recording is active.
+    private final class ReceivedReply: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+        private var complete = false
+        func add(_ line: String) { lock.withLock { lines.append(line) } }
+        func finish() { lock.withLock { complete = true } }
+        func snapshot() -> (lines: [String], complete: Bool) { lock.withLock { (lines, complete) } }
+    }
+
     private enum Piece { case first(Double), line(String, Double) }
 
     /// Replies in a row that held no command before the task stops as unusable.
@@ -44,9 +54,13 @@ public struct Sent: Sendable {
     private let desktop: LiveDesktop
     private let executor: Executor
     private let log: LiveRunLog?
+    /// What the user turned on for review. Holds task content, so never the trace.
+    private let recorder: SessionRecorder?
     /// The same log, marked with the open task, and with its latest request.
     private var taskLog: LiveRunLog?, requestLog: LiveRunLog?
     private var taskCount = 0, taskEnded = true
+    /// The first utterance already recorded on `task_started`, and the last question asked of the user.
+    private var taskStartUtterance: Int?, askedQuestion: String?
     private let onEvent: (LabEvent) -> Void
     /// Words were taken and will be acted on. Called within that step, so before any of the Mac is read for them.
     public var onTaken: () -> Void = {}
@@ -93,9 +107,10 @@ public struct Sent: Sendable {
 
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
                 gate: LiveGate = LiveGate(), log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
-                connect: (@Sendable () throws -> any ResponsesChannel)? = nil) {
+                connect: (@Sendable () throws -> any ResponsesChannel)? = nil, recorder: SessionRecorder? = nil) {
         (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
             = (options, key, frames, desktop, gate, log, onEvent)
+        self.recorder = recorder
         socket = connect.map { LiveSocket(log: log, connect: $0) }
         self.reader = reader ?? { request, log, first, line in
             try await LiveAPI.read(request, log: log, onFirst: first, onLine: line)
@@ -115,6 +130,7 @@ public struct Sent: Sendable {
 
     public func start() {
         guard loop == nil else { return }
+        log?.write("session_started", ["build": BuildInfo.revision])
         socket?.open()
         loop = Task { [weak self] in await self?.runLoop() }
     }
@@ -245,11 +261,16 @@ public struct Sent: Sendable {
         taskLog = log?.scoped(["task": taskCount])
         let start = pending.first.map { $0.sent?.at ?? $0.at } ?? nowMs()
         taskLog?.write("task_started", ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": false])
+        let answering = interrupted != nil ? askedQuestion : nil
+        askedQuestion = nil
+        taskStartUtterance = pending.first?.utterance
+        recorder?.beginTask(taskCount, Self.recorded(pending.first, answering: answering))
     }
 
-    private func closeTask(_ outcome: String, reason: Rejection? = nil, failure: String? = nil) {
+    private func closeTask(_ outcome: String, reason: Rejection? = nil, failure: String? = nil, note: String? = nil) {
         guard !taskEnded else { return }
         taskEnded = true
+        recorder?.record("task_ended", task: taskCount, Self.recordedEnd(outcome, reason: reason, failure: failure, note: note))
         var fields: [String: Any] = ["outcome": outcome]
         fields["reason"] = reason?.rawValue
         fields["failure"] = failure
@@ -313,7 +334,12 @@ public struct Sent: Sendable {
         }
         taskLog?.write("task_stopped", ["reason": reason.rawValue])
         // Words no request has used yet still belong to the task, but speech does not join one that was already paused.
-        waiting.filter { interrupted == nil || $0.sent != nil }.forEach { ledger.told($0.text) }
+        for words in waiting where interrupted == nil || words.sent != nil {
+            ledger.told(words.text)
+            if words.utterance != taskStartUtterance {
+                recorder?.record("words_added", task: taskCount, Self.recorded(words))
+            }
+        }
         keep(reason.isPause || reason == .listeningLost ? reason.text : nil)
         stopRequested = true
         replan("stop")
@@ -328,6 +354,7 @@ public struct Sent: Sendable {
         loop?.cancel()
         readerTask?.cancel()
         socket?.close()
+        recorder?.flush()
     }
 
     /// Takes the slow first-request cost with a synthetic image. Runs no command and sends no screen.
@@ -495,6 +522,7 @@ public struct Sent: Sendable {
         func quoted(_ text: String?) -> String { text.flatMap { $0.isEmpty ? nil : " The model replied: “\($0)”" } ?? "" }
         switch ending {
         case .asked(let question):
+            askedQuestion = question
             keep("You asked the user: " + question)
             end(run, LabEvent(.asked, run: run, note: question))
         case .answered(let text):
@@ -566,8 +594,12 @@ public struct Sent: Sendable {
             fields["wait_ms"] = words.sent?.waitMs
             fields["focus_ready"] = words.sent?.focusReady
             taskLog?.write("words_used", fields)
+            if words.utterance != taskStartUtterance {
+                recorder?.record("words_added", task: taskCount, Self.recorded(words))
+            }
         }
         pending = []
+        if first { taskStartUtterance = nil }
         interrupted = nil
     }
 
@@ -593,13 +625,17 @@ public struct Sent: Sendable {
         let socket = socketFailed ? nil : socket, key = key, box = ReplyBox(), sending = request
         streaming = true
         let turn = turnCount, run = self.run, started = nowMs()
+        let received = recorder?.isRecording(taskCount) == true ? ReceivedReply() : nil
         emit(LabEvent(.request, run: run, turn: turn, frameID: frame.id))
         // Reading on its own task keeps arrival times right while a command is still running.
         let readerTask = Task.detached { [weak self] in
             let failure: Error?
             do {
                 let first: @Sendable () -> Void = { continuation.yield(.first(nowMs())) }
-                let line: (String) -> Void = { continuation.yield(.line($0, nowMs())) }
+                let line: (String) -> Void = {
+                    received?.add($0)
+                    continuation.yield(.line($0, nowMs()))
+                }
                 do {
                     guard let socket else { throw LiveSocket.Unavailable(reason: "") }
                     box.chain = try await socket.respond(sending, log: log, onFirst: first, onLine: line)
@@ -611,6 +647,7 @@ public struct Sent: Sendable {
                     try Task.checkCancellation()
                     try await read(sending.http(key: key), log, first, line)
                 }
+                if !Task.isCancelled { received?.finish() }
                 failure = nil
             } catch {
                 failure = error
@@ -620,6 +657,8 @@ public struct Sent: Sendable {
             continuation.finish(throwing: Task.isCancelled ? nil : failure)
         }
         self.readerTask = readerTask
+        recorder?.recordRequest(task: taskCount, request: turn, at: started, image: frame.jpeg, detail: request.detail?.jpeg,
+                                Self.recordedRequest(frame: frame, front: front?.bundleID, focus: focus?.role, detail: request.detail?.region))
         // A button the reply left held is let go here, however the reply ends.
         defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
@@ -642,7 +681,10 @@ public struct Sent: Sendable {
             let step: Step
             do { step = try Step(line: line) } catch let error as CommandError {
                 // Only the fixed command name and reason code are logged, never the line itself.
-                log?.write("line_rejected", ["name": Step.knownName(in: line) ?? "other", "reason": error.code, "line": lineCount, "utterance": utterance])
+                let known = Step.knownName(in: line)
+                log?.write("line_rejected", ["name": known ?? "other", "reason": error.code, "line": lineCount, "utterance": utterance])
+                recorder?.record("line_rejected", task: taskCount,
+                                 Self.recordedRejected(request: turn, line: lineCount, text: line, reason: error.code, name: known))
                 if error.code == CommandError.notACommand {
                     // Explanatory text is never executed; the commands around it still are.
                     skipped += 1
@@ -658,38 +700,59 @@ public struct Sent: Sendable {
             case .cancelCurrentTask:
                 // Newer words decide instead.
                 isCancelled = pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
+                                                              "result": isCancelled ? "cancelled" : "ignored"])
             case .done, .finish, .askUser:
                 // Nothing is finished when the reply explained instead of acting.
-                if step.command == .done, commands == 0, skipped > 0 { break }
+                if step.command == .done, commands == 0, skipped > 0 {
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": [:],
+                                                                  "result": "ignored", "reason": "text_only"])
+                    break
+                }
                 func short(_ text: String, _ length: Int = 200) -> String { String(text.trimmingCharacters(in: .whitespaces).prefix(length)) }
                 switch step.command {
-                case .askUser(let question): ending = .asked(short(question, 300))
-                case .finish(.unverified, let why): ending = .unverified(short(why))
-                case .finish(.stuck, let why): ending = .stuck(short(why))
+                case .askUser(let question):
+                    ending = .asked(short(question, 300))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "asked"])
+                case .finish(.unverified, let why):
+                    ending = .unverified(short(why))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "unverified"])
+                case .finish(.stuck, let why):
+                    ending = .stuck(short(why))
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "stuck"])
                 default:
                     let remark = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { short(String($0)) }
                     ending = .done(remark?.isEmpty == false ? remark : nil)
+                    recorder?.record("command", task: taskCount, ["request": turn, "name": step.name,
+                                                                  "args": remark.flatMap { $0.isEmpty ? nil : ["remark": $0] } ?? [:], "result": "done"])
                 }
             case .answer(let text):
                 ending = .answered(text)
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "answered"])
             case .note(let text):
                 // Its text goes back as part of the reply, and from the ledger once the reply is no longer sent.
                 commands += 1
                 ledger.note(text)
                 log?.write("note_kept", ["text_length": text.count])
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "kept"])
                 results.append("note: kept")
                 continue
             case .listApps:
                 commands += 1
-                results.append("list_apps: " + desktop.apps().prefix(40).joined(separator: ", "))
+                let apps = Array(desktop.apps().prefix(40))
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": [:], "result": "ok", "apps": apps])
+                results.append("list_apps: " + apps.joined(separator: ", "))
             case .inspect(let region):
                 commands += 1
                 closeUp = region
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "ok"])
                 results.append("inspect: see the new image")
             default: break
             }
             if verifying, step.command.sendsInput {
                 ending = .unverified("")
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
+                                                              "result": "refused", "reason": "verifying", "message": "not run, only looking was allowed"])
                 results.append("\(step.name): not run, only looking was allowed")
                 break
             }
@@ -738,6 +801,8 @@ public struct Sent: Sendable {
                 if reason == .listeningLost { stopTask(.listeningLost) }
             }
             let wokeEarly = step.name == "wait" && outcome.ran && executor.wokeEarly
+            recorder?.record("command", task: taskCount,
+                             Self.recordedCommand(request: turn, step: step, outcome: outcome, action: action, state: state, wokeEarly: wokeEarly))
             results.append((action.map { "#\($0) " } ?? "") + "\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
                                               : outcome.forModel))
             commands += 1
@@ -755,6 +820,11 @@ public struct Sent: Sendable {
         } } catch { lost = error }
         // Speech without words leaves no other trace than a new run.
         let cancelled = readerTask.isCancelled || self.run != run
+        let replyCancelled = cancelled || stopRequested || speaking || !pending.isEmpty
+        recorder?.record("model_reply", task: taskCount,
+                         Self.recordedReply(request: turn, received: received?.snapshot(), fallback: said,
+                                            processed: lineCount, cancelled: replyCancelled,
+                                            failure: lost.map { Self.failure($0)?.code ?? "other" }))
         if lost != nil {
             // What already ran must reach the next request, or the model would do it again.
             if commands > 0 { results.append("The connection was lost, so the rest of your reply did not arrive or run.") }
@@ -807,8 +877,80 @@ public struct Sent: Sendable {
         case .failed: outcome = "failed"
         default: outcome = "stopped"
         }
-        closeTask(outcome, reason: event.reason, failure: failure)
+        closeTask(outcome, reason: event.reason, failure: failure, note: event.note)
         guard ended.insert(run).inserted else { return }
         onEvent(event)
+    }
+
+    // MARK: Recording helpers
+
+    private static func recorded(_ words: Words?, answering: String? = nil) -> [String: Any] {
+        guard let words else { return [:] }
+        var fields: [String: Any] = ["utterance": words.utterance]
+        if words.isContinue {
+            fields["source"] = "continue"
+        } else {
+            fields["source"] = words.sent != nil ? "typed" : "voice"
+            fields["text"] = words.text
+            fields["answering_question"] = answering
+        }
+        return fields
+    }
+
+    private static func recordedEnd(_ outcome: String, reason: Rejection?, failure: String?, note: String?) -> [String: Any] {
+        var fields: [String: Any] = ["outcome": outcome]
+        fields["reason"] = reason?.rawValue
+        fields["failure"] = failure
+        fields["message"] = note
+        return fields
+    }
+
+    private static func recordedRequest(frame: LiveFrame, front: String?, focus: String?, detail: CGRect?) -> [String: Any] {
+        var fields: [String: Any] = ["width": Int(frame.geometry.pixels.width), "height": Int(frame.geometry.pixels.height)]
+        fields["front_app"] = front
+        fields["focus_role"] = focus
+        if let detail { fields["detail_region"] = ["x": detail.minX, "y": detail.minY, "w": detail.width, "h": detail.height] }
+        return fields
+    }
+
+    private static func recordedRejected(request: Int, line: Int, text: String, reason: String, name: String?) -> [String: Any] {
+        var fields: [String: Any] = ["request": request, "line": line, "text": text, "reason": reason]
+        fields["name"] = name
+        return fields
+    }
+
+    private static func recordedCommand(request: Int, step: Step, outcome: Outcome, action: Int?,
+                                        state: ActionRecord.State, wokeEarly: Bool) -> [String: Any] {
+        var fields: [String: Any] = ["request": request, "name": step.name, "args": step.command.recorded]
+        if let action {
+            fields["action"] = action
+            fields["state"] = state.rawValue
+        }
+        switch outcome {
+        case .executed(let started, let finished, _):
+            fields["result"] = "sent"
+            fields["duration_ms"] = ((finished - started) * 10).rounded() / 10
+            if wokeEarly { fields["woke_early"] = true }
+        case .refused(let code, let message, _, _):
+            fields["result"] = "refused"
+            fields["reason"] = code
+            fields["message"] = message
+        }
+        return fields
+    }
+
+    private static func recordedReply(request: Int, received: (lines: [String], complete: Bool)?, fallback: [String],
+                                      processed: Int, cancelled: Bool, failure: String?) -> [String: Any] {
+        let lines = received?.lines ?? fallback
+        var fields: [String: Any] = [
+            "request": request,
+            "lines": lines,
+            "text": lines.joined(separator: "\n"),
+            "processed_lines": processed,
+            "stream_complete": received?.complete ?? false,
+        ]
+        if cancelled { fields["cancelled"] = true }
+        fields["failure"] = failure
+        return fields
     }
 }

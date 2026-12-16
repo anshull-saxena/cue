@@ -7,7 +7,7 @@ import SkySteerCore
 @MainActor final class WindowTests: XCTestCase {
     private var opened: [FakeWindow] = []
     private var activations = 0
-
+    private var recordingsRevealed = 0
 
     private func makeDelegate(_ model: AppModel) -> AppDelegate {
         AppDelegate(model: model, history: TraceModel(folder: "/nonexistent"), activate: { [unowned self] in activations += 1 },
@@ -17,7 +17,7 @@ import SkySteerCore
             window.contentViewController = controller
             opened.append(window)
             return window
-        })
+        }, openRecordings: { [unowned self] in recordingsRevealed += 1 })
     }
 
     private func reopen(_ delegate: AppDelegate, visible: Bool = true) {
@@ -208,6 +208,41 @@ import SkySteerCore
         delegate.showHistory()
         XCTAssertEqual(opened.map(\.title), ["Task History"])
         XCTAssertEqual(opened[0].fronted, 2)
+    }
+
+    func testRecordingMenuStartsOffTogglesAndOpensFolder() async throws {
+        let backend = FakeBackend(grants: .execute)
+        let model = await connectedModel(backend)
+        let delegate = makeDelegate(model)
+        XCTAssertFalse(model.isRecording)
+        XCTAssertFalse(model.recording.isOn)
+
+        let menu = delegate.makeMenu()
+        delegate.menuNeedsUpdate(menu)
+        let toggle = try XCTUnwrap(menu.item(withTitle: "Record Sessions for Review"))
+        let show = try XCTUnwrap(menu.item(withTitle: "Show Recordings in Finder"))
+        XCTAssertEqual(toggle.state, .off)
+
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(toggle.action), to: toggle.target, from: toggle))
+        delegate.menuNeedsUpdate(menu)
+        XCTAssertTrue(model.isRecording)
+        XCTAssertTrue(model.recording.isOn)
+        XCTAssertEqual(toggle.state, .on)
+
+        await model.startExecute()
+        XCTAssertTrue(backend.liveRequests.last?.recording === model.recording)
+
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(show.action), to: show.target, from: show))
+        XCTAssertEqual(recordingsRevealed, 1)
+
+        // Creating and opening a missing folder uses 0700 permissions and stays inside the temp path.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reveal-\(UUID().uuidString)/recordings").path
+        defer { try? FileManager.default.removeItem(atPath: (folder as NSString).deletingLastPathComponent) }
+        var openedURL: URL?
+        AppDelegate.revealRecordings(at: folder) { openedURL = $0 }
+        XCTAssertEqual(openedURL?.path, folder)
+        let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: folder)[.posixPermissions] as? Int)
+        XCTAssertEqual(mode, 0o700)
     }
 }
 

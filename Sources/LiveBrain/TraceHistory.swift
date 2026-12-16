@@ -148,7 +148,7 @@ public enum TraceHistory {
                 }
                 continue
             }
-            guard event != "prime_done", let last = entries.indices.last else { continue }
+            guard !["prime_done", "session_started"].contains(event), let last = entries.indices.last else { continue }
             // A command can end after newer words were logged, but it names the words it ran for. One that fits no
             // entry, or began before its own, is left out rather than given to another task.
             if let utterance = record.number("utterance") {
