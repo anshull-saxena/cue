@@ -256,6 +256,8 @@ final class ScriptedModel: @unchecked Sendable {
     }
     var calls: Int { lock.withLock { count } }
     var lastInput: String { lock.withLock { input } }
+    /// Of the first reply only: it never ends by itself, or its connection breaks once the lines are in.
+    var hangs = false, failsAfterReply = false
 
     func reply(to request: URLRequest, first: () -> Void, line: (String) -> Void) async throws {
         let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
@@ -267,6 +269,9 @@ final class ScriptedModel: @unchecked Sendable {
         }
         first()
         lines.forEach(line)
+        guard calls == 1 else { return }
+        if hangs { try await Task.sleep(nanoseconds: 20_000_000_000) }
+        if failsAfterReply { throw URLError(.networkConnectionLost) }
     }
 }
 

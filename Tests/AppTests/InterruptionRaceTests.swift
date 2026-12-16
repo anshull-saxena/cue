@@ -211,6 +211,45 @@ import SkySteerCore
         XCTAssertFalse(brain.canContinue || brain.gate.isWorking)
     }
 
+    /// The main thread hears of the press only when it is over. The old reply ends as if it had heard in time.
+    func testAPressThatIsOverAtOnceEndsTheOldWaitAndStream() async throws {
+        for old in ["wait", "stream", "late error"] {
+            start()
+            model.script = old == "stream" ? [[], ["click 40 20"], ["done"]] : [["wait 20000", "click 100 60"], ["click 40 20"], ["done"]]
+            model.hangs = old == "stream"
+            model.failsAfterReply = old == "late error"
+            brain.submit("Export it")
+            if old == "stream" { await until { self.model.calls == 1 } } else { await until { self.events.kinds.contains(.command) } }
+            await pause()
+            let tap = try XCTUnwrap(bridge.holdForSpeech())
+            bridge.release(ticket: tap)
+            deliver()
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertEqual(sink.actions, [.click(CGPoint(x: 40, y: 20), count: 1)], old)
+            XCTAssertFalse(events.kinds.contains(.failed), old)
+            XCTAssertFalse(events.kinds.contains(.stopped), old)
+        }
+    }
+
+    /// The first words can reach the brain after the noise behind them is over.
+    func testWordsThatArriveAfterTheNoiseBehindThemRun() async throws {
+        for typed in [false, true] {
+            start()
+            model.script = [["click 20 20"], ["done"]]
+            let first = typed ? brain.holdForTyping() : try XCTUnwrap(bridge.holdForSpeech())
+            let noise = try XCTUnwrap(bridge.holdForSpeech())
+            bridge.release(ticket: noise)
+            deliver()
+            if typed { brain.hearEarlier(text: "Open the report", ticket: first, sent: Sent(at: nowMs(), waitMs: 1, focusReady: true)) } else {
+                XCTAssertTrue(bridge.submit("Open the report", stillSpeaking: false, ticket: first))
+                deliver()
+            }
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertEqual(sink.actions.count, 1, "typed: \(typed)")
+            XCTAssertTrue(model.lastInput.contains("Instruction: Open the report"))
+        }
+    }
+
     func testSpeechWithoutWordsChangesNothingWhileIdleOrPaused() async throws {
         let idle = try XCTUnwrap(bridge.holdForSpeech())
         deliver()

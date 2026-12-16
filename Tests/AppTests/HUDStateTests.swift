@@ -151,6 +151,21 @@ final class HUDStateTests: XCTestCase {
         XCTAssertEqual(hud.phase, .ready)
     }
 
+    func testVoiceLeavesAnOpenTaskAsItIs() {
+        let events = [LabEvent(.instruction, run: 1, note: "Open Notes"), LabEvent(.command, run: 1, verb: "click"),
+                      LabEvent(.rejected, run: 1, reason: .staleTarget)]
+        for event in events {
+            var hud = HUDState()
+            hud.apply(event)
+            let before = hud
+            hud.voice(listening: true)
+            XCTAssertEqual(hud, before)
+            hud.voice(listening: false)
+            XCTAssertEqual(hud, before)
+            XCTAssertTrue(hud.isActive)
+        }
+    }
+
     func testEveryRejectionHasEnglishText() {
         for reason in Rejection.allCases { XCTAssertFalse(reason.userText.isEmpty) }
     }

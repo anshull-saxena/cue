@@ -56,7 +56,7 @@ public struct VoiceOptions: Sendable {
     /// Push to talk: nothing is uploaded or shown before the key has been down this long.
     public var holdAfter = TalkKey.holdAfter
     /// Push to talk: the microphone hands over sound in pieces, and the one under way at release still has the end of
-    /// the last word. This is the longest wait for it.
+    /// the last word. So it stays open this long after the release.
     public var releaseTail: TimeInterval = 0.15
     /// Push to talk: a connection unused for longer may be gone without a sign, so the next press opens a new one.
     public var idleLimit: TimeInterval = 60
@@ -98,6 +98,10 @@ public final class VoiceInput: Sendable {
 
     /// The key was only tapped or belonged to a shortcut. Nothing of this press is submitted.
     public func cancelSpeaking() async { await controller.cancelSpeaking() }
+
+    /// Push to talk gives the microphone up, and it is closed when this returns. What was let go of is still delivered;
+    /// the connection closes after that, or now.
+    public func retire() async { await controller.retire() }
 
     /// Closes at once. Anything that arrives afterwards is discarded.
     public func abort() async { await controller.abort() }
@@ -159,6 +163,12 @@ actor VoiceController {
         await engine?.cancelTalking()
     }
 
+    func retire() async {
+        guard let engine else { return }
+        while await engine.isCatchingTheLastWord { try? await Task.sleep(nanoseconds: 10_000_000) }
+        await engine.retire()
+    }
+
     func abort() async {
         await engine?.abort()
         engine = nil
@@ -211,7 +221,7 @@ actor VoiceEngine {
     private var startedAt: TimeInterval = 0
     private var lastAccepted = false
     /// Counts the times the microphone was opened. Sound of an earlier time is late.
-    private var microphone = 0
+    private var microphone = 0, isMicrophoneOpen = false
     private var listener: Task<Void, Never>?
     /// Push to talk: when the key went down, and the sound since then while it may still be only a tap.
     private var pressedAt: TimeInterval = 0, withheld: [Data]?
@@ -280,6 +290,7 @@ actor VoiceEngine {
 
     private func openMicrophone() throws {
         let stream = try audio.start()
+        isMicrophoneOpen = true
         microphone += 1
         let id = microphone
         listener = Task { [weak self] in
@@ -292,6 +303,9 @@ actor VoiceEngine {
     private func closeMicrophone() {
         microphone += 1
         listener = nil
+        // A newer connection may be using it by now.
+        guard isMicrophoneOpen else { return }
+        isMicrophoneOpen = false
         audio.stop()
     }
 
@@ -300,6 +314,7 @@ actor VoiceEngine {
         guard continuous else {
             guard openIndex != nil, releasedAt == nil else { return }
             admit()
+            guard !isOver else { return }
             releasedAt = clock()
             return setStatus(.transcribing)
         }
@@ -323,9 +338,10 @@ actor VoiceEngine {
     /// False when this connection cannot take another sentence.
     @discardableResult
     func beginTalking() throws -> Bool {
-        guard !continuous, !isOver else { return false }
+        guard !continuous, !isOver, !isEnding else { return false }
         // Pressed again before the last piece of the sentence before was in.
         if releasedAt != nil { endTalking() }
+        guard !isOver else { return false }
         guard openIndex == nil else { return true }
         (pressedAt, withheld) = (clock(), [])
         // Held before the microphone opens, which can take a while.
@@ -346,6 +362,15 @@ actor VoiceEngine {
         drain()
     }
 
+    var isCatchingTheLastWord: Bool { !isOver && releasedAt != nil }
+
+    func retire() {
+        guard !continuous, !isOver else { return }
+        cancelTalking()
+        isEnding = true
+        drain()
+    }
+
     /// It is no tap any more.
     private func admit() {
         guard let sound = withheld else { return }
@@ -356,8 +381,9 @@ actor VoiceEngine {
 
     private func endTalking() {
         releasedAt = nil
-        closeMicrophone()
+        // Closing some microphones takes long, and the transcript need not wait for it.
         commitOrDrop()
+        closeMicrophone()
         drain()
     }
 
@@ -426,7 +452,8 @@ actor VoiceEngine {
         guard continuous else {
             guard openIndex != nil else { return }
             if withheld != nil { withheld?.append(chunk) } else { upload(chunk) }
-            if releasedAt != nil { endTalking() } else if clock() - pressedAt >= options.holdAfter { admit() }
+            // Pieces from before the release may still come in after it, so only the time says when the last word is in.
+            if releasedAt == nil, clock() - pressedAt >= options.holdAfter { admit() }
             return
         }
         switch vad.feed(chunk) {
@@ -567,7 +594,8 @@ actor VoiceEngine {
             return
         }
         if code == "input_audio_buffer_commit_empty" {
-            if let i = utterances.firstIndex(where: { $0.committed && $0.result == nil }) {
+            // A confirmed sentence had sound, so the error is about a later one.
+            if let i = utterances.firstIndex(where: { $0.committed && !$0.confirmed && $0.result == nil }) {
                 utterances[i].result = .empty
                 drain()
             }
@@ -584,7 +612,11 @@ actor VoiceEngine {
         let now = clock()
         while let head = utterances.first, head.committed {
             var outcome = head.result
-            if outcome == nil, now - head.committedAt >= options.finalTimeout { outcome = .failed }
+            if outcome == nil, now - head.committedAt >= options.finalTimeout {
+                // Its late transcript would pass for the next sentence, so push to talk goes on over a new connection.
+                if !continuous { return fail(.timeout) }
+                outcome = .failed
+            }
             guard let outcome else { break }
             utterances.removeFirst()
             if let id = head.itemID { settledItems.insert(id) }
