@@ -63,7 +63,7 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
     }
 }
 
-/// In-memory only: a note can hold the user's words. Never log it.
+/// In-memory only: a note can hold the user's words or an answer. Never log it.
 public struct LabEvent: Sendable {
     public enum Kind: String, Sendable, Codable {
         case instruction, speechStarted, speechEnded, transcriptFinal, preparing
@@ -75,6 +75,8 @@ public struct LabEvent: Sendable {
         case finishedUnverified
         /// The model needs an answer. The task waits for the user's next words.
         case asked
+        /// The model told the user what they wanted to know. The note is the whole answer.
+        case answered
     }
 
     public let kind: Kind

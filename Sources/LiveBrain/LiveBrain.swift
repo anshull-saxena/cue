@@ -465,7 +465,7 @@ public struct Sent: Sendable {
     }
 
     /// How a reply ended the task.
-    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String) }
+    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String), answered(String) }
 
     private func conclude(_ ending: Ending) {
         func quoted(_ text: String?) -> String { text.flatMap { $0.isEmpty ? nil : " The model replied: “\($0)”" } ?? "" }
@@ -473,6 +473,10 @@ public struct Sent: Sendable {
         case .asked(let question):
             keep("You asked the user: " + question)
             end(run, LabEvent(.asked, run: run, note: question))
+        case .answered(let text):
+            interrupted = nil
+            taskLog?.write("answer_given", ["text_length": text.count])
+            end(run, LabEvent(.answered, run: run, note: text))
         case .stuck(let why):
             keep("You could not go on.")
             end(run, LabEvent(.failed, run: run, reason: .stuck, note: why.isEmpty ? nil : why))
@@ -642,6 +646,15 @@ public struct Sent: Sendable {
                     let remark = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { short(String($0)) }
                     ending = .done(remark?.isEmpty == false ? remark : nil)
                 }
+            case .answer(let text):
+                ending = .answered(text)
+            case .note(let text):
+                // Its text goes back as part of the reply, and from the ledger once the reply is no longer sent.
+                commands += 1
+                ledger.note(text)
+                log?.write("note_kept", ["text_length": text.count])
+                results.append("note: kept")
+                continue
             case .listApps:
                 commands += 1
                 results.append("list_apps: " + desktop.apps().prefix(40).joined(separator: ", "))
@@ -764,6 +777,7 @@ public struct Sent: Sendable {
         case .finishedWithoutAction: outcome = posted ? "finished" : "no_action"
         case .finishedUnverified: outcome = "unverified"
         case .asked: outcome = "asked"
+        case .answered: outcome = "answered"
         case .failed: outcome = "failed"
         default: outcome = "stopped"
         }

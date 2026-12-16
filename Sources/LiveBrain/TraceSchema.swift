@@ -13,6 +13,8 @@ enum TraceSchema {
         // Only in logs of versions that asked for approval.
         "approval_asked", "approval_answered",
         "task_continued", "checking_result", "looked_closer",
+        // What was written is never logged, only its length.
+        "note_kept", "answer_given",
     ]
 
     /// Moments on the monotonic clock. An export gives them relative to the start of the task.
@@ -26,7 +28,7 @@ enum TraceSchema {
     static let flags: Set<String> = ["stale", "confirmed", "dry_run", "focus_ready", "allowed", "woke_early", "typed",
                                      "reused", "chained"]
 
-    static let outcomes: Set<String> = ["finished", "no_action", "unverified", "asked", "previewed", "failed", "stopped", "replaced"]
+    static let outcomes: Set<String> = ["finished", "no_action", "unverified", "asked", "answered", "previewed", "failed", "stopped", "replaced"]
     static let failures: Set<String> = [
         "missing_key", "invalid_config", "unauthorized", "forbidden", "model_not_found", "bad_request", "rate_limited",
         "quota_exceeded", "server_error", "http_status", "redirect_refused", "timeout", "cancelled", "network", "stream_ended",

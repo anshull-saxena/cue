@@ -122,7 +122,7 @@ struct TraceRow: View {
         switch task.outcome {
         case .failed: return .red
         case .stopped, .unverified, .asked: return .orange
-        case .finished, .noAction, .previewed, .running: return .primary
+        case .finished, .noAction, .answered, .previewed, .running: return .primary
         case .replaced, .unknown: return .secondary
         }
     }
@@ -165,6 +165,7 @@ enum TraceText {
         case .noAction: return "Ended without an action"
         case .unverified: return "Sent, not verified"
         case .asked: return "Asked you a question"
+        case .answered: return "Answered you"
         case .previewed: return "Previewed"
         case .running: return "Running"
         case .replaced: return "Replaced by new words"
@@ -243,6 +244,7 @@ enum TraceText {
             case "approval_answered": add(event, event.flag("allowed") == true ? "You allowed it" : "Not approved")
             case "checking_result": add(event, "Checking the result on a new picture")
             case "looked_closer": add(event, "Looked at a part of the screen closely")
+            case "note_kept": add(event, "Noted what it read")
             case "task_ended": add(event, outcome(task))
             case "task_stopped" where task.isOlderLog, "done_without_action" where task.isOlderLog: add(event, outcome(task))
             default: break

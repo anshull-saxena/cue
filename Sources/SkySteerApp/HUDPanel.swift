@@ -296,6 +296,7 @@ struct HUDView: View {
         case .noAction: return "minus.circle"
         case .unverified: return "questionmark.circle"
         case .asking: return "questionmark.bubble.fill"
+        case .answered: return "text.bubble.fill"
         }
     }
 
