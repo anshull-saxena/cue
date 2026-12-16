@@ -281,6 +281,64 @@ import SkySteerCore
         }
     }
 
+    /// One long sound: the task goes on, and then it has words. They may come piece by piece or only at the end.
+    func testWordsInASoundThatWasLetGoOfVoidTheRunningTask() async throws {
+        for piecewise in [false, true] {
+            start()
+            model.script = [["wait 20000"], ["hold 20 20", "wait 20000", "click 100 60"], ["click 40 20"], ["done"]]
+            brain.submit("Export it")
+            await until { self.events.kinds.contains(.command) }
+            var sound = try XCTUnwrap(bridge.holdForSpeech())
+            bridge.heardNothing(ticket: sound)
+            deliver()
+            await until { self.events.kinds.filter { $0 == .command }.count == 3 }
+            XCTAssertEqual(sink.actions, [.dragDown(CGPoint(x: 20, y: 20))], "it went on")
+            let old = brain.gate.ticket
+            // The voice engine holds again with the first word, or with the whole sentence when no part came before it.
+            sound = try XCTUnwrap(bridge.holdAgain(ticket: sound))
+            XCTAssertTrue(brain.gate.isSpeaking && bridge.awaitsHandsFree)
+            XCTAssertEqual(sink.actions.last, .dragUp(CGPoint(x: 20, y: 20)), "before the main thread hears of it")
+            XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink))
+            if piecewise {
+                deliver()
+                await pause()
+                XCTAssertEqual(model.calls, 2, "nothing is planned before the sentence is whole")
+            }
+            XCTAssertTrue(bridge.submit("Open Notes", stillSpeaking: false, ticket: sound))
+            XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink), "before the main thread hears of it")
+            deliver()
+            await until { self.events.kinds.contains(.finished) }
+            XCTAssertEqual(sink.actions, [.dragDown(CGPoint(x: 20, y: 20)), .dragUp(CGPoint(x: 20, y: 20)),
+                                          .click(CGPoint(x: 40, y: 20), count: 1)], "piecewise: \(piecewise)")
+            XCTAssertTrue(model.lastInput.contains("New words from the user: Open Notes"))
+        }
+    }
+
+    func testWordsInASoundFromBeforeAStopOrTypedWordsHoldNothing() async throws {
+        for newer in ["escape", "stop", "typed", "closed", "microphone off"] {
+            start()
+            let sound = try XCTUnwrap(bridge.holdForSpeech())
+            bridge.heardNothing(ticket: sound)
+            deliver()
+            switch newer {
+            case "escape":
+                model.script = [["wait 20000"]]
+                brain.submit("Export it")
+                bridge.stop(Rejection.takeoverEscape.rawValue)
+            case "stop": brain.stopTask()
+            case "typed": _ = brain.gate.advance(from: brain.holdForTyping(), accept: true)
+            case "closed": brain.gate.close()
+            default: bridge.setHearing(false)
+            }
+            let ticket = brain.gate.ticket
+            XCTAssertNil(bridge.holdAgain(ticket: sound), newer)
+            XCTAssertEqual(brain.gate.ticket, ticket, newer)
+            XCTAssertFalse(brain.gate.isSpeaking, newer)
+            XCTAssertFalse(bridge.submit("Open Notes", stillSpeaking: false, ticket: sound), newer)
+            deliver()
+        }
+    }
+
     func testSpeechWithoutWordsChangesNothingWhileIdleOrPaused() async throws {
         let idle = try XCTUnwrap(bridge.holdForSpeech())
         deliver()
