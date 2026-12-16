@@ -203,8 +203,8 @@ public enum LiveHardLines {
     public static func isBlocked(_ chord: KeyChord) -> Bool { SafetyPolicy.isBlocked(chord) }
 }
 
-/// Electron apps keep their accessibility tree switched off until a client sets `AXManualAccessibility` on the
-/// app, so their focused field reads as unknown and typing into it is refused. Each app is asked once; the tree
+/// Electron and Chromium Embedded apps keep their accessibility tree switched off until a client asks for it, so their
+/// focused field reads as unknown and typing into it is refused. Each app is asked once; the tree
 /// builds a moment later, while the executor still waits for focus after a click.
 final class AccessibilityTreeSwitch: @unchecked Sendable {
     private let lock = NSLock()
@@ -226,7 +226,17 @@ public enum LiveAccessibility {
     static let tree = AccessibilityTreeSwitch { pid in
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25) // a hung app must not stall the loop
-        return AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let manual = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        // Chromium Embedded apps such as Spotify ignore that and wake their tree for the attribute VoiceOver sets
+        // instead. It changes how ordinary apps behave, such as their window animations, so only these get it.
+        guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL, isChromiumEmbedded(bundle) else { return manual }
+        let enhanced = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        return [.cannotComplete, .apiDisabled].contains(enhanced) ? enhanced : manual
+    }
+
+    /// The app ships the Chromium Embedded Framework, as Spotify does.
+    static func isChromiumEmbedded(_ bundle: URL) -> Bool {
+        FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/Frameworks/Chromium Embedded Framework.framework").path)
     }
 
     private static let system: AXUIElement = {
