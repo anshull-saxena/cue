@@ -21,7 +21,6 @@ import SkySteerCore
             let backend = FakeBackend(grants: grants), model = await executing(backend), run = backend.runs[0]
             await model.toggleTalk()
             await model.toggleTalk()
-            await model.toggleTalk()
             run.statuses[1](.listening)
             await drainMain()
             let notice = model.notice
@@ -39,12 +38,13 @@ import SkySteerCore
 
     func testAnOldStartThatFailsLateDoesNotTouchTheNewOne() async {
         let backend = FakeBackend(grants: grants), model = await executing(backend), run = backend.runs[0]
+        await model.toggleTalk()
         run.holdVoice = true
         let first = Task { await model.toggleTalk() }
         while run.heldVoices.count < 1 { await Task.yield() }
         await model.toggleTalk()
         XCTAssertFalse(model.talking)
-        XCTAssertEqual(run.voiceStops, 1, "closed before the press returns")
+        XCTAssertEqual(run.voiceStops, 2, "closed before the press returns")
         let second = Task { await model.toggleTalk() }
         while run.heldVoices.count < 2 { await Task.yield() }
         let notice = model.notice
@@ -66,6 +66,8 @@ import SkySteerCore
         ]
         for (name, change) in changes {
             let backend = FakeBackend(grants: grants), model = await executing(backend)
+            await model.toggleTalk()
+            let before = backend.runs[0].voiceStarts
             backend.holdPermission = .microphone
             let talk = Task { await model.toggleTalk() }
             while !backend.isHoldingPermission { await Task.yield() }
@@ -76,13 +78,13 @@ import SkySteerCore
             backend.releasePermission()
             await talk.value
             XCTAssertFalse(model.talking, name)
-            XCTAssertEqual(backend.runs[0].voiceStarts, 0, name)
+            XCTAssertEqual(backend.runs[0].voiceStarts, before, name)
         }
     }
 
     func testTypingLeavesTalkOnAndAStopToo() async {
         let backend = FakeBackend(grants: grants), model = await executing(backend), run = backend.runs[0]
-        await model.toggleTalk()
+        XCTAssertTrue(model.talking)
         model.submitTask("Open Notes.")
         model.stop()
         XCTAssertTrue(model.talking)
@@ -114,7 +116,7 @@ import SkySteerCore
         let run = makeRun(room)
         backend.makeRun = { run }
         let model = await executing(backend)
-        await model.toggleTalk()
+        XCTAssertTrue(model.talking)
         for _ in 0..<3 {
             await model.toggleTalk()
             await model.toggleTalk()

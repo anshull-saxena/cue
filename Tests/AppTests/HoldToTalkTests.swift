@@ -281,9 +281,12 @@ import SkySteerCore
 
     func testTheCapsuleTellsHoldingFromHandsFree() async {
         let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), key = backend.callbacks[0].onTalkKey
-        XCTAssertFalse(model.talking || model.holding, "the microphone is off until the user asks")
-        XCTAssertEqual(backend.runs[0].voiceStarts, 0)
+        XCTAssertTrue(model.talking && !model.holding, "starts unmuted by default")
+        XCTAssertEqual(backend.runs[0].voiceStarts, 1)
         XCTAssertNil(model.talkHint)
+        key(.toggleHandsFree)
+        await drainMain()
+        XCTAssertFalse(model.talking || model.holding)
         key(.voice(.speaking))
         await drainMain()
         XCTAssertTrue(model.holding && model.isBusy && !model.talking)
@@ -303,7 +306,7 @@ import SkySteerCore
         key(.toggleHandsFree)
         await drainMain()
         XCTAssertFalse(model.talking)
-        XCTAssertEqual([backend.runs[0].voiceStarts, backend.runs[0].voiceStops], [1, 1])
+        XCTAssertEqual([backend.runs[0].voiceStarts, backend.runs[0].voiceStops], [2, 2])
     }
 
     /// The user's key is remembered, and a running session follows a change without ending.
@@ -360,10 +363,12 @@ import SkySteerCore
 
     func testAHoldWithoutPermissionAsksOnceAndSaysWhatToDo() async {
         for granted in [true, false] {
-            let backend = FakeBackend(grants: granted ? .executeAndTalk : .execute), model = await executing(backend)
+            let backend = FakeBackend(grants: .execute), model = await executing(backend)
+            backend.grants[.microphone] = granted
+            let before = backend.permissionCalls.count
             backend.callbacks[0].onTalkKey(.needsMicrophone)
             await drainMain()
-            XCTAssertEqual(backend.permissionCalls.filter { $0.0 == .microphone }.map(\.1), [true])
+            XCTAssertEqual(backend.permissionCalls.dropFirst(before).filter { $0.0 == .microphone }.map(\.1), [true])
             XCTAssertTrue(model.notice?.hasPrefix("Microphone access is \(granted ? "on" : "off")") == true)
             XCTAssertFalse(model.talking)
         }
@@ -427,6 +432,8 @@ import SkySteerCore
         }
         model = await connectedModel(backend)
         await model.startExecute()
+        // These tests exercise push-to-talk after an answer, so mute the default hands-free microphone first.
+        await model.toggleTalk()
         desktop.model = model
     }
 
