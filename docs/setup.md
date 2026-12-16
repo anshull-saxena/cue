@@ -64,7 +64,16 @@ Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks
 
 To report a slow or failed task, choose **Export This Task…** and attach the exported file yourself. The export contains that single task only.
 
-Local diagnostics live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, and fixed reason codes only — never API keys, screenshots, audio, transcripts, or task text.
+Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, fixed reason codes, and the packaged build revision only — never API keys, screenshots, audio, transcripts, or task text.
+
+### Session recordings for review
+
+To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It starts off at every launch, is never remembered across restarts, and never uploads anything. Turning it on shows a red **REC** badge on the capsule and affects only subsequent sessions or tasks; turning it off stops writing immediately.
+
+- **Location and permissions:** Each recorded session creates a `0700` folder at `~/Library/Logs/SkySteer/recordings/<session>/` with `0600` files.
+- **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw model replies including parser-rejected lines, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Audio, API keys, request headers, and environment variables are never recorded.
+- **Disk space:** Roughly 170 KB per model request (one JPEG per request), plus a small JSONL log.
+- **How to delete:** Choose **Show Recordings in Finder** from the menu bar and delete individual session folders or the entire `recordings` folder.
 
 ## Building with an AI coding agent
 

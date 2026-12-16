@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Hold Right Command to talk; letting go ends the sentence. Pressing it twice turns hands-free on or off. The microphone is off when a session starts.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
 - SkySteer answers questions about what is on the screen and summarizes pages, also ones longer than the screen. The capsule shows the whole answer, with scrolling, text selection and **Copy**, until the next task.
+- Opt-in **Record Sessions for Review** menu-bar switch (off at every launch, with a **REC** badge on the capsule and **Show Recordings in Finder**) that saves local-only session recordings (`events.jsonl`, `meta.json`, and uploaded request JPEGs) under `~/Library/Logs/SkySteer/recordings/`, and packaged build revision stamping (`SkySteerRevision`) recorded in trace `session_started` events and recording metadata.
 
 ### Removed
 
