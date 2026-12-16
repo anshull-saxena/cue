@@ -452,7 +452,7 @@ import SkySteerCore
             brain.start()
             bridge = LiveBridge(gate: brain.gate) { work in DispatchQueue.main.async { MainActor.assumeIsolated { work(brain) } } }
             let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
-                VoiceInput(target: target, audio: desk.microphone(), connect: { desk.connect() }, onStatus: status)
+                VoiceInput(target: target, audio: desk.microphone(), connect: { try desk.connect() }, onStatus: status)
             }
             run.listenToTalkKey(apiKey: "k", log: nil, mayListen: { true }, notify: callbacks.onTalkKey)
             return run
