@@ -75,6 +75,8 @@ public struct LabEvent: Sendable {
         case finishedUnverified
         /// The model needs an answer. The task waits for the user's next words.
         case asked
+        /// The model ended the task with a reply for the user, such as a summary.
+        case answered
     }
 
     public let kind: Kind

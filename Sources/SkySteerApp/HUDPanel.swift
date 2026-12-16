@@ -8,6 +8,8 @@ enum HUDLayout {
     static let width: CGFloat = 380
     static let margin: CGFloat = 8
     static let minSize = CGSize(width: 240, height: 40)
+    /// Taller answers scroll inside the capsule.
+    static let answerHeight: CGFloat = 240
 
     static func frame(for content: CGSize, in visible: CGRect) -> CGRect {
         let maxWidth = max(minSize.width, visible.width - 2 * margin)
@@ -180,7 +182,9 @@ struct HUDView: View {
         // A plain stack has a definite ideal height, so the panel never sizes itself to 0 x 0.
         VStack(alignment: .leading, spacing: 8) {
             header
-            if let detail = model.hud.detail {
+            if model.hud.phase == .answered, let answer = model.hud.detail {
+                answerView(answer)
+            } else if let detail = model.hud.detail {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.updatesFrequently)
@@ -229,6 +233,25 @@ struct HUDView: View {
             .buttonStyle(CapsuleButtonStyle(tint: .red))
             .disabled(!model.canStop)
             .accessibilityHint("Stops the current task now.")
+        }
+    }
+
+    /// A summary can be long: it scrolls inside the capsule, can be selected, and copied in one click.
+    private func answerView(_ answer: String) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            ScrollView {
+                Text(answer).font(.callout).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxHeight: HUDLayout.answerHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(answer, forType: .string)
+            }
+            .buttonStyle(CapsuleButtonStyle())
+            .accessibilityHint("Copies the answer to the clipboard.")
         }
     }
 
@@ -296,6 +319,7 @@ struct HUDView: View {
         case .noAction: return "minus.circle"
         case .unverified: return "questionmark.circle"
         case .asking: return "questionmark.bubble.fill"
+        case .answered: return "text.bubble.fill"
         }
     }
 
@@ -303,7 +327,7 @@ struct HUDView: View {
         switch phase {
         case .blocked, .paused, .unverified, .asking: return .orange
         case .failed: return .red
-        case .done: return .green
+        case .done, .answered: return .green
         default: return .accentColor
         }
     }

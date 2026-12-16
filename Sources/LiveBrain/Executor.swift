@@ -622,7 +622,7 @@ struct StepContext {
             try post(.scroll(points[0], lines: direction == .down ? amount : -amount), run: run)
         case .key(let chord): try post(.key(chord), run: run)
         case .type(let text): try await type(text, target: target, run: run)
-        case .listApps, .inspect, .askUser, .done, .finish, .cancelCurrentTask: break // the brain's own
+        case .listApps, .inspect, .askUser, .note, .rewriteNotes, .answer, .done, .finish, .cancelCurrentTask: break // the brain's own
         }
     }
 
