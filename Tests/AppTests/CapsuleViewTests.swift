@@ -3,19 +3,22 @@ import SwiftUI
 import XCTest
 @testable import SkySteerApp
 
-/// The capsule in the states of a typed session, drawn in memory.
+/// The floating pill and status bubble across every session state, drawn in memory.
 @MainActor final class CapsuleViewTests: XCTestCase {
     @discardableResult
-    private func draw(_ model: AppModel, _ name: String, typing: String? = nil) throws -> CGFloat {
+    private func draw(_ model: AppModel, _ name: String, typing: String? = nil, hovered: HUDControl? = nil) throws -> CGSize {
         let hud = HUDController()
         hud.typing = typing != nil
         hud.text = typing ?? ""
+        hud.hoveredControl = hovered
         let view = HUDView(model: model, hud: hud, type: {}, submit: {}, cancel: {})
         // The panel rarely has the keyboard, so it is drawn the way a window without it looks.
         let size = try render(view.environment(\.controlActiveState, .inactive), name: "capsule-\(name)-light")
         try render(view.environment(\.controlActiveState, .inactive), dark: true, name: "capsule-\(name)-dark")
-        XCTAssertEqual(size.width, HUDLayout.width, name)
-        return size.height
+        let maxPanelWidth = HUDLayout.maxWidth + HUDLayout.shadowInsets.leading + HUDLayout.shadowInsets.trailing
+        XCTAssertGreaterThanOrEqual(size.width, HUDLayout.minSize.width, name)
+        XCTAssertLessThanOrEqual(size.width, maxPanelWidth, name)
+        return size
     }
 
     func testDrawsATypedSession() async throws {
@@ -23,17 +26,19 @@ import XCTest
         let model = await connectedModel(backend)
         await model.startExecute()
         let first = try draw(model, "1-ready")
-        try draw(model, "2-typing", typing: "Click File in the menu bar.")
+        let typing = try draw(model, "2-typing", typing: "Click File in the menu bar.")
         try draw(model, "2b-typing-empty", typing: "")
         model.submitTask("Click File in the menu bar.")
         model.receive(LabEvent(.instruction, run: 1, note: "Click File in the menu bar."), generation: model.generation)
         try draw(model, "3-planning")
         model.receive(LabEvent(.finishedWithoutAction, run: 1, note: "No action was taken. The model replied: “Already open”"),
                       generation: model.generation)
-        XCTAssertGreaterThan(try draw(model, "4-no-action"), first)
-        XCTAssertLessThan(first, 50, "one row while nothing runs")
+        let after = try draw(model, "4-no-action")
+        XCTAssertGreaterThan(after.height, first.height)
+        XCTAssertGreaterThan(typing.width, 300, "typing composer has comfortable room for text")
         model.endSession()
-        XCTAssertEqual(try draw(model, "5-off"), first)
+        let off = try draw(model, "5-off")
+        XCTAssertEqual(off.height, first.height, "idle pill stays a single row")
         model.forgetKey()
         try draw(model, "6-off-needs-setup")
     }
@@ -61,13 +66,18 @@ import XCTest
         }
         await model.toggleTalk()
         backend.runs.last?.statuses.last?(.listening)
+        model.receiveAudioLevel(0.11, generation: model.generation)
         await drainMain()
         XCTAssertEqual(model.hud.phase, .listening)
-        try draw(model, "execute-listening")
+        let listeningSize = try draw(model, "execute-listening")
+        try draw(model, "execute-listening-hover", hovered: .microphone)
+        XCTAssertLessThan(listeningSize.width, HUDLayout.composerWidth, "listening pill stays much narrower than the composer")
+
         await model.toggleTalk()
         let key = try XCTUnwrap(backend.callbacks.last).onTalkKey
         key(.voice(.speaking))
         await drainMain()
+        model.receiveAudioLevel(0.09, generation: model.generation)
         try draw(model, "execute-holding")
         key(.voice(.unheard))
         key(.voice(.listening))
@@ -97,13 +107,13 @@ import XCTest
         XCTAssertEqual([sent, cancelled], [1, 1])
     }
 
-    func testDrawsRecordingBadgeWithoutChangingCapsuleWidth() async throws {
+    func testDrawsRecordingBadgeWithoutChangingCapsuleSize() async throws {
         let model = await connectedModel(FakeBackend(grants: .execute))
         await model.startExecute()
         let off = try draw(model, "recording-off")
         model.toggleRecording()
         XCTAssertTrue(model.isRecording)
         let on = try draw(model, "recording-on")
-        XCTAssertEqual(on, off, "REC pill fits on the existing mode row")
+        XCTAssertEqual(on, off, "recording dot sits on the Viki icon without growing the pill")
     }
 }

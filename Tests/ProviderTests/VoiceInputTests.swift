@@ -10,6 +10,7 @@ final class VoiceInputTests: XCTestCase {
     private var clock: ManualClock!
     private var statuses: Recorder<VoiceStatus>!
     private var events: Recorder<VoiceEvent>!
+    private var levels: Recorder<Double>!
 
     override func setUp() { resetFakes() }
 
@@ -20,6 +21,7 @@ final class VoiceInputTests: XCTestCase {
         clock = ManualClock()
         statuses = Recorder()
         events = Recorder()
+        levels = Recorder()
     }
 
     /// Ticks are driven by hand so every test is deterministic.
@@ -28,9 +30,10 @@ final class VoiceInputTests: XCTestCase {
         options.tick = 3600
         options.readyTimeout = 3600
         configure(&options)
-        let (socket, clock, statuses, events) = (self.socket!, self.clock!, self.statuses!, self.events!)
+        let (socket, clock, statuses, events, levels) = (self.socket!, self.clock!, self.statuses!, self.events!, self.levels!)
         return VoiceInput(target: target, options: options, audio: audio, connect: { socket },
-                          clock: { clock.now }, onStatus: { statuses.add($0) }, onEvent: { events.add($0) })
+                          clock: { clock.now }, onStatus: { statuses.add($0) }, onEvent: { events.add($0) },
+                          onLevel: { levels.add($0) })
     }
 
     private func tick(_ voice: VoiceInput) async { await voice.currentEngine?.tick() }
@@ -715,5 +718,14 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertEqual(vad.feed(pcm(loud: false, seconds: 0.3)), .paused)
         XCTAssertGreaterThan(EnergyVAD.rms(pcm(loud: true, seconds: 0.05)), 0.1)
         XCTAssertEqual(EnergyVAD.rms(pcm(loud: false, seconds: 0.05)), 0)
+    }
+
+    func testAudioLevelsStreamAndResetOnClose() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        speak(0.1)
+        await waitUntil { self.levels.all.contains { $0 > 0.1 } }
+        await voice.abort()
+        XCTAssertEqual(levels.all.last, 0)
     }
 }

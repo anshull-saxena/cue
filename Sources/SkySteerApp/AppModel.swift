@@ -26,6 +26,8 @@ import SkySteerCore
     @Published private(set) var starting = false
     /// Records subsequent tasks locally while turned on. Stays as the user left it, off until then.
     @Published private(set) var isRecording: Bool
+    /// Live microphone RMS level (0...1) while listening.
+    @Published private(set) var audioLevel: Double = 0
 
     let recording = RecordingSwitch()
     /// Changing it needs no new session: the input monitor reads the setting.
@@ -184,6 +186,9 @@ import SkySteerCore
             },
             onTalkKey: { [weak self] event in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.talkKey(event, generation: current) } }
+            },
+            onAudioLevel: { [weak self] level in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveAudioLevel(level, generation: current) } }
             })
         do {
             let run = try await backend.makeLive(LiveRequest(config: config, recording: recording, talkKey: talkKeySetting), callbacks: callbacks)
@@ -221,6 +226,7 @@ import SkySteerCore
         }
         hud = HUDState()
         (holding, unheard) = (false, false)
+        audioLevel = 0
         starting = false
         missingForExecute = nil
         notice = nil
@@ -239,7 +245,7 @@ import SkySteerCore
 
     // MARK: Tasks
 
-    static let captureNotice = "Screen capture stopped. Choose Start Execute to go on."
+    nonisolated static let captureNotice = "Screen capture stopped. Choose Start Execute to go on."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow SkySteer in System Settings > Privacy & Security, then choose Start Execute again."
@@ -337,6 +343,7 @@ import SkySteerCore
         talkPending = false
         guard talking else { return }
         talking = false
+        if !holding { audioLevel = 0 }
         hud.voice(listening: false)
     }
 
@@ -365,6 +372,7 @@ import SkySteerCore
             if !hud.isActive { primeForTask() }
             hud.voice(listening: true)
         } else if wasHolding {
+            if !talking { audioLevel = 0 }
             hud.voice(listening: false)
         }
         if status == .failed { notice = "Voice stopped. Hold \(talkKey.name) to try again, or type." }
@@ -396,6 +404,15 @@ import SkySteerCore
         if event.reason == .listeningLost, talking { closeTalk() }
     }
 
+    func receiveAudioLevel(_ level: Double, generation: Int) {
+        guard generation == self.generation else { return }
+        guard talking || holding else {
+            if audioLevel != 0 { audioLevel = 0 }
+            return
+        }
+        audioLevel = level.isFinite ? min(max(level, 0), 1) : 0
+    }
+
     private func voice(_ status: VoiceStatus, request: Int) {
         guard request == talkRequest else { return }
         switch status {
@@ -403,9 +420,11 @@ import SkySteerCore
         case .transcribing: hud.voice(listening: false)
         case .off:
             talking = false
+            if !holding { audioLevel = 0 }
             hud.voice(listening: false)
         case .failed:
             talking = false
+            if !holding { audioLevel = 0 }
             hud.voice(listening: false)
             notice = "Voice stopped. You can type instead."
         case .unheard: break

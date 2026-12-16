@@ -77,20 +77,23 @@ public final class VoiceInput: Sendable {
     private let controller: VoiceController
 
     /// The microphone and OpenAI transcription, driving any target.
-    public convenience init(target: any SpeechTarget, apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) {
+    public convenience init(target: any SpeechTarget, apiKey: String,
+                            onStatus: @escaping @Sendable (VoiceStatus) -> Void,
+                            onLevel: @escaping @Sendable (Double) -> Void = { _ in }) {
         let options = VoiceOptions()
         self.init(target: target, options: options, audio: Microphone(),
                   connect: { try OpenAITranscriptionSocket(apiKey: apiKey, endpoint: options.endpoint) },
-                  onStatus: onStatus)
+                  onStatus: onStatus, onLevel: onLevel)
     }
 
     public init(target: any SpeechTarget, options: VoiceOptions = .init(), audio: any AudioSource,
                 connect: @escaping @Sendable () throws -> any TranscriptionSocket,
                 clock: @escaping @Sendable () -> TimeInterval = { labNow() },
                 onStatus: @escaping @Sendable (VoiceStatus) -> Void,
-                onEvent: @escaping @Sendable (VoiceEvent) -> Void = { _ in }) {
+                onEvent: @escaping @Sendable (VoiceEvent) -> Void = { _ in },
+                onLevel: @escaping @Sendable (Double) -> Void = { _ in }) {
         controller = VoiceController(target: target, options: options, audio: audio, connect: connect,
-                                     clock: clock, onStatus: onStatus, onEvent: onEvent)
+                                     clock: clock, onStatus: onStatus, onEvent: onEvent, onLevel: onLevel)
     }
 
     /// Opens the microphone and a transcription connection. `continuous: false` is push to talk: actions are held from
@@ -122,6 +125,7 @@ actor VoiceController {
     private let clock: @Sendable () -> TimeInterval
     private let onStatus: @Sendable (VoiceStatus) -> Void
     private let onEvent: @Sendable (VoiceEvent) -> Void
+    private let onLevel: @Sendable (Double) -> Void
     private(set) var engine: VoiceEngine?
     /// Replaced, but still waiting for the transcript of their last sentence.
     private var ending: [VoiceEngine] = []
@@ -130,7 +134,8 @@ actor VoiceController {
 
     init(target: any SpeechTarget, options: VoiceOptions, audio: any AudioSource,
          connect: @escaping @Sendable () throws -> any TranscriptionSocket, clock: @escaping @Sendable () -> TimeInterval,
-         onStatus: @escaping @Sendable (VoiceStatus) -> Void, onEvent: @escaping @Sendable (VoiceEvent) -> Void) {
+         onStatus: @escaping @Sendable (VoiceStatus) -> Void, onEvent: @escaping @Sendable (VoiceEvent) -> Void,
+         onLevel: @escaping @Sendable (Double) -> Void) {
         self.target = target
         self.options = options
         self.audio = audio
@@ -138,6 +143,7 @@ actor VoiceController {
         self.clock = clock
         self.onStatus = onStatus
         self.onEvent = onEvent
+        self.onLevel = onLevel
     }
 
     func start(continuous: Bool) async throws {
@@ -152,7 +158,7 @@ actor VoiceController {
             (ending, engine) = (waiting, nil)
         }
         let next = VoiceEngine(target: target, options: options, audio: audio, connect: connect, continuous: continuous,
-                               clock: clock, onStatus: onStatus, onEvent: onEvent)
+                               clock: clock, onStatus: onStatus, onEvent: onEvent, onLevel: onLevel)
         // Known before it opens the microphone, so an abort in the meantime reaches it.
         engine = next
         do { try await next.start() } catch {
@@ -219,6 +225,7 @@ actor VoiceEngine {
     private let clock: @Sendable () -> TimeInterval
     private let onStatus: @Sendable (VoiceStatus) -> Void
     private let onEvent: @Sendable (VoiceEvent) -> Void
+    private let onLevel: @Sendable (Double) -> Void
 
     private var socket: (any TranscriptionSocket)?
     private var outbox: AsyncStream<String>.Continuation?
@@ -249,7 +256,7 @@ actor VoiceEngine {
     init(target: any SpeechTarget, options: VoiceOptions, audio: any AudioSource,
          connect: @escaping @Sendable () throws -> any TranscriptionSocket, continuous: Bool,
          clock: @escaping @Sendable () -> TimeInterval, onStatus: @escaping @Sendable (VoiceStatus) -> Void,
-         onEvent: @escaping @Sendable (VoiceEvent) -> Void) {
+         onEvent: @escaping @Sendable (VoiceEvent) -> Void, onLevel: @escaping @Sendable (Double) -> Void) {
         self.target = target
         self.options = options
         self.audio = audio
@@ -258,6 +265,7 @@ actor VoiceEngine {
         self.clock = clock
         self.onStatus = onStatus
         self.onEvent = onEvent
+        self.onLevel = onLevel
         vad = EnergyVAD(threshold: options.threshold, pauseAfter: options.pauseAfter)
     }
 
@@ -324,6 +332,7 @@ actor VoiceEngine {
         guard isMicrophoneOpen else { return }
         isMicrophoneOpen = false
         audio.stop()
+        onLevel(0)
     }
 
     func finish() {
@@ -476,6 +485,7 @@ actor VoiceEngine {
 
     func append(_ chunk: Data) {
         guard !isOver, !isEnding, !chunk.isEmpty else { return }
+        onLevel(EnergyVAD.rms(chunk))
         guard continuous else {
             guard openIndex != nil else { return }
             if withheld != nil { withheld?.append(chunk) } else { upload(chunk) }

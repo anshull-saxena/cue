@@ -83,6 +83,14 @@ struct LiveCallbacks {
     let onEvent: @Sendable (LabEvent) -> Void
     let onCaptureStopped: @Sendable () -> Void
     let onTalkKey: @Sendable (TalkKeyEvent) -> Void
+    let onAudioLevel: @Sendable (Double) -> Void
+
+    init(onEvent: @escaping @Sendable (LabEvent) -> Void,
+         onCaptureStopped: @escaping @Sendable () -> Void,
+         onTalkKey: @escaping @Sendable (TalkKeyEvent) -> Void,
+         onAudioLevel: @escaping @Sendable (Double) -> Void = { _ in }) {
+        (self.onEvent, self.onCaptureStopped, self.onTalkKey, self.onAudioLevel) = (onEvent, onCaptureStopped, onTalkKey, onAudioLevel)
+    }
 }
 
 /// Everything the app touches outside its own windows. Tests swap in a fake.
