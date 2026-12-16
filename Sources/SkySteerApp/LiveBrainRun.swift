@@ -14,8 +14,6 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private var hearing = true
     private var stopReason = Rejection.cancelled
     private var onTalk: (@Sendable (TalkGesture) -> Void)?
-    /// What the talk key holds while it is down.
-    private var keyTicket: Int?
     /// What hands-free has held for the latest sentence it heard.
     private var handsFreeTicket: Int?
     private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
@@ -32,20 +30,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     func note(_ reason: Rejection) { lock.withLock { stopReason = reason } }
 
     func setTalk(_ take: (@Sendable (TalkGesture) -> Void)?) { lock.withLock { onTalk = take } }
-    func talk(_ gesture: TalkGesture) {
-        let take = lock.withLock {
-            keyTicket = nil
-            return onTalk
-        }
-        take?(gesture)
-    }
-
-    /// Takes the hold of a press. Until the key is let go, scrolling has no input to interrupt.
-    func holdForKey() -> Int? {
-        let ticket = holdForSpeech(byKey: true)
-        lock.withLock { keyTicket = ticket }
-        return ticket
-    }
+    func talk(_ gesture: TalkGesture) { lock.withLock { onTalk }?(gesture) }
 
     // MARK: Takeover
 
@@ -56,10 +41,16 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         halt(.speechLost) { byKey || hearing ? ticket.flatMap(gate.stop(losing:)) : nil }
     }
 
+    /// Sound without words. What it held goes on, unless a stop, newer words or a closed microphone came first.
+    func heardNothing(ticket: Int?) { heardNothing(ticket: ticket, byKey: false) }
+    func heardNothing(ticket: Int?, byKey: Bool) {
+        let released = lock.withLock { byKey || hearing ? ticket.flatMap(gate.release(holding:)) : nil }
+        if let released { main { $0.resumeAfterNoise(ticket: released) } }
+    }
+
     /// The user takes over, or the monitor is lost. While nothing is said or runs there is nothing to take over.
     func stop(_ reason: String) {
         let rejection = Rejection(rawValue: reason) ?? .cancelled
-        if rejection == .takeoverScroll, let held = lock.withLock({ keyTicket }), gate.isCurrent(held) { return }
         halt(rejection) { rejection.isTakeover ? gate.takeOver(escape: rejection == .takeoverEscape) : gate.advance(stop: true) }
     }
 
@@ -92,13 +83,6 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     /// A sentence that hands-free has heard is not delivered yet. One said with the talk key does not count.
     var awaitsHandsFree: Bool { lock.withLock { handsFreeTicket.map(gate.isCurrent) ?? false } }
-
-    /// Anything newer than `ticket`, such as a stop or the next sentence, has already decided what happens.
-    func release(ticket: Int?) { release(ticket: ticket, byKey: false) }
-    func release(ticket: Int?, byKey: Bool) {
-        guard let next = lock.withLock({ byKey || hearing ? ticket.flatMap { gate.advance(from: $0) } : nil }) else { return }
-        main { $0.releaseSpeech(ticket: next) }
-    }
 
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool { submit(text, ticket: ticket, byKey: false) }
     func submit(_ text: String, ticket: Int?, byKey: Bool) -> Bool {

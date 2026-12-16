@@ -3,48 +3,18 @@ import Foundation
 import SkySteerCore
 
 enum TakeoverDetector {
-    /// How the user took over, or nil when this event leaves the task running. Moving the mouse never pauses.
+    /// How the user took over, or nil when this event leaves the task running. Only Esc pauses: typing, clicking,
+    /// dragging and scrolling elsewhere while the agent works are the user's own business.
     /// The answer names only the kind of input: no position, no key.
     static func reason(type: CGEventType, event: CGEvent, marker: Int64) -> Rejection? {
         guard event.getIntegerValueField(.eventSourceUserData) != marker else { return nil }
         switch type {
         case .keyDown:
             guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
-            return event.getIntegerValueField(.keyboardEventKeycode) == 53 ? .takeoverEscape : .takeoverKey
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: return .takeoverClick
-        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return .takeoverDrag
-        case .scrollWheel: return .takeoverScroll
+            return event.getIntegerValueField(.keyboardEventKeycode) == 53 ? .takeoverEscape : nil
         default: return nil
         }
     }
-}
-
-/// Using SkySteer itself is not taking over another app; its buttons say what they do to the task.
-struct OwnInput {
-    /// The button went down, or the scroll began, on one of SkySteer's own windows. What follows goes to the same window.
-    private var gesture = false, scroll = false
-
-    /// `isForUs`: macOS names SkySteer as the receiver. `isOverUs` looks at the windows under the pointer.
-    mutating func take(_ type: CGEventType, _ event: CGEvent, isForUs: Bool, isOverUs: () -> Bool) -> Bool {
-        switch type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            gesture = isForUs || isOverUs()
-            return gesture
-        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return gesture
-        case .scrollWheel:
-            // A trackpad names the phase of its scroll, also while it runs on by itself. A wheel does not.
-            let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
-            let goesOn = phase != 0 ? phase != Self.began && phase != Self.mayBegin
-                : event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
-            if !goesOn { scroll = isForUs || isOverUs() }
-            return scroll
-        // Esc pauses wherever it is pressed.
-        case .keyDown: return isForUs && event.getIntegerValueField(.keyboardEventKeycode) != 53
-        default: return false
-        }
-    }
-
-    private static let began = Int64(CGScrollPhase.began.rawValue), mayBegin = Int64(CGScrollPhase.mayBegin.rawValue)
 }
 
 /// What the takeover monitor watches over. It calls `stop` with a `Rejection` raw value when the user takes over
@@ -87,8 +57,8 @@ public final class Takeover: @unchecked Sendable {
         private let session: any TakeoverTarget
         private let sink: EventSink
         private let setting: TalkKeySetting
-        /// Read and written on the tap thread only.
-        private var own = OwnInput()
+        /// The button went down on one of SkySteer's own windows. Read and written on the tap thread only.
+        private var ownGesture = false
         /// On the tap thread only, too.
         private var talkKey = TalkKeyDetector()
         private let lifecycle = NSLock()
@@ -162,9 +132,19 @@ public final class Takeover: @unchecked Sendable {
             session.talk(.cancelled)
         }
 
+        /// Using SkySteer itself is not taking over another app; its buttons say what they do to the task.
         private func isOwn(_ type: CGEventType, _ event: CGEvent) -> Bool {
-            own.take(type, event, isForUs: event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()),
-                     isOverUs: { Self.isOverOwnWindow(event.location) })
+            let isForUs = event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid())
+            switch type {
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                ownGesture = isForUs || Self.isOverOwnWindow(event.location)
+                return ownGesture
+            case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return ownGesture
+            case .scrollWheel: return isForUs
+            // Esc pauses wherever it is pressed.
+            case .keyDown: return isForUs && event.getIntegerValueField(.keyboardEventKeycode) != 53
+            default: return false
+            }
         }
 
         /// The capsule lives above the ordinary windows of other apps.
@@ -190,7 +170,9 @@ public final class Takeover: @unchecked Sendable {
             }
             guard event.getIntegerValueField(.eventSourceUserData) != sink.marker else { return }
             sink.observedInput(port)
-            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !isOwn(type, event) { session.stop(reason.rawValue) }
+            // Asked on every event: a press that pauses nothing still decides whether the drag after it is SkySteer's own.
+            let own = isOwn(type, event)
+            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !own { session.stop(reason.rawValue) }
             // After a takeover, so that dropping what was being said cannot let the task go on first.
             if let gesture = talkKey.use(setting.key) { session.talk(gesture) }
             if let gesture = talkKey.take(type, event, now: ProcessInfo.processInfo.systemUptime) { session.talk(gesture) }

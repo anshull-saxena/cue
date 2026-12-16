@@ -140,62 +140,6 @@ import SkySteerCore
         }
     }
 
-    func testAShortcutDuringATaskIsStillATakeover() async {
-        model.script = [["wait 3000", "click 100 60"]]
-        await startTask()
-        bridge.talk(.pressed)
-        await until { self.brain.gate.isSpeaking }
-        // As the monitor does it for Command-C: the key first takes over, then ends the hold.
-        bridge.stop(Rejection.takeoverKey.rawValue)
-        bridge.talk(.cancelled)
-        await until { !self.brain.isTaskOpen && self.desk.open == 0 }
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(events.all.last?.reason, .takeoverKey)
-        XCTAssertTrue(brain.canContinue)
-        XCTAssertEqual(model.calls, 1)
-    }
-
-    func testScrollingWhileTheKeyIsHeldLosesNothing() async {
-        model.script = [["wait 3000", "click 100 60"], ["wait 3000"]]
-        await startTask()
-        bridge.talk(.pressed)
-        bridge.stop(Rejection.takeoverScroll.rawValue)
-        await until { self.desk.open == 1 }
-        for _ in 0..<6 {
-            desk.feed()
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        bridge.stop(Rejection.takeoverScroll.rawValue)
-        bridge.talk(.released)
-        await until { self.desk.commits == 1 }
-        desk.final("a", "No, the folder")
-        await until { self.model.calls == 2 && self.events.kinds.filter { $0 == .command }.count == 2 }
-        XCTAssertFalse(events.kinds.contains(.stopped))
-        XCTAssertTrue(model.lastInput.contains("New words from the user: No, the folder"))
-        // With the key up it takes over as ever.
-        bridge.stop(Rejection.takeoverScroll.rawValue)
-        await until { self.events.all.last?.reason == .takeoverScroll }
-    }
-
-    func testClickingWhileTheKeyIsHeldStillTakesOver() async {
-        model.script = [["wait 3000", "click 100 60"]]
-        await startTask()
-        bridge.talk(.pressed)
-        bridge.stop(Rejection.takeoverClick.rawValue)
-        bridge.talk(.cancelled)
-        await until { self.events.all.last?.reason == .takeoverClick && self.desk.open == 0 }
-        XCTAssertTrue(brain.canContinue)
-    }
-
-    func testScrollingTakesOverWhileHandsFreeIsOnWhateverTheKeyDoes() async throws {
-        try await run.startVoice(apiKey: "k") { _ in }
-        model.script = [["wait 3000", "click 100 60"]]
-        await startTask()
-        bridge.talk(.pressed)
-        bridge.stop(Rejection.takeoverScroll.rawValue)
-        await until { self.events.all.last?.reason == .takeoverScroll }
-    }
-
     func testWhileHandsFreeIsOnTheKeyOpensNoSecondMicrophone() async throws {
         try await run.startVoice(apiKey: "k") { _ in }
         bridge.talk(.pressed)
@@ -439,14 +383,13 @@ import SkySteerCore
     }
 }
 
-/// An answer on the screen and the next instruction spoken: real app state, capsule, session, voice
-/// engine and brain. The panel is never shown.
+/// An answer on the screen and the next instruction spoken: real app state, session, voice engine and brain. No window
+/// is made; the desktop has the bubble in its list for as long as the answer is shown.
 @MainActor final class TalkAfterAnswerTests: XCTestCase {
-    /// The Mac as it is while the capsule is there: a tall one covers the app.
-    private final class CapsuleDesktop: LiveDesktop {
+    /// The bubble covers the app.
+    private final class BubbleDesktop: LiveDesktop {
         private let app = PlainDesktop()
-        var panel: FakePanel!, small: CGFloat = 0
-        private var isTall: Bool { panel.frame.height > small + 100 }
+        weak var model: AppModel?
         func target(at point: CGPoint) -> LiveTarget { app.target(at: point) }
         func focus() -> LiveTarget { app.focus() }
         func focusedElement() -> ElementRef? { app.focusedElement() }
@@ -454,18 +397,18 @@ import SkySteerCore
         func frontApp() -> (pid: Int32, bundleID: String?)? { app.frontApp() }
         func bundleID(pid: Int32) -> String? { app.bundleID(pid: pid) }
         func windows() -> [WindowStamp] {
-            let capsule = CGRect(x: 0, y: 0, width: 200, height: isTall ? 100 : 10)
-            return [WindowStamp(id: 9, pid: getpid(), bounds: capsule, isOwn: true, layer: 25)] + app.windows()
+            let bubble = WindowStamp(id: 9, pid: getpid(), bounds: CGRect(x: 0, y: 0, width: 200, height: 100), isOwn: true, layer: 25)
+            return (model?.hud.phase == .answered ? [bubble] : []) + app.windows()
         }
         var secureInput: Bool { false }
-        var ownsKeyboard: Bool { panel.hasKeyboard }
+        var ownsKeyboard: Bool { false }
         func text(of field: ElementRef) -> String? { nil }
         func apps() -> [String] { [] }
         func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws {}
     }
 
-    private let script = ScriptedModel(), events = EventList(), sink = ListSink(), desk = Desk(), desktop = CapsuleDesktop()
-    private var model: AppModel!, controller: HUDPanelController!, bridge: LiveBridge!, panel: FakePanel!
+    private let script = ScriptedModel(), events = EventList(), sink = ListSink(), desk = Desk(), desktop = BubbleDesktop()
+    private var model: AppModel!, bridge: LiveBridge!
 
     override func setUp() async throws {
         let backend = FakeBackend(grants: .executeAndTalk)
@@ -484,13 +427,7 @@ import SkySteerCore
         }
         model = await connectedModel(backend)
         await model.startExecute()
-        controller = HUDPanelController(model: model, connect: {}, makePanel: { [unowned self] in
-            panel = FakePanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
-            return panel
-        })
-        desktop.panel = panel
-        await drainMain()
-        desktop.small = panel.frame.height
+        desktop.model = model
     }
 
     override func tearDown() async throws {
@@ -509,7 +446,7 @@ import SkySteerCore
     private func showAnswer(then next: [[String]]) async {
         script.script = [["answer " + String(repeating: "Line\\n", count: 30)]] + next
         model.submitTask("Summarize this")
-        await until { self.model.hud.phase == .answered && self.panel.frame.height > self.desktop.small + 100 }
+        await until { self.model.hud.phase == .answered }
     }
 
     private func say() async {

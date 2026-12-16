@@ -43,4 +43,17 @@ final class AccessibilityTreeTests: XCTestCase {
         tree.expose(-1)
         XCTAssertEqual(calls(), [])
     }
+
+    func testOnlyAppsThatShipChromiumEmbeddedGetTheVoiceOverSwitch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cef-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cef = root.appendingPathComponent("Spotify.app"), electron = root.appendingPathComponent("Grok.app")
+        try FileManager.default.createDirectory(at: cef.appendingPathComponent("Contents/Frameworks/Chromium Embedded Framework.framework"),
+                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: electron.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
+                                                withIntermediateDirectories: true)
+        XCTAssertTrue(LiveAccessibility.isChromiumEmbedded(cef))
+        XCTAssertFalse(LiveAccessibility.isChromiumEmbedded(electron), "Electron already wakes for AXManualAccessibility")
+        XCTAssertFalse(LiveAccessibility.isChromiumEmbedded(root.appendingPathComponent("TextEdit.app")))
+    }
 }

@@ -93,7 +93,7 @@ The task, the microphone and the session end separately:
 
 | To do this | Use this |
 | --- | --- |
-| Take over | Press **Esc**, or type, click, drag or scroll in any app. Input stops at once and the task pauses with what it has done. Moving the mouse alone does not pause it. **Esc** also drops a sentence you are still saying; clicking around while you dictate does not. Scrolling while you hold the talk key does not pause it either. |
+| Take over | Press **Esc**. Input stops at once and the task pauses with what it has done. Clicking, dragging, scrolling, typing in another app and moving the mouse do not pause it. **Esc** also drops a sentence you are still saying. |
 | Go on after taking over | **Continue**. SkySteer looks at the screen as it is now and does not repeat what it already sent. |
 | Add to or correct a task | **Add to Task** pauses it while you type. Or hold **Right Command** and say it. |
 | Stop a task by button | **Stop**. The task is over, the microphone and session stay. |
@@ -102,7 +102,7 @@ The task, the microphone and the session end separately:
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, open **Model** and set [**Execute speed**](docs/setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
-Ask about what is on the screen, such as "Summarize this page", and the answer appears in the capsule, where it scrolls and has a **Copy** button. SkySteer takes notes as it scrolls through a long page and answers from them. The answer stays until the next task begins or the session ends.
+Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. SkySteer takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends. The capsule keeps the start of the answer, and **Show Answer** opens a closed bubble again.
 
 **Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the capsule says **No Action Taken**, **Sent · Not Verified**, **Question for You** or why the task failed. The final look only looks: it never sends input.
 

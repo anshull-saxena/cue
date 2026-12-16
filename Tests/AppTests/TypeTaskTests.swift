@@ -106,18 +106,6 @@ import SkySteerCore
         XCTAssertEqual(backend.runs[0].submits, ["Click File", "Click Edit"])
     }
 
-    func testAnAnswerNeverTakesTheKeyboard() async {
-        let model = await connectedModel(FakeBackend(grants: .execute))
-        await model.startExecute()
-        let controller = makeController(model)
-        model.receive(LabEvent(.answered, run: 1, note: "One"), generation: model.generation)
-        XCTAssertFalse(panel.allowsKey)
-        controller.typeTask()
-        controller.state.text = "Open Notes"
-        controller.submit()
-        XCTAssertFalse(panel.hasKeyboard || panel.allowsKey)
-    }
-
     func testClosingTheFieldKeepsTheDraftAndSendsNothing() async {
         let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)

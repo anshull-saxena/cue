@@ -75,7 +75,7 @@ final class HoldToTalk: @unchecked Sendable {
         case .pressed:
             guard let ticket else { return false }
             guard !isHandsFree, mayListen() else {
-                speech.release(ticket: ticket)
+                speech.heardNothing(ticket: ticket)
                 return false
             }
             log?.write("talk_pressed", at: time)
@@ -125,10 +125,10 @@ final class HeldSpeech: SpeechTarget, @unchecked Sendable {
     init(bridge: LiveBridge, log: LiveRunLog?) { (self.bridge, self.log) = (bridge, log) }
 
     var speechTicket: Int { bridge.speechTicket }
-    func hold() -> Int? { bridge.holdForKey() }
+    func hold() -> Int? { bridge.holdForSpeech(byKey: true) }
     /// The next sentence belongs to the hold its press has already taken.
     func prepare(_ ticket: Int) { lock.withLock { prepared = ticket } }
-    func releasePrepared() { if let ticket = takePrepared() { release(ticket: ticket) } }
+    func releasePrepared() { if let ticket = takePrepared() { heardNothing(ticket: ticket) } }
     private func takePrepared() -> Int? {
         lock.withLock {
             defer { prepared = nil }
@@ -138,7 +138,7 @@ final class HeldSpeech: SpeechTarget, @unchecked Sendable {
 
     func holdForSpeech() -> Int? { takePrepared() ?? hold() }
     func stop(_ reason: String, ticket: Int?) { bridge.stop(reason, ticket: ticket, byKey: true) }
-    func release(ticket: Int?) { bridge.release(ticket: ticket, byKey: true) }
+    func heardNothing(ticket: Int?) { bridge.heardNothing(ticket: ticket, byKey: true) }
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
         log?.write("talk_final")
         return bridge.submit(text, ticket: ticket, byKey: true)

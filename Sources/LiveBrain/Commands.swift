@@ -24,8 +24,8 @@ public enum LiveCommand: Equatable, Sendable {
     case note(String)
     /// Replaces every note, to make room.
     case rewriteNotes(String)
-    /// Ends the task with a reply shown to the user.
-    case answer(String)
+    /// Ends the task with a reply shown to the user, in a bubble next to the point it is about when there is one.
+    case answer(String, at: CGPoint?)
     case done
     case finish(Finish, String)
     case cancelCurrentTask
@@ -97,7 +97,11 @@ struct CommandSpec {
         .init(name: "notes_rewrite", help: "Replace all your notes with a shorter version of them, when they are nearly full.",
               params: [.init(name: "text", kind: .rest, help: "")]),
         .init(name: "answer", help: "End the task by showing the user your reply, such as a summary or the answer to a question, "
-              + "in their language. Last line of a reply.", params: [.init(name: "text", kind: .rest, help: "")]),
+              + "in their language, in a bubble on the screen. x y: a point on what the reply is about, such as the article, "
+              + "chart, message or setting, so the bubble appears next to it. Leave them out only when the reply is about "
+              + "nothing on the screen. Last line of a reply.", params: [
+            .init(name: "x", kind: .number, help: "", optional: true), .init(name: "y", kind: .number, help: "", optional: true),
+            .init(name: "text", kind: .rest, help: "")]),
         .init(name: "ask_user", help: "Ask the user one short question, in their language, when you cannot go on without the answer. "
               + "Last line of a reply.", params: [.init(name: "question", kind: .rest, help: "")]),
         .init(name: "done", help: "The image shows that the instruction is finished, or nothing needs doing.", params: []),
@@ -187,7 +191,8 @@ extension Step {
         case "ask_user": command = .askUser(try text("question"))
         case "note": command = .note(try text("text"))
         case "notes_rewrite": command = .rewriteNotes(try text("text"))
-        case "answer": command = .answer(try text("text"))
+        case "answer":
+            command = .answer(try text("text"), at: arguments["x"] == nil ? nil : CGPoint(x: try number("x"), y: try number("y")))
         case "done": command = .done
         case "finish": command = .finish(try word("status"), arguments["remark"] as? String ?? "")
         case "cancel_current_task": command = .cancelCurrentTask
@@ -205,7 +210,16 @@ extension Step {
         }
         let rest = line.dropFirst(name.count + 1)
         var arguments: [String: Any] = [:]
-        if let param = spec.params.first, case .rest = param.kind {
+        if name == "answer" {
+            // A point is optional, so the reply may start right away, even with a number.
+            let parts = rest.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            let clean = { (text: Substring) in Self.unescape(text.trimmingCharacters(in: .whitespaces)[...]) }
+            if parts.count == 3, let x = Double(parts[0]), let y = Double(parts[1]) {
+                arguments = ["x": x, "y": y, "text": clean(parts[2])]
+            } else {
+                arguments["text"] = clean(rest)
+            }
+        } else if let param = spec.params.first, case .rest = param.kind {
             // Typed text keeps its spaces; the rest may hold line breaks but not surrounding space.
             arguments[param.name] = name == "type" ? Self.unescape(rest)
                 : Self.multiline.contains(name) ? Self.unescape(rest.trimmingCharacters(in: .whitespaces)[...])
@@ -244,7 +258,7 @@ extension Step {
         return knownName(in: line) == nil || listMarker.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
     }
 
-    private static let multiline: Set<String> = ["note", "notes_rewrite", "answer"]
+    private static let multiline: Set<String> = ["note", "notes_rewrite"]
 
     private static let listMarker = try! NSRegularExpression(pattern: #"^(?:[-*\u2022]|\d{1,2}[.)])\s+"#)
     private static let pointerVerb = try! NSRegularExpression(pattern: #"^(?:click|drag|scroll|wait|move|hold|release|inspect)\b"#)
@@ -350,7 +364,7 @@ public enum LivePrompt {
     your notes come with every request, and the image you see now will not. For a summary or a question about \
     something longer than the screen, read it one screen at a time from the top: note what matters on each screen and \
     where you are, then move on by one screen with key pagedown, which skips nothing. Go back only for a part you know \
-    you missed. End with answer once the end is reached. When notes are nearly full you are told so: rewrite them \
+    you missed. Once the end is reached, end with answer and a point on the text you read. When notes are nearly full you are told so: rewrite them \
     shorter with notes_rewrite.
     If a command is reported as not done because the screen changed, look at the new image before trying again.
     Commands:

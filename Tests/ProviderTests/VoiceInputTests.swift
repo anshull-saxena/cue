@@ -322,7 +322,7 @@ final class VoiceInputTests: XCTestCase {
         await voice.cancelSpeaking()
         speak()
         try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(target.calls, [.hold, .release(ticket: 2)])
+        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
         XCTAssertEqual(socket.sentTypes, ["session.update"])
         XCTAssertEqual(statuses.all, [.listening], "never shown as listening to speech, nor as unheard")
         XCTAssertEqual(audio.stops, 1)
@@ -336,7 +336,7 @@ final class VoiceInputTests: XCTestCase {
         try await hold(voice)
         await voice.cancelSpeaking()
         await waitUntil { self.socket.sentTypes.last == self.clear }
-        XCTAssertEqual(target.calls, [.hold, .release(ticket: 2)])
+        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
         try await hold(voice)
         socket.push(Server.delta("dropped", "Copy"))
         await waitUntil { self.events.all.contains(.partial("Copy")) }
@@ -361,7 +361,7 @@ final class VoiceInputTests: XCTestCase {
         socket.push(Server.committed("p1"))
         socket.push(Server.completed("p1", "Open Notes."))
         await waitUntil { self.target.calls.count == 4 }
-        XCTAssertEqual(target.calls, [.hold, .hold, .submit("Open Notes.", stillSpeaking: false, ticket: 2), .release(ticket: 3)])
+        XCTAssertEqual(target.calls, [.hold, .hold, .submit("Open Notes.", stillSpeaking: false, ticket: 2), .nothing(ticket: 3)])
         await voice.abort()
     }
 
@@ -372,7 +372,7 @@ final class VoiceInputTests: XCTestCase {
         await letGo(voice)
         socket.push(Server.completed("p1", ""))
         await waitUntil { self.statuses.all.last == .listening }
-        XCTAssertEqual(target.calls, [.hold, .release(ticket: 2)])
+        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
         XCTAssertEqual(statuses.all, [.speaking, .transcribing, .unheard, .listening])
         await voice.abort()
     }
@@ -398,7 +398,7 @@ final class VoiceInputTests: XCTestCase {
             XCTAssertTrue(sockets[0].closed)
             XCTAssertEqual(opened.all.count, 2)
             XCTAssertFalse(statuses.all.contains(.failed))
-            XCTAssertEqual(target.calls, [.hold, .release(ticket: 2), .hold])
+            XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2), .hold])
             sockets[1].drop()
             await waitUntil { statuses.all.last == .failed }
             XCTAssertEqual(target.calls.last, .stop, "while the key is down words may be lost")
@@ -446,7 +446,7 @@ final class VoiceInputTests: XCTestCase {
         socket.push(Server.error("input_audio_buffer_commit_empty"))
         socket.push(Server.completed("p1", "Open Notes."))
         await waitUntil { self.target.calls.count == 4 }
-        XCTAssertEqual(target.calls, [.hold, .hold, .submit("Open Notes.", stillSpeaking: false, ticket: 2), .release(ticket: 3)])
+        XCTAssertEqual(target.calls, [.hold, .hold, .submit("Open Notes.", stillSpeaking: false, ticket: 2), .nothing(ticket: 3)])
         await voice.abort()
     }
 
@@ -520,7 +520,7 @@ final class VoiceInputTests: XCTestCase {
             try await voice.start(continuous: false)
             XCTFail("expected an error")
         } catch {}
-        XCTAssertEqual(target.calls, [.hold, .release(ticket: 2)])
+        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
         XCTAssertTrue(socket.closed)
     }
 
@@ -565,8 +565,8 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
-    func testAFailedOrMissingFinalStopsWhatWasHeld() async throws {
-        for ending in ["failed", "missing", "dropped"] {
+    func testLostWordsStopWhatWasHeld() async throws {
+        for ending in ["empty", "failed", "missing", "dropped"] {
             resetFakes()
             let voice = makeVoice()
             try await voice.start(continuous: true)
@@ -575,6 +575,7 @@ final class VoiceInputTests: XCTestCase {
             socket.push(Server.delta("i1", "Open the report"))
             await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
             switch ending {
+            case "empty": socket.push(Server.completed("i1", ""))
             case "failed": socket.push(Server.failed("i1"))
             case "missing": clock.advance(6); await tick(voice)
             default: socket.drop()
@@ -585,7 +586,7 @@ final class VoiceInputTests: XCTestCase {
         }
     }
 
-    func testAnEmptyFinalReleasesWhatWasHeldWithoutStoppingIt() async throws {
+    func testSoundWithoutAnyWordsLetsGoInsteadOfStopping() async throws {
         let voice = makeVoice()
         try await voice.start(continuous: true)
         socket.push(Server.updated)
@@ -594,7 +595,8 @@ final class VoiceInputTests: XCTestCase {
         let held = target.speechTicket
         socket.push(Server.completed("i1", " "))
         await waitUntil { self.target.calls.count == 2 }
-        XCTAssertEqual(target.calls, [.hold, .release(ticket: held)])
+        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: held)])
+        XCTAssertEqual(submits, [])
         await voice.abort()
     }
 

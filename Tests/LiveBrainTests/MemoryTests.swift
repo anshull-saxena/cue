@@ -84,9 +84,32 @@ import SkySteerCore
 
     func testNotesAndAnswersKeepLineBreaks() throws {
         XCTAssertEqual(try Step(line: "note  §1: a\\nb  ").command, .note("§1: a\nb"))
-        XCTAssertEqual(try Step(line: "answer Summary:\\n- one").command, .answer("Summary:\n- one"))
+        XCTAssertEqual(try Step(line: "answer Summary:\\n- one").command, .answer("Summary:\n- one", at: nil))
         XCTAssertEqual(try Step(line: "notes_rewrite all of it").command, .rewriteNotes("all of it"))
         XCTAssertThrowsError(try Step(line: "note"))
+    }
+
+    func testAnAnswerMayPointAtWhatItIsAbout() throws {
+        XCTAssertEqual(try Step(line: "answer 640 400 The page covers alpha.").command,
+                       .answer("The page covers alpha.", at: CGPoint(x: 640, y: 400)))
+        XCTAssertEqual(try Step(line: "answer 3 apples cost $2").command, .answer("3 apples cost $2", at: nil))
+        XCTAssertEqual(try Step(line: "answer Summary").command, .answer("Summary", at: nil))
+    }
+
+    func testTheAnswerPointGoesToTheScreenAndNumbersOutsideItStayText() async {
+        let events = Collector()
+        let (brain, _) = brain(lines: [["answer 100 60 About this chart."], ["answer 2024 2025 were record years."]],
+                               frames: FakeFrames(makeFrame(id: 1)), events: events)
+        brain.submit("What does this chart show?")
+        _ = await waitUntil { self.answered(events) != nil }
+        let first = events.events.last { $0.kind == .answered }
+        XCTAssertEqual(first?.note, "About this chart.")
+        XCTAssertEqual(first?.point, CGPoint(x: 100, y: 60), "Image pixels become display points")
+        brain.submit("Which years were records?")
+        _ = await waitUntil { events.events.filter { $0.kind == .answered }.count == 2 }
+        let second = events.events.last { $0.kind == .answered }
+        XCTAssertEqual(second?.note, "2024 2025 were record years.")
+        XCTAssertNil(second?.point)
     }
 
     // MARK: The loop

@@ -206,7 +206,7 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
         case hold
         case submit(String, stillSpeaking: Bool, ticket: Int?)
         case stop
-        case release(ticket: Int?)
+        case nothing(ticket: Int?)
     }
 
     private let lock = NSLock()
@@ -239,11 +239,11 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
         callsStorage.append(.stop)
     }
 
-    func release(ticket empty: Int?) {
+    func heardNothing(ticket empty: Int?) {
         lock.lock()
         defer { lock.unlock() }
         ticket += 1
-        callsStorage.append(.release(ticket: empty))
+        callsStorage.append(.nothing(ticket: empty))
     }
 }
 

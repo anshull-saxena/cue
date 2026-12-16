@@ -105,7 +105,8 @@ import SkySteerCore
         XCTAssertTrue(brain.canContinue)
     }
 
-    func testNoiseHoldsTheRunningTaskButDoesNotPauseIt() async {
+    /// Music, a cough or typing near the microphone: loud enough to hold the task, no words in it.
+    func testSoundWithoutWordsLetsTheTaskGoOn() async {
         model.script = [["wait 400", "click 100 60"], ["click 20 20"], ["done"]]
         brain.submit("Open the report")
         await until { self.events.kinds.contains(.command) }

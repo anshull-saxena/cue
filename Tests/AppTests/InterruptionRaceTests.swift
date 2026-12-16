@@ -199,7 +199,7 @@ import SkySteerCore
         brain.submit("Export it")
         await until { self.events.kinds.filter { $0 == .command }.count == 2 }
         let noise = try XCTUnwrap(bridge.holdForSpeech())
-        bridge.release(ticket: noise)
+        bridge.heardNothing(ticket: noise)
         // Both at once, so the brain never saw a moment of silence in between.
         deliver()
         await until { self.events.kinds.contains(.finished) && !self.brain.isTaskOpen }
@@ -222,7 +222,7 @@ import SkySteerCore
             if old == "stream" { await until { self.model.calls == 1 } } else { await until { self.events.kinds.contains(.command) } }
             await pause()
             let tap = try XCTUnwrap(bridge.holdForSpeech())
-            bridge.release(ticket: tap)
+            bridge.heardNothing(ticket: tap)
             deliver()
             await until { self.events.kinds.contains(.finished) }
             XCTAssertEqual(sink.actions, [.click(CGPoint(x: 40, y: 20), count: 1)], old)
@@ -238,7 +238,7 @@ import SkySteerCore
             model.script = [["click 20 20"], ["done"]]
             let first = typed ? brain.holdForTyping() : try XCTUnwrap(bridge.holdForSpeech())
             let noise = try XCTUnwrap(bridge.holdForSpeech())
-            bridge.release(ticket: noise)
+            bridge.heardNothing(ticket: noise)
             deliver()
             if typed { brain.hearEarlier(text: "Open the report", ticket: first, sent: Sent(at: nowMs(), waitMs: 1, focusReady: true)) } else {
                 XCTAssertTrue(bridge.submit("Open the report", stillSpeaking: false, ticket: first))
@@ -259,7 +259,7 @@ import SkySteerCore
             await until { self.events.kinds.contains(.command) }
             let first = typed ? brain.holdForTyping() : try XCTUnwrap(bridge.holdForSpeech())
             let noise = try XCTUnwrap(bridge.holdForSpeech())
-            bridge.release(ticket: noise)
+            bridge.heardNothing(ticket: noise)
             deliver()
             // The old task goes on and holds the mouse button down.
             await until { self.events.kinds.filter { $0 == .command }.count == 3 }
@@ -284,7 +284,7 @@ import SkySteerCore
     func testSpeechWithoutWordsChangesNothingWhileIdleOrPaused() async throws {
         let idle = try XCTUnwrap(bridge.holdForSpeech())
         deliver()
-        bridge.release(ticket: idle)
+        bridge.heardNothing(ticket: idle)
         deliver()
         XCTAssertTrue(events.all.isEmpty)
         XCTAssertFalse(brain.isTaskOpen || brain.isAwaitingSpeech || brain.canContinue)
@@ -292,7 +292,7 @@ import SkySteerCore
         let paused = try await pausedWhileSpeaking()
         deliver()
         let before = events.all.count
-        bridge.release(ticket: paused)
+        bridge.heardNothing(ticket: paused)
         deliver()
         await pause()
         XCTAssertEqual(events.all.count, before)
@@ -309,9 +309,9 @@ import SkySteerCore
                 brain.submit("Export it")
                 await until { self.events.kinds.contains(.command) }
                 let noise = try XCTUnwrap(bridge.holdForSpeech())
-                if after { bridge.release(ticket: noise) }
+                if after { bridge.heardNothing(ticket: noise) }
                 bridge.stop(reason.rawValue)
-                if !after { bridge.release(ticket: noise) }
+                if !after { bridge.heardNothing(ticket: noise) }
                 deliver()
                 await until { !self.brain.isTaskOpen }
                 XCTAssertEqual(events.all.last?.reason, reason, "after: \(after)")
@@ -326,7 +326,7 @@ import SkySteerCore
         model.script = [["click 20 20"], ["done"]]
         let first = try XCTUnwrap(bridge.holdForSpeech()), noise = try XCTUnwrap(bridge.holdForSpeech())
         XCTAssertTrue(bridge.submit("Open the report", stillSpeaking: true, ticket: first))
-        bridge.release(ticket: noise)
+        bridge.heardNothing(ticket: noise)
         deliver()
         XCTAssertTrue(brain.gate.isWorking, "a click takes over from here on")
         await until { self.events.kinds.contains(.finished) }
@@ -366,7 +366,7 @@ import SkySteerCore
     func testNothingSaidBeforeContinueReachesTheContinuedTask() async throws {
         let late: [(String, (LiveBridge, Int) -> Void)] = [
             ("final", { XCTAssertFalse($0.submit("Delete it", stillSpeaking: false, ticket: $1)) }),
-            ("empty", { $0.release(ticket: $1) }),
+            ("empty", { $0.heardNothing(ticket: $1) }),
             ("failed", { $0.stop("Voice input failed.", ticket: $1) }),
         ]
         for (name, arrive) in late {
@@ -430,7 +430,7 @@ import SkySteerCore
                     for ticket in open {
                         switch late {
                         case "final": XCTAssertFalse(bridge.submit("Delete the lot", stillSpeaking: false, ticket: ticket), name)
-                        case "empty": bridge.release(ticket: ticket)
+                        case "empty": bridge.heardNothing(ticket: ticket)
                         case "failed": bridge.stop("Voice input failed.", ticket: ticket)
                         default: break
                         }

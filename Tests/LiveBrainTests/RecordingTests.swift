@@ -170,7 +170,7 @@ import XCTest
             case 5:
                 line("ask_user secret-question-text?")
             default:
-                line("answer secret-answer-line1\\nsecret-answer-line2")
+                line("answer 20 30 secret-answer-line1\\nsecret-answer-line2")
             }
             log?.write("response_done")
         }, recorder: recorder)
@@ -281,6 +281,8 @@ import XCTest
 
         let answerCmd = try XCTUnwrap(commands.first { $0["name"] as? String == "answer" })
         XCTAssertEqual((answerCmd["args"] as? [String: Any])?["text"] as? String, "secret-answer-line1\nsecret-answer-line2")
+        XCTAssertEqual((answerCmd["args"] as? [String: Any])?["x"] as? Double, 20)
+        XCTAssertEqual((answerCmd["args"] as? [String: Any])?["y"] as? Double, 30)
         XCTAssertEqual(answerCmd["result"] as? String, "answered")
 
         // Task 2 voice start, Task 3 user answer linking back to ask_user question, and task_ended outcomes.

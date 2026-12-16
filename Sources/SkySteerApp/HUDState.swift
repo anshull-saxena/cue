@@ -20,6 +20,8 @@ struct HUDState: Equatable {
 
     private(set) var phase: Phase = .ready
     private(set) var detail: String?
+    /// Where the answer in `detail` points, in global display points. Only while `phase` is `answered`.
+    private(set) var anchor: CGPoint?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
 
@@ -96,6 +98,7 @@ struct HUDState: Equatable {
             set(.asking, event.note)
         case .answered:
             set(.answered, event.note)
+            anchor = event.point
         case .failed:
             // The note of a failed request names its kind, such as a refused key. It is fixed text, never the server's.
             let kind = event.reason == .modelFailed || event.reason == .stuck ? event.note : nil
@@ -127,6 +130,7 @@ struct HUDState: Equatable {
     private mutating func set(_ phase: Phase, _ detail: String? = nil) {
         self.phase = phase
         self.detail = detail
+        anchor = nil
     }
 }
 

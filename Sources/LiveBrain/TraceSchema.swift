@@ -6,7 +6,7 @@ import SkySteerCore
 enum TraceSchema {
     static let events: Set<String> = [
         "task_started", "words_used", "task_ended", "task_stopped", "send_dropped", "done_without_action",
-        "text_submitted", "partial_submitted", "speech_hold", "speech_empty", "prime_done",
+        "text_submitted", "partial_submitted", "speech_hold", "prime_done",
         "request_sent", "first_output", "response_done", "request_failed", "stream_cancelled",
         "request_accepted", "request_uploaded", "request_retried", "transport_fallback", "socket_opened", "socket_closed",
         "command_ready", "command_executed", "command_refused", "line_rejected", "no_command",
@@ -19,6 +19,8 @@ enum TraceSchema {
         "talk_pressed", "talk_released", "talk_cancelled", "talk_final",
         // Which build ran, in `build`.
         "session_started",
+        // Sound without words held a task, which then went on.
+        "speech_released",
     ]
 
     /// Moments on the monotonic clock. An export gives them relative to the start of the task.

@@ -299,16 +299,15 @@ public struct Sent: Sendable {
         running?.cancel()
     }
 
-    /// What was said had no words in it. An open task goes on with a new request from a new picture; what speech has
-    /// voided stays void. Without one nothing happens, and a paused task stays paused. The caller has already advanced
-    /// the gate and passes that ticket.
-    public func releaseSpeech(ticket: Int) {
+    /// Sound without words held the task, and the gate has let go of it with `ticket`. The task goes on from a new picture
+    /// and from what it has really done, as after new words; whatever was cancelled for the sound is not sent again.
+    /// Without an open task nothing happens, and a paused task stays paused.
+    public func resumeAfterNoise(ticket: Int) {
         guard gate.isCurrent(ticket) else { return }
         speaking = false
-        let isGoing = taskOpen && !stopRequested
-        (isGoing ? taskLog : log)?.write("speech_empty")
         // Also words of an earlier sentence that still wait here are open to takeover from now on.
-        guard isGoing, gate.goOn(ticket, with: heardAt) else { return }
+        guard taskOpen, !stopRequested, gate.goOn(ticket, with: heardAt) else { return }
+        taskLog?.write("speech_released")
         // A short press can be over before the main thread hears that it began.
         replan("speech")
         running?.cancel()
@@ -523,15 +522,15 @@ public struct Sent: Sendable {
     }
 
     /// How a reply ended the task.
-    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String), answered(String) }
+    private enum Ending { case done(String?), unverified(String), stuck(String), asked(String), answered(String, CGPoint?) }
 
     private func conclude(_ ending: Ending) {
         func quoted(_ text: String?) -> String { text.flatMap { $0.isEmpty ? nil : " The model replied: “\($0)”" } ?? "" }
         switch ending {
-        case .answered(let text):
+        case .answered(let text, let point):
             interrupted = nil
-            taskLog?.write("answer_given", ["text_length": text.count, "notes_length": ledger.notesLength])
-            end(run, LabEvent(.answered, run: run, note: text))
+            taskLog?.write("answer_given", ["text_length": text.count, "notes_length": ledger.notesLength, "confirmed": point != nil])
+            end(run, LabEvent(.answered, run: run, note: text, point: point))
         case .asked(let question):
             askedQuestion = question
             keep("You asked the user: " + question)
@@ -768,8 +767,12 @@ public struct Sent: Sendable {
                 case .finish(.stuck, let why):
                     ending = .stuck(short(why))
                     recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "stuck"])
-                case .answer(let text):
-                    ending = .answered(short(text, 2000))
+                case .answer(let text, let at):
+                    // Two numbers outside the picture were the start of the reply, not a point: the bubble goes beside
+                    // the capsule and keeps them.
+                    let point = at.flatMap { frame.geometry.point($0.x, $0.y) }
+                    let reply = at != nil && point == nil ? "\(Self.number(at!.x)) \(Self.number(at!.y)) \(text)" : text
+                    ending = .answered(short(reply, 2000), point)
                     recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": "answered"])
                 default:
                     let remark = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { short(String($0)) }
@@ -898,6 +901,10 @@ public struct Sent: Sendable {
         // Speech has voided this request, so its end is no failure of the task.
         if let lost, ending == nil, !isCancelled, !speaking, self.run == run { throw lost }
         return (ending, isCancelled, pacing)
+    }
+
+    private static func number(_ value: Double) -> String {
+        value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
 
     private func readerEnded(_ turn: Int) { if turn == turnCount { streaming = false } }
