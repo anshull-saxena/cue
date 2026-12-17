@@ -16,6 +16,27 @@ import SkySteerCore
         })
     }
 
+    /// Steps aside for the model's pointer, stays put while the user types into it, and starts the next session at the top.
+    func testCapsuleMovesAsideUntilTheSessionEnds() async {
+        let backend = FakeBackend(grants: .execute)
+        let model = await connectedModel(backend)
+        await model.startExecute()
+        let controller = makeController(model)
+        XCTAssertTrue(model.capsule === controller)
+        let top = panel.frame
+        controller.moveAside()
+        XCTAssertTrue(controller.atBottom)
+        XCTAssertLessThan(panel.frame.minY, top.minY)
+        controller.moveAside()
+        XCTAssertEqual(panel.frame.minY, top.minY)
+        controller.moveAside()
+        controller.typeTask()
+        XCTAssertNil(controller.windowID, "the user is typing into it")
+        model.endSession()
+        XCTAssertFalse(controller.atBottom)
+        XCTAssertEqual(panel.frame.minY, top.minY)
+    }
+
     func testOpensConnectWithoutASession() {
         let backend = FakeBackend()
         let controller = makeController(AppModel(backend: backend))

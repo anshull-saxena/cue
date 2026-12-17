@@ -3,8 +3,8 @@ import Combine
 import LiveBrain
 import SwiftUI
 
-/// Places the floating pill and its lower bubble: pinned to the top of the visible area, centered,
-/// never off screen and never 0 x 0.
+/// Places the floating pill and its lower bubble: pinned to the top of the visible area, or to the bottom after it moved
+/// out of the model's way, centered, never off screen and never 0 x 0.
 enum HUDLayout {
     static let maxWidth: CGFloat = 380
     static let composerWidth: CGFloat = 340
@@ -14,13 +14,14 @@ enum HUDLayout {
     /// Transparent room around the pill and bubble so independent drop shadows are never clipped.
     static let shadowInsets = EdgeInsets(top: 4, leading: 18, bottom: 20, trailing: 18)
 
-    static func frame(for content: CGSize, in visible: CGRect) -> CGRect {
+    static func frame(for content: CGSize, in visible: CGRect, atBottom: Bool = false) -> CGRect {
         let maxWidth = max(minSize.width, visible.width - 2 * margin)
         let maxHeight = max(minSize.height, visible.height - 2 * margin)
         let width = min(max(content.width.isFinite ? content.width : 0, minSize.width), maxWidth)
         let height = min(max(content.height.isFinite ? content.height : 0, minSize.height), maxHeight)
         let x = min(max(visible.midX - width / 2, visible.minX + margin), visible.maxX - margin - width)
-        return CGRect(x: x.rounded(), y: (visible.maxY - margin - height).rounded(), width: width, height: height)
+        let y = atBottom ? visible.minY + margin : visible.maxY - margin - height
+        return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
     }
 
     static func maxContentHeight(in visible: CGRect) -> CGFloat {
@@ -72,6 +73,8 @@ class HUDPanel: NSPanel {
     private var bubble: AnswerBubbleController?
     private var doneDismissTask: Task<Void, Never>?
     private var lastDoneRun: Int?
+    /// The capsule moved to the bottom because the model's pointer needed what was under it at the top.
+    private(set) var atBottom = false
 
     init(model: AppModel, connect: @escaping () -> Void,
          doneDisplayDuration: TimeInterval = HUDPanelController.defaultDoneDisplayDuration,
@@ -96,10 +99,10 @@ class HUDPanel: NSPanel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.setAccessibilityLabel("Open Voice Cursor status")
         panel.delegate = self
-        panel.place = { size in
+        panel.place = { [weak self] size in
             let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
                 ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-            return HUDLayout.frame(for: size, in: visible)
+            return HUDLayout.frame(for: size, in: visible, atBottom: self?.atBottom ?? false)
         }
         let host = NSHostingController(rootView: HUDView(model: model, hud: state, type: { [weak self] in self?.typeTask() },
                                                          submit: { [weak self] in self?.submit() },
@@ -119,8 +122,13 @@ class HUDPanel: NSPanel {
         // Words typed for one session are never left for the next, which may use another key. Runs at once, not
         // on the next turn of the main loop, so nothing can be sent in between.
         model.$mode.dropFirst().filter { $0 != .live }
-            .sink { [weak self] _ in self?.discardTyping() }
+            .sink { [weak self] _ in
+                self?.discardTyping()
+                // A new session starts at the top again.
+                self?.place(atBottom: false)
+            }
             .store(in: &watches)
+        model.capsule = self
         model.$hud.combineLatest(model.$mode).receive(on: RunLoop.main)
             .sink { [weak self] hud, mode in self?.scheduleDoneDismiss(hud: hud, isLive: mode == .live) }
             .store(in: &watches)
@@ -182,6 +190,12 @@ class HUDPanel: NSPanel {
         guard panel.isKeyWindow else { return }
         panel.orderOut(nil)
         panel.orderFrontRegardless()
+    }
+
+    private func place(atBottom: Bool) {
+        guard self.atBottom != atBottom else { return }
+        self.atBottom = atBottom
+        panel.setFrame(panel.frame, display: true)
     }
 
     private func setVisible(_ visible: Bool) {
@@ -523,4 +537,11 @@ struct HUDView: View {
             hud.hoveredControl = nil
         }
     }
+}
+
+extension HUDPanelController: LiveCapsule {
+    /// Nil while the user is typing a task into it: it stays where they are working.
+    var windowID: Int? { panel.isVisible && !state.typing ? panel.windowNumber : nil }
+
+    func moveAside() { place(atBottom: !atBottom) }
 }
