@@ -51,7 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The status bubble appears only when there is something to say. **Done** goes away by itself after 2 seconds. Advice about moving the mouse shows only when SkySteer has not seen any input.
 - The capsule stays after **End Session** and says **SkySteer Is Off**, with **Start Now** to go on, or **Open Settings** when something is missing. It also takes over when the setup window is closed or behind other windows.
 - **Talk Key** in setup: press or click one of six modifier keys. The keycap lights up when the key reaches SkySteer.
-- SkySteer has an app icon, so it can be told apart in Finder, Spotlight and Launchpad. Opening it again while it runs brings back setup, or during a session opens the task field when no task is running and hands-free is off.
+- SkySteer has an app icon, Viki the cloud, which also greets you in setup, so it can be told apart in Finder, Spotlight and Launchpad. Opening it again while it runs brings back setup, or during a session opens the task field when no task is running and hands-free is off.
 - Takeover pauses only on `Esc`. Mouse movement, clicks, drags, scrolls and other key presses leave the task running. The listener must see one user input event before the first task.
 - SkySteer clicks and types also where Accessibility cannot read the target or the focused field, instead of refusing. A password field in such an app is not recognized unless secure input is on.
 - A spoken sentence is planned on only once it is complete.

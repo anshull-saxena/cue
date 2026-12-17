@@ -1,8 +1,11 @@
+import AppKit
 import SwiftUI
 
 /// Visual mood for the Viki cloud character on the floating pill.
 enum VikiMood: Equatable {
     case starting
+    /// Smiling, with nothing going on: setup and the app icon.
+    case resting
     case listening
     case thinking
     case speaking
@@ -13,13 +16,15 @@ enum VikiMood: Equatable {
 struct VikiCloudView: View {
     let mood: VikiMood
     var size: CGFloat = 24
+    /// False holds it still, as in the app icon drawn from it.
+    var tilts = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
             if mood == .starting {
                 startingDisc
-            } else if reduceMotion {
+            } else if reduceMotion || !tilts {
                 cloudCanvas
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
@@ -59,14 +64,14 @@ struct VikiCloudView: View {
                 drawListeningArcs(in: &context)
             case .speaking:
                 drawSpeakingRays(in: &context)
-            case .thinking, .starting:
+            case .resting, .thinking, .starting:
                 break
             }
 
             drawCloudBody(in: &context)
 
             switch mood {
-            case .listening:
+            case .resting, .listening:
                 drawListeningFace(in: &context)
             case .thinking:
                 drawThinkingFace(in: &context)
@@ -78,7 +83,8 @@ struct VikiCloudView: View {
         }
     }
 
-    private func drawCloudBody(in context: inout GraphicsContext) {
+    /// The cloud's outline, in the 176-point square the faces are drawn in.
+    static let outline: Path = {
         var body = Path()
         body.move(to: CGPoint(x: 88, y: 24.2))
         body.addCurve(to: CGPoint(x: 126.5, y: 36.3), control1: CGPoint(x: 100.1, y: 13.2), control2: CGPoint(x: 121, y: 20.9))
@@ -91,7 +97,11 @@ struct VikiCloudView: View {
         body.addCurve(to: CGPoint(x: 44, y: 41.8), control1: CGPoint(x: 9.9, y: 59.4), control2: CGPoint(x: 23.1, y: 39.6))
         body.addCurve(to: CGPoint(x: 88, y: 24.2), control1: CGPoint(x: 51.7, y: 22), control2: CGPoint(x: 70.4, y: 16.5))
         body.closeSubpath()
+        return body
+    }()
 
+    private func drawCloudBody(in context: inout GraphicsContext) {
+        let body = Self.outline
         let gradient = Gradient(stops: [
             .init(color: Color(red: 76 / 255, green: 157 / 255, blue: 244 / 255), location: 0),
             .init(color: Color(red: 92 / 255, green: 182 / 255, blue: 245 / 255), location: 0.52),
@@ -179,5 +189,33 @@ struct VikiCloudView: View {
             Path(ellipseIn: CGRect(x: 80.85, y: 111.1, width: 12.1, height: 6.6)),
             with: .color(Color(red: 121 / 255, green: 200 / 255, blue: 244 / 255))
         )
+    }
+}
+
+extension VikiCloudView {
+    /// Viki for the menu bar: the cloud with its face cut out, as a template so macOS tints it for the bar.
+    static func menuBarImage(side: CGFloat = 18) -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let scale = rect.width / 176
+            context.scaleBy(x: scale, y: scale)
+            context.addPath(outline.cgPath)
+            context.setFillColor(NSColor.black.cgColor)
+            context.fillPath()
+            // Eyes and smile, a little bolder than the colour face so they still read at menu bar size.
+            context.setBlendMode(.clear)
+            let r: CGFloat = 11
+            context.fillEllipse(in: CGRect(x: 63.8 - r, y: 85.8 - r, width: 2 * r, height: 2 * r))
+            context.fillEllipse(in: CGRect(x: 108.9 - r, y: 85.8 - r, width: 2 * r, height: 2 * r))
+            context.move(to: CGPoint(x: 70, y: 108))
+            context.addCurve(to: CGPoint(x: 106, y: 108), control1: CGPoint(x: 80, y: 118), control2: CGPoint(x: 96, y: 118))
+            context.setLineWidth(9)
+            context.setLineCap(.round)
+            context.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "SkySteer"
+        return image
     }
 }

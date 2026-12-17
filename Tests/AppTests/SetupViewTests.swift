@@ -61,6 +61,18 @@ import XCTest
         }
     }
 
+    /// The menu bar shows Viki as a template, so macOS tints it to match a light or dark bar.
+    func testTheMenuBarIconIsVikiAsATemplate() throws {
+        let image = VikiCloudView.menuBarImage()
+        XCTAssertTrue(image.isTemplate)
+        XCTAssertEqual(image.size, NSSize(width: 18, height: 18))
+        for dark in [false, true] {
+            let bar = Image(nsImage: image).renderingMode(.template).foregroundStyle(.primary)
+                .frame(width: 30, height: 24).scaleEffect(4).frame(width: 120, height: 96)
+            try render(bar, dark: dark, name: "menu-bar-\(dark ? "dark" : "light")")
+        }
+    }
+
     func testDrawsTheChoiceOfTalkKeys() async throws {
         let model = AppModel(backend: FakeBackend())
         model.talkKey = .rightOption

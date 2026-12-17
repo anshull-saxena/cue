@@ -45,7 +45,7 @@ struct ConnectView: View {
 
     private var header: some View {
         HStack(spacing: Theme.large) {
-            Orb(size: 36)
+            VikiCloudView(mood: .resting, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text("SkySteer").font(Theme.title).accessibilityAddTraits(.isHeader)
                 Text("Say it. SkySteer does it on your Mac.").font(Theme.body).foregroundStyle(Theme.textSecondary)

@@ -24,9 +24,6 @@ enum Theme {
     static let secondary = color(0xF3F3F3, 0x2E2E2E)
     static let secondaryHover = color(0xE7E7E7, 0x393939)
 
-    /// The sky of the orb, from night to day.
-    static let sky = [color(0x1C2A36, 0x1C2A36), color(0x007AFF, 0x0A84FF), color(0x92C8D6, 0x92C8D6)]
-
     static let small: CGFloat = 4, medium: CGFloat = 8, large: CGFloat = 12, wide: CGFloat = 16, edge: CGFloat = 20
     static let keyRadius: CGFloat = 6, cardRadius: CGFloat = 12, panelRadius: CGFloat = 16
 
@@ -146,50 +143,6 @@ struct Keycap: View {
             .background(isDown ? Theme.accent : Theme.fill, in: RoundedRectangle(cornerRadius: Theme.keyRadius))
             .overlay(RoundedRectangle(cornerRadius: Theme.keyRadius).strokeBorder(isDown ? .clear : Theme.border))
             .accessibilityLabel(key.name)
-    }
-}
-
-/// SkySteer itself: a pointer in the sky. Lit while it can use the Mac, gray while it cannot.
-struct Orb: View {
-    enum Ring: Equatable { case none, working, still(Color) }
-
-    var size: CGFloat = 22
-    var isLit = true
-    var ring = Ring.none
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            Circle().fill(isLit ? AnyShapeStyle(LinearGradient(colors: Theme.sky, startPoint: .top, endPoint: .bottom))
-                          : AnyShapeStyle(Theme.textMuted))
-            Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.5)
-            Image(systemName: "cursorarrow")
-                .font(.system(size: size * 0.5, weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .frame(width: size, height: size)
-        .frame(width: size + 8, height: size + 8)
-        .overlay { ringView }
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var ringView: some View {
-        switch ring {
-        case .none: EmptyView()
-        case .still(let color): Circle().strokeBorder(color, lineWidth: 2)
-        case .working:
-            if reduceMotion { arc } else {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-                    arc.rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2 * 360))
-                }
-            }
-        }
-    }
-
-    private var arc: some View {
-        Circle().inset(by: 1)
-            .stroke(AngularGradient(colors: [Theme.accent.opacity(0), Theme.accent], center: .center),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round))
     }
 }
 

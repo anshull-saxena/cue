@@ -47,9 +47,7 @@ enum SkySteerMain {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: "SkySteer")
-        image?.isTemplate = true
-        item.button?.image = image
+        item.button?.image = VikiCloudView.menuBarImage()
         item.menu = makeMenu()
         statusItem = item
         hud = HUDPanelController(model: model, connect: { [weak self] in self?.showConnect() })
