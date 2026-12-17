@@ -8,7 +8,7 @@ You need your own OpenAI API key with billing and access to an image-capable mod
 
 **Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
 
-1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen Open Voice Cursor, which clears a pasted key that has not been checked yet.
+1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording** and **Accessibility**, before pasting your key. macOS may ask to quit and reopen Open Voice Cursor, which clears a pasted key that has not been checked yet.
 2. Paste your key, choose **Check Model**, and wait for **Connected**.
 3. Read the lines above **Start Now** and choose **Start Now**. The floating capsule then shows a keyboard, a microphone and an ✕ button, and says how to talk. The microphone stays closed until you do. Move the mouse or press a key once, so Open Voice Cursor knows it can notice you.
 4. Bring a blank TextEdit document to the front on your main display and choose the keyboard button, **Type a task**, on the capsule.
@@ -104,11 +104,10 @@ Open **System Settings → Privacy & Security** and check the entry for the Open
 | Permission | Symptom | What to do |
 | --- | --- | --- |
 | **Screen Recording** *(Screen & System Audio Recording on some Macs)* | Execute cannot start | Allow Open Voice Cursor to capture the display, then retry **Start Now**. If it is already enabled, quit and reopen Open Voice Cursor. |
-| **Accessibility** | Execute cannot start | Enable Open Voice Cursor in **Accessibility**, then retry **Start Now**. |
-| **Input Monitoring** | Execute cannot start, or a task stops because input monitoring was lost | Enable Open Voice Cursor in **Input Monitoring**. After **Start Now**, move the mouse or press a key once before the first task. |
+| **Accessibility** | Execute cannot start, or a task stops because Open Voice Cursor has not seen your mouse or keyboard | Enable Open Voice Cursor in **Accessibility**, then retry **Start Now**. After **Start Now**, move the mouse or press a key once before the first task. |
 | **Microphone** | Holding the talk key or hands-free does nothing | Allow Open Voice Cursor in **Microphone**, check the selected sound input, or use **Type a Task**. |
 
-Turning one of the first three off ends Execute. Turning it on again does not start it: choose **Start Now**.
+Turning Screen Recording or Accessibility off ends Execute. Turning it on again does not start it: choose **Start Now**.
 
 ## Check Model and Gatekeeper
 

@@ -58,7 +58,7 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
         case .noInstruction: return "There is no complete instruction."
         case .cancelledByUser: return "The user asked to stop."
         case .stuck: return "The model could not go on."
-        case .listeningLost: return "Input monitoring stopped. Check permissions before resuming."
+        case .listeningLost: return "Watching for Esc stopped. Check Accessibility before resuming."
         }
     }
 }

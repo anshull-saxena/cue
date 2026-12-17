@@ -40,7 +40,7 @@ public final class EventSink: PreparedInputSink, @unchecked Sendable {
 
     private func listeningPort() throws -> CFMachPort {
         guard let port = lock.withLock({ observed ? monitor : nil }),
-              CGEvent.tapIsEnabled(tap: port), CGPreflightListenEventAccess(),
+              CGEvent.tapIsEnabled(tap: port),
               AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
         return port
     }

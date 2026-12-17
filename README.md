@@ -38,7 +38,7 @@ Open Voice Cursor is an open-source macOS menu-bar app written in Swift. It uses
 ## Get started
 
 1. [Download Open Voice Cursor](https://github.com/withalignai/open-voice-cursor/releases/latest), open the disk image and drag the app to Applications.
-2. Open the app and allow **Screen Recording**, **Accessibility** and **Input Monitoring**.
+2. Open the app and allow **Screen Recording** and **Accessibility**.
 3. Paste your OpenAI API key. Pick **GPT-6.1 Terra** (default), **GPT-6.2 Sol** or **GPT-6.3 Astra**, then choose **Check Model**.
 4. Choose **Start Now** and bring a blank TextEdit document to the front. Hold **Right Command**, say “Type hello in the document” and let go. If macOS asks for microphone access, allow it and try again. You can also use the keyboard button to type the instruction.
 
