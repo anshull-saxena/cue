@@ -36,7 +36,7 @@ import SkySteerCore
     }
 
     func testBlockedAppUnderPointIsRefused() async throws {
-        for app in ["com.apple.Terminal", "com.1password.1password", "com.apple.keychainaccess", "com.apple.ScriptEditor2"] {
+        for app in ["com.1password.1password", "com.apple.keychainaccess", "com.apple.ScriptEditor2"] {
             desktop.bundles[42] = app
             do { let got = try await refused("click 100 60"); XCTAssertEqual(got, .blockedApp, app) }
         }
@@ -44,14 +44,20 @@ import SkySteerCore
     }
 
     func testBlockedFrontAppRefusesTyping() async throws {
-        desktop.front = (42, "com.googlecode.iterm2")
+        desktop.front = (42, "com.apple.keychainaccess")
         do { let got = try await refused("type ls"); XCTAssertEqual(got, .blockedApp) }
         XCTAssertTrue(sink.actions.isEmpty)
     }
 
     func testOpeningBlockedAppIsRefused() async throws {
-        do { let got = try await refused("open_app com.apple.Terminal"); XCTAssertEqual(got, .blockedApp) }
+        do { let got = try await refused("open_app com.apple.keychainaccess"); XCTAssertEqual(got, .blockedApp) }
         XCTAssertTrue(desktop.opened.isEmpty)
+    }
+
+    func testATerminalTakesTyping() async throws {
+        desktop.front = (42, "com.apple.Terminal")
+        let outcome = try await perform("type ls")
+        XCTAssertTrue(outcome.ran)
     }
 
     func testPasswordFieldAndSecureInputRefuseTyping() async throws {

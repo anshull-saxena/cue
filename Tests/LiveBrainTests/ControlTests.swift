@@ -432,9 +432,158 @@ import SkySteerCore
             brain.submit("Read it")
             await ended(brain, count + 1)
             XCTAssertEqual(ends.last?.kind, script.isEmpty ? .finishedWithoutAction : .finishedUnverified)
-            XCTAssertLessThanOrEqual(server.count - calls, 3)
+            XCTAssertEqual(server.count - calls, script.isEmpty ? 3 : 5, "the click, the done that starts the check, and three looks")
             brain.shutdown()
         }
+    }
+
+    /// The page was still loading when the result was checked and was there before the model had answered.
+    func testAResultThatAppearsWhileItIsCheckedIsLookedAtAgain() async {
+        let frames = frames
+        let brain = start([["click 20 20", "done"], ["done"], ["done Loaded"]], before: {
+            if $0 == 2 { frames.latest = makeFrame(id: 2, signature: Self.another) }
+        })
+        brain.submit("Open the page")
+        await ended(brain)
+        XCTAssertEqual(ends.map(\.kind), [.finished])
+        XCTAssertEqual(ends.last?.note, "Loaded")
+        XCTAssertEqual(server.count, 3)
+        XCTAssertTrue(server.text(2).contains("Much of the screen changed while you replied."))
+        XCTAssertEqual(sink.actions.count, 1, "looking again sends nothing")
+    }
+
+    /// Waits, inspects and a changing screen share the three looks of the final check.
+    func testEveryLookOfTheFinalCheckCountsAgainstOneLimit() async {
+        let frames = frames
+        for look in ["wait 1", "inspect"] {
+            let calls = server.count, count = ends.count
+            frames.latest = makeFrame(id: 1, signature: Self.calm)
+            let script = [["click 20 20", "done"], [look], [look], ["done"], ["done"], ["done"]]
+            let brain = start(Array(repeating: [], count: calls) + script, before: {
+                if $0 == calls + 4 { frames.latest = makeFrame(id: 20 + calls, signature: Self.another) }
+            })
+            brain.submit("Open the page")
+            await ended(brain, count + 1)
+            XCTAssertEqual(ends.last?.kind, .finishedUnverified, look)
+            XCTAssertEqual(server.count - calls, 4, look)
+            brain.shutdown()
+        }
+    }
+
+    /// Notes comes to the front and covers the screen.
+    private func openingNotes() {
+        desktop.beforeOpening = { [desktop, frames] in
+            desktop.front = (43, "com.example.notes")
+            desktop.focused = known("", role: "AXTextArea", pid: 43)
+            frames.latest = makeFrame(id: 2, signature: Self.another)
+        }
+    }
+
+    /// An app draws its window while the reply waits for it. The change ends the wait early, but the keys were meant for it.
+    func testKeysAfterOpeningAnAppAndWaitingNeedNoOtherRequest() async {
+        let opened = nowMs()
+        openingNotes()
+        let brain = start([["open_app Notes", "wait 200", "key cmd+l", "type hello", "scroll 100 60 down", "key return"], ["done"]])
+        brain.submit("Write hello in Notes")
+        await ended(brain)
+        XCTAssertEqual(ends.map(\.kind), [.finished])
+        XCTAssertEqual(sink.actions, [.key(KeyChord("cmd+l")!), .text("hello")], "a point from the old picture ends the reply")
+        XCTAssertEqual(server.count, 2)
+        XCTAssertTrue(server.text(1).contains("#1 open_app: sent\nwait: sent\n#2 key: sent\n#3 type: sent"))
+        XCTAssertGreaterThanOrEqual(nowMs() - opened, 200, "the app got the time the model asked for")
+    }
+
+    func testAPointAfterOpeningAnAppEndsTheReplyWithoutAWaitToo() async {
+        openingNotes()
+        for line in ["scroll 100 60 down", "move 100 60", "click 100 60", "drag 10 10 100 60", "inspect 10 10 50 50", "answer 100 60 Here it is"] {
+            for keys in [[], ["key cmd+l", "type hello"]] {
+                (desktop.front, desktop.focused) = ((42, "com.example.editor"), known("", role: "AXTextField"))
+                frames.latest = makeFrame(id: 1, signature: Self.calm)
+                let calls = server.count, count = ends.count, sent = sink.actions.count
+                let brain = start(Array(repeating: [], count: calls) + [["open_app Notes"] + keys + [line, "key return"], ["done"]])
+                brain.submit("Write hello in Notes")
+                await ended(brain, count + 1)
+                XCTAssertEqual(ends.last?.kind, .finished, line)
+                XCTAssertEqual(Array(sink.actions.dropFirst(sent)), keys.isEmpty ? [] : [.key(KeyChord("cmd+l")!), .text("hello")], line)
+                XCTAssertEqual(server.count - calls, 2, line)
+                XCTAssertTrue(server.text(calls + 1).contains(": not done: the point is from the image before the app opened"), line)
+                brain.shutdown()
+            }
+        }
+    }
+
+    func testAPointStaysGoodWhenTheOpenedAppWasAlreadyInFront() async {
+        let brain = start([["open_app Editor", "click 100 60"], ["done"]])
+        brain.submit("Press the button in the editor")
+        await ended(brain)
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
+    }
+
+    func testOtherLinesAfterOpeningAnAppAndWaitingAreDropped() async {
+        openingNotes()
+        let brain = start([["open_app Notes", "wait 3000", "click 100 60", "key return"], ["done"]]), began = nowMs()
+        brain.submit("Open Notes and press the button")
+        await ended(brain)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(server.count, 2)
+        XCTAssertTrue(server.text(1).contains("wait: the screen changed, so the lines after it did not run"))
+        XCTAssertLessThan(nowMs() - began, 2000, "without a key the wait still ends early")
+    }
+
+    /// A task whose shortcut is waiting for Notes to open.
+    private func startWithAKeyWaiting() async -> LiveBrain {
+        openingNotes()
+        let brain = start([["open_app Notes", "wait 400", "key cmd+l"], ["done"]])
+        brain.submit("Open Notes")
+        let waits = await waitUntil { self.events.kinds().filter { $0 == .command }.count == 3 }
+        XCTAssertTrue(waits)
+        XCTAssertTrue(sink.actions.isEmpty)
+        return brain
+    }
+
+    func testStopWhileAKeyWaitsForAnOpeningAppSendsNothing() async {
+        let brain = await startWithAKeyWaiting()
+        brain.stopTask()
+        await ended(brain)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(ends.map(\.kind), [.stopped])
+    }
+
+    func testEscWhileAKeyWaitsForAnOpeningAppSendsNothingAlsoAfterContinue() async {
+        let brain = await startWithAKeyWaiting()
+        brain.stopTask(.takeoverKey)
+        await ended(brain)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertEqual(ends.map(\.reason), [.takeoverKey])
+        XCTAssertEqual(server.count, 1)
+        brain.continueTask()
+        await ended(brain, 2)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(server.count, 2)
+        XCTAssertTrue(server.text(1).contains("Never repeat what was sent"))
+    }
+
+    func testNewWordsWhileAKeyWaitsForAnOpeningAppDropTheKey() async {
+        let brain = await startWithAKeyWaiting()
+        brain.submit("No, leave it")
+        await ended(brain)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(server.count, 2)
+        XCTAssertTrue(server.text(1).contains("New words from the user: No, leave it"))
+    }
+
+    func testSpeechWhileAKeyWaitsForAnOpeningAppDropsTheKey() async {
+        let brain = await startWithAKeyWaiting()
+        brain.holdForSpeech(ticket: brain.gate.advance(held: true))
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(server.count, 1, "nothing goes on before the words")
+        brain.hear(text: "Leave it", ticket: brain.gate.advance())
+        await ended(brain)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(server.count, 2)
     }
 
     func testALongTaskSendsASummaryInsteadOfEverything() async {

@@ -26,16 +26,16 @@ final class ContractTests: XCTestCase {
         }
     }
 
-    func testTerminalAndCredentialAppsAndDangerousShortcuts() throws {
-        for app in ["com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
-                    "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
-                    "co.zeit.hyper", "org.tabby", "com.apple.ScriptEditor2", "com.apple.Automator",
+    func testScriptAndCredentialAppsAndDangerousShortcuts() throws {
+        for app in ["com.apple.ScriptEditor2", "com.apple.Automator",
                     "com.apple.keychainaccess", "com.apple.Passwords", "com.1password.1password",
                     "com.bitwarden.desktop", "com.apple.SecurityAgent", "com.apple.loginwindow",
                     "com.apple.LocalAuthentication.UIAgent"] {
             XCTAssertTrue(SafetyPolicy.isBlocked(app: app), app)
         }
-        XCTAssertFalse(SafetyPolicy.isBlocked(app: "com.apple.TextEdit"))
+        for app in ["com.apple.TextEdit", "com.apple.Terminal", "com.googlecode.iterm2"] {
+            XCTAssertFalse(SafetyPolicy.isBlocked(app: app), app)
+        }
         for chord in ["cmd+shift+q", "shift+cmd+q", "cmd+opt+shift+q", "opt+shift+cmd+q", "ctrl+cmd+q", "cmd+ctrl+q"] {
             XCTAssertTrue(SafetyPolicy.isBlocked(try XCTUnwrap(KeyChord(chord))), chord)
         }
