@@ -94,7 +94,7 @@ class HUDPanel: NSPanel {
         panel.isReleasedWhenClosed = false
         panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.setAccessibilityLabel("SkySteer status")
+        panel.setAccessibilityLabel("Open VoiceCursor status")
         panel.delegate = self
         panel.place = { size in
             let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
@@ -112,7 +112,7 @@ class HUDPanel: NSPanel {
         let maxPanelWidth = HUDLayout.maxWidth + HUDLayout.shadowInsets.leading + HUDLayout.shadowInsets.trailing
         panel.setContentSize(host.sizeThatFits(in: CGSize(width: maxPanelWidth, height: state.maxHeight)))
 
-        // Off is a state of the capsule, not its absence: without it nothing on screen would lead back to SkySteer.
+        // Off is a state of the capsule, not its absence: without it nothing on screen would lead back to Open VoiceCursor.
         model.$mode.combineLatest(state.$typing, state.$setupInFront).receive(on: RunLoop.main)
             .sink { [weak self] mode, typing, setup in self?.setVisible(mode == .live || typing || !setup) }
             .store(in: &watches)
@@ -176,7 +176,7 @@ class HUDPanel: NSPanel {
         cancelTyping()
     }
 
-    /// Hands the keyboard back to the app the user was in, without activating SkySteer.
+    /// Hands the keyboard back to the app the user was in, without activating Open VoiceCursor.
     private func yieldFocus() {
         panel.allowsKey = false
         guard panel.isKeyWindow else { return }
@@ -283,7 +283,7 @@ struct HUDView: View {
                 if viewModel.showsLiveControls {
                     activityView(viewModel.activity)
                 } else {
-                    Text(model.hud.phase == .failed ? model.hud.title : "SkySteer Is Off")
+                    Text(model.hud.phase == .failed ? model.hud.title : "Open VoiceCursor Is Off")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
@@ -302,7 +302,7 @@ struct HUDView: View {
             } else {
                 Button(model.canStart ? "Start Now" : "Open Settings", action: model.canStart ? start : type)
                     .buttonStyle(PillButtonStyle(kind: .primary))
-                    .help(model.canStart ? "SkySteer clicks and types without asking. Esc takes over." : "Finish setting up SkySteer.")
+                    .help(model.canStart ? "Open VoiceCursor clicks and types without asking. Esc takes over." : "Finish setting up Open VoiceCursor.")
             }
         }
         .padding(.leading, 8)
@@ -311,7 +311,7 @@ struct HUDView: View {
         .frame(height: HUDGlassStyle.pillHeight)
         .hudGlass(in: HUDPillShape())
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(viewModel.showsLiveControls || model.hud.phase == .failed ? model.hud.title : "SkySteer Is Off")
+        .accessibilityLabel(viewModel.showsLiveControls || model.hud.phase == .failed ? model.hud.title : "Open VoiceCursor Is Off")
     }
 
     private func vikiBadge(_ viewModel: HUDPresentation) -> some View {

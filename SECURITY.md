@@ -1,6 +1,6 @@
 # Security Policy
 
-SkySteer captures your main display and, once you choose **Start Now**, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
+Open VoiceCursor captures your main display and, once you choose **Start Now**, sends real mouse and keyboard input on macOS. Treat it with the same care as any privileged automation tool.
 
 ## Reporting a Vulnerability
 
@@ -14,11 +14,11 @@ Once you have a private channel, share reproduction steps, the commit SHA, your 
 
 ## Release Status
 
-SkySteer is pre-release and built from source on `main`. No release binaries or notarized downloads are published yet.
+Open VoiceCursor is pre-release and built from source on `main`. No release binaries or notarized downloads are published yet.
 
 ## Threat Model and Known Limits
 
-SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial actions. It is not a hardened OS sandbox.
+Open VoiceCursor uses defense-in-depth guardrails to reduce accidental or adversarial actions. It is not a hardened OS sandbox.
 
 ### macOS Permissions
 
@@ -30,7 +30,7 @@ SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial ac
 ### Prompt Injection and Untrusted Screen Content
 
 - Vision models cannot reliably separate user instructions from text shown inside web pages, emails, documents, or chat messages.
-- Hardcoded checks block listed apps (script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and the log out and lock screen shortcuts (`cmd+shift+q`, `cmd+opt+shift+q`, `ctrl+cmd+q`). Other key chords are sent as the model asks. Targets and fields that Accessibility cannot read are not refused: SkySteer clicks and types there without knowing what they are. In an app without Accessibility a password field cannot be recognized unless secure input is on, so SkySteer may click it or type into it.
+- Hardcoded checks block listed apps (script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and the log out and lock screen shortcuts (`cmd+shift+q`, `cmd+opt+shift+q`, `ctrl+cmd+q`). Other key chords are sent as the model asks. Targets and fields that Accessibility cannot read are not refused: Open VoiceCursor clicks and types there without knowing what they are. In an app without Accessibility a password field cannot be recognized unless secure input is on, so Open VoiceCursor may click it or type into it.
 - **Terminals are not blocked.** The model can open a terminal and run commands with your account's rights, also when text on the screen misled it into doing so.
 - **There is no approval step.** Sending, deleting, buying, dragging and changing System Settings run directly once Execute is on. Nothing local recognizes risky actions.
 - Stopping a task by voice or text depends on transcription and on the model's understanding. Input is held locally from the start of speech, but use `Esc` or **Stop** in the menu bar when it must not depend on either.
@@ -38,7 +38,7 @@ SkySteer uses defense-in-depth guardrails to reduce accidental or adversarial ac
 
 ### Credentials and Data Boundaries
 
-- A pasted OpenAI API key that passes **Check Model** is saved in your login Keychain as a generic password, readable only while the Mac is unlocked and never synced to other devices, and is filled in again at the next launch. A key that fails the check is not saved. If no key is pasted, SkySteer falls back to `OPENAI_API_KEY` from its launch environment (`Scripts/try.sh` explicitly unsets it); that key is never saved. Changing the key, model or speed ends the session. Changing the model keeps the key. **Forget Key** empties the key field, removes the saved key from the Keychain and ends the session, but a key from the launch environment stays available until you quit. SkySteer writes keys nowhere else and does not claim to erase them securely from memory.
-- SkySteer has no remote telemetry. Local trace logs stay in `~/Library/Logs/SkySteer/` and record timings, action names, counts, fixed reason codes, and the packaged build commit only — never API keys, screenshots, audio, transcripts, or task content.
+- A pasted OpenAI API key that passes **Check Model** is saved in your login Keychain as a generic password, readable only while the Mac is unlocked and never synced to other devices, and is filled in again at the next launch. A key that fails the check is not saved. If no key is pasted, Open VoiceCursor falls back to `OPENAI_API_KEY` from its launch environment (`Scripts/try.sh` explicitly unsets it); that key is never saved. Changing the key, model or speed ends the session. Changing the model keeps the key. **Forget Key** empties the key field, removes the saved key from the Keychain and ends the session, but a key from the launch environment stays available until you quit. Open VoiceCursor writes keys nowhere else and does not claim to erase them securely from memory.
+- Open VoiceCursor has no remote telemetry. Local trace logs stay in `~/Library/Logs/SkySteer/` and record timings, action names, counts, fixed reason codes, and the packaged build commit only — never API keys, screenshots, audio, transcripts, or task content.
 - **Record Sessions for Review** in the menu bar is off by default. Once turned on it stays on, also after a restart, until you turn it off, and a small red dot marks the cloud icon on the capsule while a session is open. Recordings are never uploaded. While enabled, subsequent tasks write local review recordings under `~/Library/Logs/SkySteer/recordings/<session>/` (`0700` directories, `0600` files) containing typed or transcribed instructions, the exact JPEG screenshots uploaded per request (about 170 KB each, plus any full-resolution `inspect` crop; an earlier screenshot sent again is the file already saved for it), raw model replies, commands with arguments and outcomes, notes, answers, and `ask_user` questions and replies — never audio, API keys, request headers, or environment variables. Even when typing into a password field is refused, the attempted text remains in `command.args.text` and `model_reply`, and any password you speak or type yourself stays in the recorded instruction text — do not type or speak passwords while recording is on. Delete recordings at any time by removing session folders or all of `~/Library/Logs/SkySteer/recordings/` (via **Show Recordings in Finder**).
 - Requests sent to `api.openai.com` (synthetic model checks, connection warm-up, task turns, and Talk) are governed by OpenAI's data policies.

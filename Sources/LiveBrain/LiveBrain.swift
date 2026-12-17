@@ -747,7 +747,7 @@ public struct Sent: Sendable {
                 results.append(error.message) // later lines assumed this one ran, so drop them
                 invalid = error.code
                 refusal = .invalid
-                emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command SkySteer could not read."))
+                emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command Open VoiceCursor could not read."))
                 break
             }
             // Keys for an app the reply has brought to the front need no new picture. A point is from the picture before it.
@@ -942,7 +942,7 @@ public struct Sent: Sendable {
             if invalid == nil {
                 emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model replied without a command."))
             }
-            results.append("Your reply had no command SkySteer can run. Reply only with commands from the list, one per line.")
+            results.append("Your reply had no command Open VoiceCursor can run. Reply only with commands from the list, one per line.")
         } else if commands > 0 {
             emptyReplies = 0
         }

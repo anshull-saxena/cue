@@ -4,7 +4,7 @@ import MacDesktop
 import Providers
 import SkySteerCore
 
-/// System permissions SkySteer can ask for, in the order the checklist shows them.
+/// System permissions Open VoiceCursor can ask for, in the order the checklist shows them.
 enum Permission: String, CaseIterable, Identifiable {
     case screen, accessibility, inputMonitoring, microphone
 
@@ -42,7 +42,7 @@ enum Permission: String, CaseIterable, Identifiable {
 
     var purpose: String {
         switch self {
-        case .screen: return "Sees your main display. Allow it first: macOS may reopen SkySteer."
+        case .screen: return "Sees your main display. Allow it first: macOS may reopen Open VoiceCursor."
         case .accessibility: return "Clicks, types and checks targets."
         case .inputMonitoring: return "Notices Esc and the talk key."
         case .microphone: return "Optional. Sends what you say to OpenAI."

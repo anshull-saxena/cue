@@ -47,8 +47,8 @@ struct ConnectView: View {
         HStack(spacing: Theme.large) {
             VikiCloudView(mood: .resting, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text("SkySteer").font(Theme.title).accessibilityAddTraits(.isHeader)
-                Text("Say it. SkySteer does it on your Mac.").font(Theme.body).foregroundStyle(Theme.textSecondary)
+                Text("Open VoiceCursor").font(Theme.title).accessibilityAddTraits(.isHeader)
+                Text("Say it. Open VoiceCursor does it on your Mac.").font(Theme.body).foregroundStyle(Theme.textSecondary)
             }
             Spacer(minLength: 0)
         }
@@ -181,7 +181,7 @@ struct ConnectView: View {
     }
 
     /// Return checks the model. While Mac access is still to be allowed the button is not the one that stands out: macOS may
-    /// reopen SkySteer, which loses a key that has not been checked.
+    /// reopen Open VoiceCursor, which loses a key that has not been checked.
     private var checkButton: some View {
         Button(model.vision == .checking ? "Checking…" : "Check Model") { Task { await model.verifyModel() } }
             .buttonStyle(PillButtonStyle(kind: model.hasRequiredAccess ? .primary : .secondary))
@@ -281,7 +281,7 @@ struct PreferencesCard: View {
     }
 }
 
-/// The key of the talk keys that is down while SkySteer has the keyboard, so setup can show that the key arrives.
+/// The key of the talk keys that is down while Open VoiceCursor has the keyboard, so setup can show that the key arrives.
 /// Sees nothing typed into other apps, and needs no permission.
 @MainActor private final class HeldKeys: ObservableObject {
     @Published private(set) var down: TalkKey?
@@ -370,7 +370,7 @@ struct PermissionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(permission.title).font(Theme.label)
                 if granted != true {
-                    Text(refused ? "Already on in System Settings? Quit and reopen SkySteer." : permission.purpose)
+                    Text(refused ? "Already on in System Settings? Quit and reopen Open VoiceCursor." : permission.purpose)
                         .font(Theme.caption).foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

@@ -1,13 +1,13 @@
-# Contributing to SkySteer
+# Contributing to Open VoiceCursor
 
-SkySteer captures the main display and sends real macOS mouse and keyboard events. Contributions must preserve its safety guardrails, privacy boundaries, and offline testability.
+Open VoiceCursor captures the main display and sends real macOS mouse and keyboard events. Contributions must preserve its safety guardrails, privacy boundaries, and offline testability.
 
 ## Development Setup
 
 Requirements:
 
 - macOS 14.0 or later
-- Swift 5.10 or newer (built and tested with Swift 6.3 and 6.4; older versions are untested): Xcode Command Line Tools (`xcode-select --install`) are sufficient to build and package `SkySteer.app` (`swift build`, `Scripts/package.sh`); running the offline `XCTest` suite (`swift test`) requires a full Xcode installation selected via `xcode-select`.
+- Swift 5.10 or newer (built and tested with Swift 6.3 and 6.4; older versions are untested): Xcode Command Line Tools (`xcode-select --install`) are sufficient to build and package `Open VoiceCursor.app` (`swift build`, `Scripts/package.sh`); running the offline `XCTest` suite (`swift test`) requires a full Xcode installation selected via `xcode-select`.
 
 Build and run the offline test suite from the repository root:
 
@@ -17,7 +17,7 @@ swift build
 swift test
 ```
 
-Package a local `SkySteer.app` bundle:
+Package a local `Open VoiceCursor.app` bundle:
 
 ```sh
 CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli
@@ -29,7 +29,7 @@ Unit tests in `swift test` must stay offline: use fake screens, fake models, and
 
 ## Architecture Focus
 
-SkySteer focuses on a single native macOS menu-bar app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product to expand, while `Scripts/package.sh` keeps `--skip-cli` compatibility.
+Open VoiceCursor focuses on a single native macOS menu-bar app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product to expand, while `Scripts/package.sh` keeps `--skip-cli` compatibility.
 
 `Package.swift` uses Apple frameworks and the Swift standard library only. Open an issue before proposing any external Swift dependency.
 

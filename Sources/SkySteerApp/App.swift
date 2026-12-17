@@ -105,7 +105,7 @@ enum SkySteerMain {
         add(.recordings, "Show Recordings in Finder", "", #selector(showRecordings))
         add(.settings, "Settings…", ",", #selector(settings))
         menu.addItem(.separator())
-        add(.quit, "Quit SkySteer", "q", #selector(quit))
+        add(.quit, "Quit Open VoiceCursor", "q", #selector(quit))
         return menu
     }
 
