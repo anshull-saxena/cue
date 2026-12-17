@@ -604,7 +604,11 @@ actor VoiceEngine {
         // Between two presses nothing is lost with the connection. The next press opens a new one.
         if !continuous, utterances.isEmpty { return close(error) }
         // Nor with a tap or a shortcut. Once it is neither, `admit` says so.
-        if withheld != nil, utterances.count == 1 { return lost = error }
+        if withheld != nil, utterances.count == 1 {
+            // The first error says why; what follows from it may not.
+            if lost == nil { lost = error }
+            return
+        }
         let held = utterances.last
         shutdown(error)
         // Something the user said may be lost, and it may have been a correction or a stop.

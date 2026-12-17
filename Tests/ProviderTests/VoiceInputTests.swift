@@ -655,6 +655,23 @@ final class VoiceInputTests: XCTestCase {
         }
     }
 
+    /// The first error says why the connection is gone; a stream that ends after it says nothing new.
+    func testTheFirstLossDuringATapDecidesWhetherToReconnect() async throws {
+        let voice = await makeKeptVoice()
+        await makeReady(voice)
+        try await voice.start(continuous: false)
+        socket.push(Server.error("invalid_api_key"))
+        socket.drop()
+        await settle()
+        await voice.cancelSpeaking()
+        await waitUntil { self.socket.closed }
+        await settle()
+        XCTAssertEqual(connections.all.count, 1)
+        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
+        XCTAssertFalse(statuses.all.contains(.failed))
+        await voice.abort()
+    }
+
     /// The cancel of a tap waits in line while the microphone opens. The sound that comes first does not make it a hold.
     func testATapWhoseMicrophoneIsSlowToOpenSendsNothing() async throws {
         for lost in [false, true] {
