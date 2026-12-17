@@ -431,6 +431,8 @@ public struct Sent: Sendable {
     }
 
     private func replan(_ reason: String) {
+        // The last reply may already be complete while the next screen is settling.
+        chain = nil
         guard streaming else { return }
         streaming = false
         requestLog?.write("stream_cancelled", ["reason": reason])
@@ -602,7 +604,7 @@ public struct Sent: Sendable {
                 + "Never repeat what was sent unless the image shows that it is needed."])
         }
         // New words start from what is on the screen now, not from pictures taken for the old ones.
-        if !pending.isEmpty { earlierScreens = EarlierScreens() }
+        if !pending.isEmpty { (earlierScreens, idleSwitches) = (EarlierScreens(), 0) }
         for (index, words) in pending.enumerated() {
             let continues = words.isContinue
             verifying = false

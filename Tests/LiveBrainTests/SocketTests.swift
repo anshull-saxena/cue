@@ -326,6 +326,24 @@ import SkySteerCore
 
     // MARK: Corrections, takeover, a changed screen
 
+    func testACorrectionWhileTheScreenSettlesDropsTheCompletedReplyChain() async throws {
+        var options = LiveOptions()
+        options.settle = 300
+        let brain = try start(options: options) { request, _ in
+            request.answer(request.number == 1 ? ["click 100 60"] : ["done"])
+        }
+        brain.submit("Open the report")
+        let clicked = await waitUntil { self.events.events.contains { $0.kind == .posted } }
+        guard clicked else { return XCTFail("no click") }
+        frames.latest = makeFrame(id: 2, signature: [UInt8](repeating: 200, count: 2560))
+        await run(brain, "Use the other report")
+        let second = try XCTUnwrap(server.requests.dropFirst().first)
+        XCTAssertNil(second.body["previous_response_id"])
+        XCTAssertEqual(second.pictures, 1)
+        XCTAssertTrue(second.text.contains("Use the other report"))
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
     func testACorrectionAbandonsTheOldReplyAndItsLateLines() async throws {
         let brain = try start { request, _ in
             guard request.number == 1 else { return request.answer([request.number == 2 ? "click 40 20" : "done"]) }
