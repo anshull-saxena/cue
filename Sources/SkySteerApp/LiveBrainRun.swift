@@ -154,7 +154,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         WarmUp.run(config) { brain.prime() }
         let onLevel = callbacks.onAudioLevel
         let run = LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover) { target, key, status in
-            VoiceInput(target: target, apiKey: key, onStatus: status, onLevel: onLevel)
+            VoiceInput(target: target, apiKey: key, options: SpeechHints.options(), onStatus: status, onLevel: onLevel)
         }
         run.listenToTalkKey(apiKey: key, log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
         return run
