@@ -202,6 +202,29 @@ final class HandsFreeTests: XCTestCase {
         await voice.abort()
     }
 
+    /// Noise that the service took for a sentence ends with no words while a real one is said, before it or between two.
+    func testANoiseTurnDoesNotStopOrLoseTheSentenceAfterIt() async throws {
+        let voice = try await openReady()
+        for (noise, real, text) in [("n1", "r1", "Open Notes."), ("n2", "r2", "Then close it.")] {
+            let holds = target.calls.filter { $0 == .hold }.count
+            socket.push(Server.speechStarted(noise))
+            end(noise)
+            socket.push(Server.speechStarted(real))
+            await waitUntil { self.target.calls.filter { $0 == .hold }.count == holds + 2 }
+            socket.push(Server.completed(noise, ""))
+            await waitUntil { self.events.all.filter { $0 == .empty }.count == (noise == "n1" ? 1 : 2) }
+            end(real)
+            socket.push(Server.completed(real, text))
+            await waitUntil { self.submits.count == (real == "r1" ? 1 : 2) }
+        }
+        XCTAssertEqual(submits, [.submit("Open Notes.", stillSpeaking: false, ticket: 3),
+                                 .submit("Then close it.", stillSpeaking: false, ticket: 5)])
+        XCTAssertFalse(target.calls.contains(.stop))
+        XCTAssertFalse(target.calls.contains { if case .nothing = $0 { return true } else { return false } },
+                       "the newer sentence still holds")
+        await voice.abort()
+    }
+
     func testLostWordsStopWhatWasHeld() async throws {
         for ending in ["failed", "missing", "dropped while transcribed"] {
             resetFakes()
@@ -308,6 +331,28 @@ final class HandsFreeTests: XCTestCase {
         XCTAssertEqual(count(append), 6)
         XCTAssertEqual(count(commit), 1)
         XCTAssertTrue(socket.closed)
+    }
+
+    /// The service commits the sentence itself just as it is turned off, so the commit sent then finds nothing. That
+    /// sentence is still transcribed and delivered.
+    func testTurningOffAsTheServiceCommitsItselfStillDeliversTheSentence() async throws {
+        for errorFirst in [true, false] {
+            resetFakes()
+            let voice = try await openReady()
+            socket.push(Server.speechStarted("i1"))
+            await waitUntil { self.target.calls == [.hold] }
+            await voice.finishSpeaking()
+            await waitUntil { self.socket.sentTypes.last == self.commit }
+            socket.push(Server.speechStopped("i1"))
+            socket.push(Server.committed("i1"))
+            if errorFirst { socket.push(Server.error("input_audio_buffer_commit_empty")) }
+            socket.push(Server.completed("i1", "Open Notes."))
+            if !errorFirst { socket.push(Server.error("input_audio_buffer_commit_empty")) }
+            await waitUntil { self.statuses.all.last == .off }
+            XCTAssertEqual(target.calls, [.hold, .submit("Open Notes.", stillSpeaking: false, ticket: 2)], "\(errorFirst)")
+            XCTAssertFalse(events.all.contains(.empty))
+            XCTAssertTrue(socket.closed)
+        }
     }
 
     func testTurningOffWaitsOnlyForWhatWasSaid() async throws {
@@ -498,6 +543,63 @@ final class HandsFreeTests: XCTestCase {
         await waitUntil { self.connections.all.count == 4 }
         XCTAssertEqual(statuses.all, [.listening])
         await voice.abort()
+    }
+
+    /// Once a newer connection has taken over, nothing that comes from the old one counts.
+    func testTheOldConnectionChangesNothingAfterAReplacement() async throws {
+        let voice = try await openReady()
+        clock.advance(3300)
+        await tick(voice)
+        await waitUntil { self.connections.all.count == 2 }
+        let (old, new) = (connections.all[0], connections.all[1])
+        new.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        let current = await voice.currentEngine
+        let engine = try XCTUnwrap(current)
+        for text in [Server.error("server_error"), Server.speechStarted("x"), Server.completed("x", "Delete everything.")] {
+            old.push(text)
+            await engine.handle(text, on: 1)
+        }
+        old.drop()
+        await engine.connectionLost(URLError(.networkConnectionLost), on: 1)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(target.calls, [])
+        XCTAssertEqual(statuses.all, [.listening])
+        XCTAssertEqual(connections.all.count, 2)
+        XCTAssertFalse(new.closed)
+        await sentence("i1", "Open Notes.")
+        await waitUntil { self.submits.count == 1 }
+        await voice.abort()
+    }
+
+    /// While a new connection is not ready, the sound kept for it is bounded.
+    func testTheBacklogOfANewConnectionIsBounded() async throws {
+        let voice = try await openReady { $0.maxBacklog = 1 }
+        socket.drop()
+        await waitUntil { self.connections.all.count == 2 }
+        speak(0.9)
+        await waitUntil { self.levels.all.count == 18 }
+        XCTAssertEqual(statuses.all, [.listening])
+        speak(0.2)
+        await waitUntil { self.statuses.all.last == .failed }
+        XCTAssertTrue(events.all.contains(.failed(.timeout)))
+        XCTAssertTrue(connections.all.allSatisfy(\.closed))
+        XCTAssertEqual(audio.starts, audio.stops)
+        _ = voice
+    }
+
+    func testTurningOffWhileANewConnectionIsNotReadyEndsCleanly() async throws {
+        let voice = try await openReady()
+        socket.drop()
+        await waitUntil { self.connections.all.count == 2 }
+        await voice.finishSpeaking()
+        await waitUntil { self.statuses.all.last == .off }
+        let over = Recorder<Bool>()
+        Task { await voice.untilOver(); over.add(true) }
+        await waitUntil { over.all == [true] }
+        XCTAssertTrue(connections.all.allSatisfy(\.closed))
+        XCTAssertEqual(audio.starts, audio.stops)
+        XCTAssertEqual(target.calls, [])
     }
 
     func testAReplacementThatDoesNotWorkFails() async throws {
