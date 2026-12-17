@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The app is now called Open VoiceCursor and the repository is `withalignai/open-voicecursor`. It was developed as SkySteer; the bundle ID, executable name, Swift modules and the `~/Library/Logs/SkySteer` folder keep the old name, so existing permissions, saved keys and logs carry over.
+
 ### Added
 
 - `LiveBrain` captures the main display with ScreenCaptureKit, sends task requests and connection warm-ups to OpenAI, checks targets on screen before acting, and keeps a local task history.

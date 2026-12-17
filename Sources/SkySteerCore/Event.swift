@@ -37,7 +37,7 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
         case .streamStalled: return "A fresh screen image was not available."
         case .displayChanged: return "The display changed."
         case .outOfBounds: return "The coordinates are outside the image."
-        case .ownWindow: return "SkySteer cannot control its own windows."
+        case .ownWindow: return "Open VoiceCursor cannot control its own windows."
         case .secureField: return "Secure input is active or the target is a password field."
         case .blockedApp: return "This application does not allow automated input."
         case .blockedKey: return "This shortcut is disabled."

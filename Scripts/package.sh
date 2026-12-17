@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build and assemble a locally double-clickable SkySteer.app bundle.
+# Build and assemble a locally double-clickable Open VoiceCursor.app bundle.
 # Usage:
 #   Scripts/package.sh [--out <dir>] [--open] [--skip-cli]
 # --skip-cli is accepted for older callers and does nothing: there is no CLI to build.
@@ -53,7 +53,7 @@ if [[ ! -x "$APP_BIN" ]]; then
   exit 1
 fi
 
-APP_BUNDLE="${OUT_DIR}/SkySteer.app"
+APP_BUNDLE="${OUT_DIR}/Open VoiceCursor.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -79,7 +79,7 @@ else
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>SkySteer</string>
+  <string>Open VoiceCursor</string>
   <key>CFBundleExecutable</key>
   <string>SkySteerApp</string>
   <key>CFBundleIconFile</key>
@@ -89,7 +89,7 @@ else
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>SkySteer</string>
+  <string>Open VoiceCursor</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -103,9 +103,9 @@ else
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>SkySteer captures your main display to plan and verify actions before clicking.</string>
+  <string>Open VoiceCursor captures your main display to plan and verify actions before clicking.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>SkySteer uses the microphone only when you talk to issue voice commands.</string>
+  <string>Open VoiceCursor uses the microphone only when you talk to issue voice commands.</string>
 </dict>
 </plist>
 PLIST

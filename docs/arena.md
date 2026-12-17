@@ -1,5 +1,7 @@
 # Desktop CUA Arena field notes
 
+Open VoiceCursor was called SkySteer when these runs were made, so the tables below use the old name.
+
 Desktop CUA Arena is a local web page with three simulated tasks. The Voice Cursor team wrote it and ran every test here, so treat these results as our own measurements, not an independent benchmark. An agent gets one typed instruction, then works the page through the normal mouse and keyboard.
 
 - **Speed Grid**: click ten blue targets, shown one at a time on an 8 × 8 grid, within 30 seconds. The clock starts on the first hit.
@@ -44,7 +46,7 @@ Each run median (`p50`) is taken over the gaps between consecutive hits, so ten 
 
 The Quick and Standard rows come from different builds. On the same build, `45728d1`, the middle of three Standard runs was 1,245 ms.
 
-The [Speed Grid animation in the README](assets/arena-race.gif) replays the Quick run with the 912 ms median and the Skydive run. [Scripts/arena-race.py](../Scripts/arena-race.py) draws it from the recorded times in [arena-race.json](arena-race.json).
+The [Speed Grid animation](assets/arena-race.gif) replays the Quick run with the 912 ms median and the Skydive run. [Scripts/arena-race.py](../Scripts/arena-race.py) draws it from the recorded times in [arena-race.json](arena-race.json).
 
 ## Same-model retest
 
@@ -187,7 +189,7 @@ All times are in milliseconds. The middle run median is 870 ms on Quick and 1,13
 
 ## 2048 run
 
-On December 16, 2026, the build from the current source check played one game of 2048 on Quick, with `gpt-6.1-terra` and the `fast` tier confirmed in the log of every request. The [recording in the README](assets/2048-256.gif) is this game at original speed.
+On December 16, 2026, the build from the current source check played one game of 2048 on Quick, with `gpt-6.1-terra` and the `fast` tier confirmed in the log of every request. The [recording](assets/2048-256.gif) is this game at original speed. The README shows the same game next to Skydive; see [2048 next to Skydive](#2048-next-to-skydive).
 
 The game is a local copy of [Gabriele Cirulli's 2048](https://github.com/gabrielecirulli/2048) with a fixed first board, in the same Chrome window as the Arena page. The page records each key press and the score. SkySteer got one typed instruction: "Play 2048 in this browser window with the arrow keys. Keep making moves until a 256 tile appears."
 
@@ -204,3 +206,14 @@ SkySteer ended the task by itself once the tile was there. A reply carries up to
 
 - It is a single game, so it says nothing about how much the time varies.
 - Only the first board is fixed. The tiles that appear after each move are random.
+
+## 2048 next to Skydive
+
+The README opens with this game next to one Skydive game recorded about two hours earlier on the same Mac. Both got the same local 2048 page with the same fixed first board and the same typed instruction, and played until a 256 tile appeared. Each side has one take. The clocks start when the instruction is sent.
+
+| Agent | Settings | 256 tile after |
+| --- | --- | ---: |
+| SkySteer `62e62dd` | Quick, `gpt-6.1-terra` | 28.3 s |
+| Skydive | Default | 82.5 s |
+
+Skydive showed a "Slow connection" notice for its whole run. Traffic on this Mac goes through a local proxy, so this run probably understates Skydive. On Speed Grid, Skydive is faster than SkySteer. The README shows the side-by-side at 3× speed with real-time clocks; [the MP4](assets/2048-vs-skydive.mp4) is at original speed.

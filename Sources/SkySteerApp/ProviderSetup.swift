@@ -42,7 +42,7 @@ enum SetupProblem: Error, Equatable {
     var message: String {
         switch self {
         case .missingModel: return "Enter an OpenAI model that can read images."
-        case .missingKey: return "Paste an OpenAI key, or launch SkySteer with \(ProviderDraft.environmentName) set."
+        case .missingKey: return "Paste an OpenAI key, or launch Open VoiceCursor with \(ProviderDraft.environmentName) set."
         case .unsupportedEffort: return "This model does not take that reasoning effort. Choose another one."
         }
     }

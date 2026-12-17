@@ -31,7 +31,7 @@ enum KeyStore {
         var item = query
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        item[kSecAttrLabel as String] = "SkySteer OpenAI API key"
+        item[kSecAttrLabel as String] = "Open VoiceCursor OpenAI API key"
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 

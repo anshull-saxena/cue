@@ -2,7 +2,7 @@ import AppKit
 import SkySteerCore
 import SwiftUI
 
-/// The colors, spaces and corners every SkySteer view shares, each with its light and dark value.
+/// The colors, spaces and corners every Open VoiceCursor view shares, each with its light and dark value.
 enum Theme {
     static let background = color(0xF8F8F6, 0x181818)
     static let surface = color(0xFFFFFF, 0x232323)

@@ -1,0 +1,12 @@
+{
+  "source": "docs/arena.md#numbers-used-in-the-readme",
+  "targets": 10,
+  "agents": [
+    {"name": "Skydive (OpenAI)", "medianMs": 704, "hits": 10, "runs": 1, "openSource": false},
+    {"name": "Open VoiceCursor", "mode": "Quick", "medianMs": 912, "hits": 10, "runs": 3, "openSource": true},
+    {"name": "Open VoiceCursor", "mode": "Standard", "note": "Default", "medianMs": 1166, "hits": 10, "runs": 3, "openSource": true},
+    {"name": "NanoSkydive", "medianMs": 1884, "hits": 10, "runs": 4, "openSource": true},
+    {"name": "Freefall", "note": "30 s limit", "medianMs": 5798, "hits": 5, "runs": 3, "openSource": true},
+    {"name": "OpenSky", "note": "Stopped after one hit", "medianMs": null, "hits": 1, "runs": 2, "openSource": true}
+  ]
+}

@@ -1,84 +1,71 @@
-# SkySteer
+# Open VoiceCursor
 
-**Open-source computer use for your Mac, at about 0.9 seconds a click.**
+Tell your Mac what to do by voice or text. Open VoiceCursor clicks, types and drags for you.
 
-Tell your Mac what to do, by voice or by typing. SkySteer looks at the screen, then clicks, types and drags for you. It is a native Swift menu-bar app that runs on your own OpenAI API key: an open alternative to OpenAI's Skydive.
+![Open VoiceCursor and OpenAI’s Skydive playing 2048 side by side, each trying to reach a 256 tile. Skydive showed a slow connection warning throughout.](docs/assets/2048-vs-skydive.gif)
 
-<sub>By [Voice Cursor](https://www.voicecursor.ai/) · MIT license · macOS 14+ · not affiliated with OpenAI</sub>
+Same starting board, same typed prompt, one take each: Open VoiceCursor reached 256 in **28.3 s**, Skydive in 82.5 s. Shown at 3× speed with real-time clocks ([original speed MP4](docs/assets/2048-vs-skydive.mp4)). Skydive showed “Slow connection” throughout this run on our proxy, so read it as a demo, not a race: in the click test below, Skydive is faster. [How it was run](docs/arena.md#2048-next-to-skydive)
 
-![SkySteer playing 2048 in a browser at original speed. A clock under the recording stops at 28.3 seconds, when a 256 tile appears.](docs/assets/2048-256.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/speed-chart-dark.svg">
+  <img src="docs/assets/speed-chart-light.svg" width="840" alt="Speed Grid median time between hits. Skydive was fastest at 704 ms. Open VoiceCursor Quick led the open-source agents at 912 ms, followed by Standard at 1,166 ms and NanoSkydive at 1,884 ms. All hit 10 of 10 targets. Freefall hit 5 of 10 at 5,798 ms. OpenSky hit only one, so it had no median.">
+</picture>
 
-<sub>Not sped up. One typed instruction: "Play 2048 in this browser window with the arrow keys. Keep making moves until a 256 tile appears." 162 key presses and 28.3 seconds later, it is there. [Watch as MP4](docs/assets/2048-256.mp4) · [How it was run](docs/arena.md#2048-run)</sub>
-
-| 0.9 s | 10 of 10 | 28 s |
-| :---: | :---: | :---: |
-| between clicks, with a fresh look at the screen before each one | targets hit in every Speed Grid run | to a 256 tile in 2048, at about six keys a second |
-
-**[Download for Mac](https://github.com/withalignai/skysteer/releases/latest)** (Apple silicon) · [Build from source](#build-from-source) · [Speed](#speed) · [How it works](docs/architecture.md)
+**[Download for Mac](https://github.com/withalignai/open-voicecursor/releases/latest)** (Apple silicon, macOS 14+) · [Build from source](#build-from-source) · [Get started](#get-started)
 
 ## Speed
 
-Speed Grid shows ten targets, one at a time, on an 8 × 8 grid. An agent cannot plan ahead: it has to look again before every click.
+Our Speed Grid test shows ten targets one at a time on an 8 × 8 grid. The agent has to look again before each click. Skydive had the shortest median gap between hits (704 ms in one run). Open VoiceCursor Quick led the open-source agents at 912 ms and hit all ten targets in all three runs.
 
-| Agent | Targets hit | Median time between hits | Send to first click |
-| --- | --- | ---: | ---: |
-| Skydive (OpenAI) | 10 of 10 in 1 run | 704 ms | Not measured |
-| **SkySteer, Quick** | 10 of 10 in each of 3 runs | 912 ms | 1.1 s |
-| **SkySteer, Standard** (default) | 10 of 10 in each of 3 runs | 1,166 ms | 1.4 s |
-| [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) | 10 of 10 in each of 4 runs | 1,884 ms | 1.5 s |
-| [Freefall](https://github.com/walidboulanouar/freefall) | 5 of 10 in each of 3 runs | 5,798 ms | 8.4 s |
-| [OpenSky](https://github.com/saadkamal/opensky) | 1 of 10 in each of 2 runs | None | 1.6 s, 3.0 s |
-
-![Side-by-side replay of two Speed Grid runs. SkySteer, set to Quick, hits ten targets in 8.633 seconds with a 912 ms median gap. Skydive hits ten in 6.333 seconds with a 704 ms median gap. A line below gives the GPT-6.1 Terra retest: Freefall hit 5 of 10 at 30 seconds in 3 runs, and OpenSky stopped at 1 of 10 in 2 valid runs.](docs/assets/arena-race.gif)
-
-The four open-source agents all ran `gpt-6.1-terra`. Only Skydive was faster, and what it runs on is not public. Quick is a setting that skips the model's reasoning, and Standard is the default. The animation replays the measured hit times at original speed. Every run and its conditions are in the [test notes](docs/arena.md).
+We ran all four open-source agents on `gpt-6.1-terra`. Skydive’s model is not public. To try Quick, set [Effort](docs/setup.md#reasoning-effort) to `none` on Terra. This skips reasoning. Standard uses `low`, the default. [See all runs and conditions](docs/arena.md#numbers-used-in-the-readme).
 
 ## Why it is fast
 
-- **It acts while the model is still writing.** SkySteer reads the reply as it streams, and checks and runs each command as soon as its line is complete.
-- **One look, up to six actions.** When the screen allows it, as in 2048, a single reply carries several key presses or clicks.
-- **One connection per task.** Turns share a WebSocket and send only what is new since the last one.
+- **Streaming.** Open VoiceCursor checks and runs each command as soon as the model finishes writing its line.
+- **Up to six actions per screenshot.** In 2048, one reply can carry a sequence of arrow keys.
+- **One connection per task.** Turns share a WebSocket and send only what changed.
 
-[Architecture](docs/architecture.md#streaming-and-pre-click-verification) follows a task from screenshot to click.
+[Follow a task from screenshot to click](docs/architecture.md#streaming-and-pre-click-verification).
 
 ## What it can do
 
-- **Talk or type.** Hold **Right Command**, speak, and let go. Or press it twice for hands-free. English, Chinese, Spanish or a mix.
-- **Work in the apps you already use.** It goes through the screen, the mouse and the keyboard, so an app needs no plug-in or integration.
-- **Read and answer.** Ask it to summarize a page: it scrolls through, takes notes, and shows the answer next to what it is about.
-- **Change course.** Say or type a correction while it works. Press **Esc** and it lets go at once.
+Open VoiceCursor is an open-source macOS menu-bar app written in Swift. It uses the screen, mouse and keyboard, so your apps need no plug-ins.
+
+- **Talk or type.** Hold **Right Command** to speak or press it twice for hands-free. Use English, Chinese, Spanish or a mix.
+- **Read and answer.** Ask it to summarize a page. It scrolls, takes notes and shows the answer on screen.
+- **Change course.** Speak or type a correction while it works. Press **Esc** to take over immediately.
 
 ## Get started
 
-1. [Download SkySteer](https://github.com/withalignai/skysteer/releases/latest), open the disk image and drag SkySteer to Applications.
-2. Open it. In the setup window, allow **Screen Recording**, **Accessibility** and **Input Monitoring**, then paste an OpenAI API key that has access to `gpt-6.1-terra` and choose **Check Model**.
-3. Choose **Start Now**, then hold **Right Command**, say what you want and let go. The first time, macOS asks for the microphone: allow it and hold the key again. Or choose the keyboard button and type it.
-
-For a first try, put a blank TextEdit document in front and send `Type hello in the document.` [Setup and troubleshooting](docs/setup.md) covers the first task, voice and controls, permissions and known limits.
+1. [Download Open VoiceCursor](https://github.com/withalignai/open-voicecursor/releases/latest), open the disk image and drag the app to Applications.
+2. Open the app and allow **Screen Recording**, **Accessibility** and **Input Monitoring**.
+3. Paste your OpenAI API key. Pick **GPT-6.1 Terra** (default), **GPT-6.2 Sol** or **GPT-6.3 Astra**, then choose **Check Model**.
+4. Choose **Start Now** and bring a blank TextEdit document to the front. Hold **Right Command**, say “Type hello in the document” and let go. If macOS asks for microphone access, allow it and try again. You can also use the keyboard button to type the instruction.
 
 ### Build from source
 
 ```sh
-git clone https://github.com/withalignai/skysteer.git
-cd skysteer
+git clone https://github.com/withalignai/open-voicecursor.git
+cd open-voicecursor
 CODESIGN_IDENTITY=- Scripts/try.sh
 ```
 
-This needs macOS 14 or later and Swift 5.10 or later, which come with Xcode Command Line Tools. The script builds, signs and opens the app.
+You need macOS 14+ and Swift 5.10+ (available with Xcode Command Line Tools). The script builds, signs and opens the app.
 
 ## Safety and privacy
 
-SkySteer controls your Mac for real and does not ask before each step, so stay nearby while it works. **Esc** takes over at once. It refuses the password fields it recognizes and password managers. It can use a terminal, where a command runs as you.
+Open VoiceCursor controls your Mac without asking before each step. Stay nearby and press **Esc** to pause immediately. It blocks password managers and recognized password fields. It can run terminal commands as you.
 
-There is no backend, account or telemetry. Screenshots, instructions and audio go straight from your Mac to OpenAI under your own key, and logs stay on your Mac. [Privacy, cost and safety in detail](docs/privacy-and-safety.md) · [Security policy](SECURITY.md)
+Screenshots, instructions and audio go directly to OpenAI under your own key. Logs stay on your Mac. Open VoiceCursor has no backend or telemetry and requires no separate account. [Privacy, cost and safety](docs/privacy-and-safety.md) · [Security policy](SECURITY.md)
 
 ## Learn more
 
-- [Setup and troubleshooting](docs/setup.md): first task, voice and controls, permissions, known limits.
-- [Test notes](docs/arena.md): every speed run and its conditions.
-- [Architecture](docs/architecture.md): a task from screen capture to input.
-- [Contributing](CONTRIBUTING.md), with [agent instructions](AGENTS.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+- [Setup and troubleshooting](docs/setup.md) covers permissions, voice controls and known limits.
+- [Test notes](docs/arena.md) include the [original 2048 run](docs/arena.md#2048-run) and [Speed Grid replay](docs/assets/arena-race.gif).
+- [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 
-Built by the team behind [Voice Cursor](https://www.voicecursor.ai/) as an independent open-source project.
+Built by the team behind [Voice Cursor](https://www.voicecursor.ai/). Open VoiceCursor is not affiliated with OpenAI.
+
+Formerly developed as SkySteer.
 
 [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

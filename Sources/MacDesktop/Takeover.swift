@@ -57,7 +57,7 @@ public final class Takeover: @unchecked Sendable {
         private let session: any TakeoverTarget
         private let sink: EventSink
         private let setting: TalkKeySetting
-        /// The button went down on one of SkySteer's own windows. Read and written on the tap thread only.
+        /// The button went down on one of Open VoiceCursor's own windows. Read and written on the tap thread only.
         private var ownGesture = false
         /// On the tap thread only, too.
         private var talkKey = TalkKeyDetector()
@@ -132,7 +132,7 @@ public final class Takeover: @unchecked Sendable {
             session.talk(.cancelled)
         }
 
-        /// Using SkySteer itself is not taking over another app; its buttons say what they do to the task.
+        /// Using Open VoiceCursor itself is not taking over another app; its buttons say what they do to the task.
         private func isOwn(_ type: CGEventType, _ event: CGEvent) -> Bool {
             let isForUs = event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid())
             switch type {
@@ -170,7 +170,7 @@ public final class Takeover: @unchecked Sendable {
             }
             guard event.getIntegerValueField(.eventSourceUserData) != sink.marker else { return }
             sink.observedInput(port)
-            // Asked on every event: a press that pauses nothing still decides whether the drag after it is SkySteer's own.
+            // Asked on every event: a press that pauses nothing still decides whether the drag after it is Open VoiceCursor's own.
             let own = isOwn(type, event)
             if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !own { session.stop(reason.rawValue) }
             // After a takeover, so that dropping what was being said cannot let the task go on first.
