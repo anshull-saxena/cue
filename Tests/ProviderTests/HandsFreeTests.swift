@@ -343,9 +343,9 @@ final class HandsFreeTests: XCTestCase {
             await waitUntil { self.target.calls == [.hold] }
             await voice.finishSpeaking()
             await waitUntil { self.socket.sentTypes.last == self.commit }
+            if errorFirst { socket.push(Server.error("input_audio_buffer_commit_empty")) }
             socket.push(Server.speechStopped("i1"))
             socket.push(Server.committed("i1"))
-            if errorFirst { socket.push(Server.error("input_audio_buffer_commit_empty")) }
             socket.push(Server.completed("i1", "Open Notes."))
             if !errorFirst { socket.push(Server.error("input_audio_buffer_commit_empty")) }
             await waitUntil { self.statuses.all.last == .off }
@@ -515,6 +515,20 @@ final class HandsFreeTests: XCTestCase {
         socket.drop()
         await waitUntil { self.statuses.all.last == .failed }
         XCTAssertEqual(connections.all.count, 3)
+    }
+
+    /// A Mac clock that is far ahead makes the service's expiry look past. Hands-free then keeps its connection
+    /// instead of replacing it again and again.
+    func testAnExpiryThatLeavesNoTimeDoesNotReplaceAgainAndAgain() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(#"{"type":"session.updated","session":{"expires_at":\#(Int(Date().timeIntervalSince1970) + 60)}}"#)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        for _ in 0..<5 { await tick(voice) }
+        XCTAssertEqual(connections.all.count, 1)
+        clock.advance(3300)
+        await tick(voice)
+        XCTAssertEqual(connections.all.count, 2, "still replaced before the hour is over")
     }
 
     func testAConnectionIsReplacedAfterSleepWithoutALoss() async throws {

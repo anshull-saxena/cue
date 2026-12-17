@@ -852,7 +852,12 @@ actor VoiceEngine {
         guard !isOver, id == connection else { return }
         heard()
         guard let event = try? JSONDecoder().decode(TranscriptionProtocol.ServerEvent.self, from: Data(text.utf8)) else { return }
-        if let expiry = event.session?.expires_at { expiresAt = clock() + expiry - Date().timeIntervalSince1970 }
+        if let expiry = event.session?.expires_at {
+            let left = expiry - Date().timeIntervalSince1970
+            // Hands-free replaces a spent connection at once, so an expiry that leaves no time, from a clock that is off,
+            // would replace it again and again. It ends no later than the service says anyway, and a loss is bounded.
+            if !continuous || left > options.expiryMargin { expiresAt = clock() + left }
+        }
         let prefix = TranscriptionProtocol.eventPrefix
         switch event.type {
         case "session.updated":
@@ -938,6 +943,9 @@ actor VoiceEngine {
             return
         }
         if code == "input_audio_buffer_commit_empty" {
+            // Hands-free commits only a sentence the service has heard begin. The buffer was empty because the service
+            // committed it itself, and its own commit and transcript still come, perhaps after this error.
+            guard !continuous else { return }
             // A confirmed sentence had sound, so the error is about a later one.
             if let i = utterances.firstIndex(where: { $0.committed && !$0.confirmed && $0.result == nil }) {
                 utterances[i].result = .empty
