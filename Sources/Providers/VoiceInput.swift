@@ -326,6 +326,8 @@ actor VoiceEngine {
     private var simplified = false
     /// The last session update handed over, and how many of hints the service has not answered yet.
     private var session = "", unansweredHints = 0
+    /// Every update with hints handed over, so a refusal before the service is ready can take back those still waiting.
+    private var hintsPosted: Set<String> = []
     /// When the service was last heard, and when it was asked for a sign of life it has not given yet.
     private var heardAt: TimeInterval = 0, pingedAt: TimeInterval?
     private var expiresAt: TimeInterval = 0, asleepAtStart: TimeInterval = 0
@@ -424,6 +426,7 @@ actor VoiceEngine {
         guard next != session else { return }
         session = next
         unansweredHints += 1
+        hintsPosted.insert(next)
         post(next)
     }
 
@@ -803,7 +806,7 @@ actor VoiceEngine {
         if !ready, !simplified {
             // Optional hints were refused: drop them once and try again.
             simplified = true
-            backlog.removeAll { $0 == session }
+            backlog.removeAll(where: hintsPosted.contains)
             unansweredHints = 0
             session = sessionUpdate(hints: false)
             enqueue(session)

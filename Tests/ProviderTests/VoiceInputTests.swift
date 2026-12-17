@@ -733,6 +733,38 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
+    /// Two holds with different apps before the service is ready, the first one cancelled. When the hints are refused,
+    /// none of them goes out later.
+    func testRefusedHintsTakeBackEveryHintStillWaiting() async throws {
+        let names = Recorder<String>()
+        names.add("Notes")
+        let voice = await makeKeptVoice { $0.keywords = { names.all } }
+        try await voice.start(continuous: false)
+        clock.advance(0.4)
+        speak(0.4)
+        await waitUntil { self.statuses.all == [.speaking] }
+        await voice.cancelSpeaking()
+        names.add("Slack")
+        try await voice.start(continuous: false)
+        clock.advance(0.4)
+        speak(0.4)
+        await waitUntil { self.statuses.all.last == .speaking }
+        await voice.finishSpeaking()
+        clock.advance(0.16)
+        await tick(voice)
+        XCTAssertEqual(socket.sentTypes, ["session.update"])
+        socket.push(Server.error("unknown_parameter"))
+        socket.push(Server.updated)
+        await waitUntil { self.count(self.commit) == 1 }
+        XCTAssertEqual(count("session.update"), 2, "the first one and the one without hints")
+        socket.push(Server.committed("p1"))
+        socket.push(Server.completed("p1", "Open Slack."))
+        await waitUntil { self.submits.count == 1 }
+        XCTAssertEqual(submits, [.submit("Open Slack.", stillSpeaking: false, ticket: 4)])
+        XCTAssertFalse(statuses.all.contains(.failed))
+        await voice.abort()
+    }
+
     func testAPingThatFailsOrIsNotAnsweredEndsTheConnection() async throws {
         for pong in [FakeSocket.Pong.failure, .silence] {
             resetFakes()
