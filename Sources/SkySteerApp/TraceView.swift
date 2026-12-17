@@ -243,6 +243,7 @@ enum TraceText {
             case "approval_asked": add(event, "Asked for your approval")
             case "approval_answered": add(event, event.flag("allowed") == true ? "You allowed it" : "Not approved")
             case "checking_result": add(event, "Checking the result on a new picture")
+            case "stuck_pushed_back": add(event, "Said it was stuck; asked to try another way" + (event.word("effort").map { ", effort \($0)" } ?? ""))
             case "looked_closer": add(event, "Looked at a part of the screen closely")
             case "note_kept": add(event, "Noted what it read")
             case "task_ended": add(event, outcome(task))

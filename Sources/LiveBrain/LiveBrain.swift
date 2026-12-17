@@ -100,6 +100,9 @@ public struct Sent: Sendable {
     /// The model said done and now only looks whether it is. Nothing is sent to the Mac meanwhile: one more press of a
     /// button to be sure would already be a second message. New words or the user's Continue end it.
     private var verifying = false, looks = 0
+    /// Times the model wrote `finish stuck` and was sent back to try another way, and the effort the rest of the task
+    /// asks for: one step above the session's for each time, never above what the model takes.
+    private var pushbacks = 0, effort = ""
     /// When the last real input ended. Only a picture known to be newer can show what it did.
     private var lastInputAt: Double?
     /// A task that ended before it was finished, kept so that it can go on with what it has already done. It stays the
@@ -447,6 +450,7 @@ public struct Sent: Sendable {
         // Its pictures go with the task.
         defer { earlierScreens = EarlierScreens() }
         posted = ledger.hasSent
+        (pushbacks, effort) = (0, options.effort)
         // Going on: what was sent before still has to be seen.
         if posted { unseen = [(0, .none)] }
         // A task starts from the text of earlier ones, never from their pictures.
@@ -493,6 +497,11 @@ public struct Sent: Sendable {
                 continue
             }
             if let ending = result.ending, pending.isEmpty, !stopRequested {
+                // Someone who asks for a hard task wants it tried another way before it is given up.
+                if case .stuck = ending, !verifying, !mustHold, pushbacks < Self.maxPushbacks {
+                    pushBack()
+                    continue
+                }
                 // The screen became another one while the model called it done on the old one.
                 let isOutdated = executor.hasChangedMuch(since: frame)
                 if case .done = ending, isOutdated, verifying || !acted {
@@ -537,6 +546,22 @@ public struct Sent: Sendable {
             keep(Rejection.maxTurns.text)
             end(run, LabEvent(.failed, run: run, reason: .maxTurns, note: Rejection.maxTurns.text))
         }
+    }
+
+    static let maxPushbacks = 2
+
+    private func pushBack() {
+        pushbacks += 1
+        let offered = OpenAIModel.efforts(for: options.model)
+        if let current = ReasoningEffort(rawValue: effort), let index = offered.firstIndex(of: current), index + 1 < offered.count {
+            effort = offered[index + 1].rawValue
+        }
+        taskLog?.write("stuck_pushed_back", ["pushbacks": pushbacks, "effort": effort])
+        history.append(["role": "user", "content": (pushbacks == Self.maxPushbacks ? "This is the last chance. " : "")
+            + "You wrote finish stuck, but the task is not finished and the user still wants it done. Try a clearly different way "
+            + "than before: for example the app's menus or its menu search, a keyboard shortcut, a right-click, another app that can "
+            + "do the job, or opening the file another way. The new image shows the screen now. "
+            + "Write finish stuck only when no different way is left."])
     }
 
     /// How a reply ended the task.
@@ -631,6 +656,8 @@ public struct Sent: Sendable {
 
     /// `cancelled`: the words say to drop the task.
     private func turn(_ frame: LiveFrame) async throws -> (ending: Ending?, cancelled: Bool, pacing: Pacing) {
+        var options = self.options
+        options.effort = effort
         var request = LiveRequest(options: options, history: history, frame: frame, chain: chain)
         chain = nil
         let front = desktop.frontApp(), focus = desktop.focusedElement()
