@@ -110,21 +110,21 @@ import SkySteerCore
         backend.openSettings(for: permission)
     }
 
-    /// A session keeps the key, model and speed it started with, so changing any of them ends it at once.
+    /// A session keeps the key, model and effort it started with, so changing any of them ends it at once.
     private func draftChanged(from old: ProviderDraft) {
         visionCheck += 1
         attempt += 1
-        // The check does not use the speed, so its result still counts and is not paid for twice. One under way is dropped.
-        let speedOnly = draft.key == old.key && draft.model == old.model
-        if !speedOnly || vision == .checking { vision = .unchecked }
+        // The check does not use the effort, so its result still counts and is not paid for twice. One under way is dropped.
+        let effortOnly = draft.key == old.key && draft.model == old.model
+        if !effortOnly || vision == .checking { vision = .unchecked }
         guard mode == .live else { return }
         endSession()
-        notice = (speedOnly ? "The Execute speed changed" : "The key or model changed") + ", so the session ended. "
+        notice = (effortOnly ? "The reasoning effort changed" : "The key or model changed") + ", so the session ended. "
             + (vision == .passed ? "Choose Start Now to go on." : "Press Check Model, then Start Now.")
     }
 
-    /// Changing the speed would throw away a check or a start that is under way, which may have cost money already.
-    var canChangeSpeed: Bool { vision != .checking && !starting }
+    /// Changing the effort would throw away a check or a start that is under way, which may have cost money already.
+    var canChangeEffort: Bool { vision != .checking && !starting }
 
     func verifyModel() async {
         visionCheck += 1

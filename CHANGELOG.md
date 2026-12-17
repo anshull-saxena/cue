@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Native macOS menu-bar app (`SkySteerApp`) with Connect OpenAI setup, explicit start of Execute, floating status capsule, and Task History viewer.
 - Local packaging and trial scripts (`Scripts/package.sh`, `Scripts/try.sh`) with automatic local/Apple certificate detection, ad-hoc fallback, and `--skip-cli` compatibility.
 - Open-source documentation and GitHub templates (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, and `.github/` issue and pull request templates).
-- **Execute Speed** in setup. **Standard** stays the default. **Quick** sends `reasoning.effort` as `none` in tasks only, and may make more mistakes on complex tasks.
+- **Connect OpenAI** offers GPT-6.1 Terra (default), GPT-6.2 Sol and GPT-6.3 Astra, or any model typed under **Other…**, with an **Effort** picker that shows only the `reasoning.effort` values the chosen model takes. `low` is the default; tasks only use it, and Check Model and warm-ups always send `low`. It replaces **Execute Speed** (**Standard** was `low`, **Quick** was `none`).
 - Speech and text in any language, detected automatically. The model decides what words mean, including stopping the current task.
 - **Continue** goes on with a paused task from the current screen without repeating input. **Add to Task** corrects a running one. Task, microphone and session end separately.
 - The capsule tells **Done** from **No Action**, **Not Verified** and **Question**, and names how you took over.

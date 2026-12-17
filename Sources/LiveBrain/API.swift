@@ -23,7 +23,7 @@ public struct LiveOptions: Sendable {
 
     public init(config: ProviderConfig) {
         self.init(model: config.model)
-        effort = config.executeSpeed.effort
+        effort = config.effort.rawValue
     }
 }
 

@@ -89,7 +89,7 @@ import SkySteerCore
     }
 
     func testQuickExecuteChangesOnlyTheEffortAndKeepsTheChain() async throws {
-        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick))
+        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", effort: .noReasoning))
         let brain = try start(options: options) { request, _ in request.answer(request.number == 1 ? ["click 100 60"] : ["done"]) }
         await run(brain, "Open the report")
         XCTAssertEqual(server.requests.map { ($0.body["reasoning"] as? [String: String])?["effort"] }, ["none", "none"])

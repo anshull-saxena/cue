@@ -372,10 +372,10 @@ public struct Sent: Sendable {
     /// Takes the slow first-request cost with a synthetic image. Runs no command and sends no screen.
     public func prime() { Self.prime(options: options, key: key, log: log) }
 
-    /// The same request whatever speed the session uses.
+    /// The same request whatever effort the session uses: `low`, which every offered model takes.
     nonisolated static func primeRequest(options: LiveOptions, key: String) throws -> URLRequest {
         var options = options
-        options.effort = ExecuteSpeed.standard.effort
+        options.effort = ReasoningEffort.standard.rawValue
         let body = LiveAPI.body(options: options, history: [], words: ["role": "user", "content": "Instruction: none yet. Write done."],
                                 frame: SyntheticScreen.frame())
         return try LiveAPI.request(options: options, key: key, body: body)

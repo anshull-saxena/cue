@@ -74,7 +74,7 @@ public struct OpenAIResponsesClient: ModelClient {
             "model": config.model,
             "stream": true,
             "store": false,
-            "reasoning": ["effort": "low"],
+            "reasoning": ["effort": ReasoningEffort.standard.rawValue],
             "max_output_tokens": 4000,
             "instructions": Prompt.system,
             "input": [[

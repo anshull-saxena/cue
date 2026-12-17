@@ -46,7 +46,7 @@ import SkySteerCore
         desktop.bundles = [42: "com.example.reader"]
         let events = Collector()
         var options = LiveOptions(model: environment["SKYSTEER_LIVE_MODEL"])
-        // `none` is what the Quick Execute speed sends.
+        // `none` is the lowest reasoning effort, which GPT-6.1 Terra takes.
         if let effort = environment["SKYSTEER_LIVE_EFFORT"], !effort.isEmpty { options.effort = effort }
         let http = environment["SKYSTEER_LIVE_HTTP"] == "1" || environment["SKYSTEER_LIVE_VERBOSE"] == "1"
         let socket: @Sendable () throws -> any ResponsesChannel = { try ResponsesSocket(apiKey: key) }

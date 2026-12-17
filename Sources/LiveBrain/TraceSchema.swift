@@ -65,7 +65,7 @@ enum TraceSchema {
         // The tier the server says it used.
         "tier": ["auto", "default", "fast", "flex", "priority", "scale"],
         // Asked for in `request_sent`, reported by the server in `response_done`.
-        "effort": ["none", "minimal", "low", "medium", "high", "xhigh"],
+        "effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
     ]
 
     /// Nil for a line that is no known event. Unknown fields are dropped; an unknown value of a known one becomes "other".

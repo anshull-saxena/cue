@@ -87,23 +87,23 @@ import SkySteerCore
         if case .failed = model.vision {} else { XCTFail("The newer check decides") }
     }
 
-    // MARK: Execute speed
+    // MARK: Reasoning effort
 
     func testChangingTheSpeedEndsExecuteButKeepsThePaidCheck() async {
         let backend = FakeBackend(grants: all)
         let model = await executing(backend)
-        XCTAssertEqual(backend.liveRequests.map(\.config.executeSpeed), [.standard])
+        XCTAssertEqual(backend.liveRequests.map(\.config.effort), [.standard])
         await model.toggleTalk()
         model.submitTask("Open Notes.")
         let callbacks = backend.callbacks[0]
         let checks = backend.visionCalls, primed = backend.primedModels.count
 
-        model.draft.executeSpeed = .quick
+        model.draft.effort = .noReasoning
         XCTAssertEqual(backend.runs[0].stops, 1)
         XCTAssertFalse(model.talking)
         assertEnded(model)
         XCTAssertEqual(model.vision, .passed)
-        XCTAssertEqual(model.notice, "The Execute speed changed, so the session ended. Choose Start Now to go on.")
+        XCTAssertEqual(model.notice, "The reasoning effort changed, so the session ended. Choose Start Now to go on.")
         callbacks.onEvent(LabEvent(.instruction, run: 2, note: "late"))
         await drainMain()
         XCTAssertEqual(model.hud.phase, .ready, "the old session can no longer change anything")
@@ -114,7 +114,7 @@ import SkySteerCore
         // Only the user's press starts it at the new speed.
         XCTAssertEqual(backend.liveRequests.count, 1)
         await model.startExecute()
-        XCTAssertEqual(backend.liveRequests.last?.config.executeSpeed, .quick)
+        XCTAssertEqual(backend.liveRequests.last?.config.effort, .noReasoning)
         XCTAssertEqual(backend.visionCalls, checks)
     }
 
@@ -122,13 +122,13 @@ import SkySteerCore
         let backend = FakeBackend(grants: all)
         let model = AppModel(backend: backend)
         model.draft.key = "test-key"
-        XCTAssertTrue(model.canChangeSpeed)
+        XCTAssertTrue(model.canChangeEffort)
         backend.holdVision = true
         let check = Task { await model.verifyModel() }
         while backend.heldVisionChecks < 1 { await Task.yield() }
-        XCTAssertFalse(model.canChangeSpeed, "setup does not offer it now")
+        XCTAssertFalse(model.canChangeEffort, "setup does not offer it now")
 
-        model.draft.executeSpeed = .quick
+        model.draft.effort = .noReasoning
         XCTAssertEqual(model.vision, .unchecked)
         backend.releaseVision()
         await check.value
@@ -142,32 +142,72 @@ import SkySteerCore
         backend.holdLive = true
         let start = Task { await model.startExecute() }
         while !backend.isHoldingLive { await Task.yield() }
-        XCTAssertFalse(model.canChangeSpeed)
-        model.draft.executeSpeed = .quick
+        XCTAssertFalse(model.canChangeEffort)
+        model.draft.effort = .noReasoning
         backend.releaseLive()
         await start.value
         assertEnded(model)
         XCTAssertEqual(backend.runs[0].shutdowns, 1)
         XCTAssertEqual(model.vision, .passed)
-        XCTAssertTrue(model.canChangeSpeed)
+        XCTAssertTrue(model.canChangeEffort)
     }
 
     func testAnotherModelGoesBackToStandard() {
         var draft = ProviderDraft()
-        XCTAssertEqual(draft.executeSpeed, .standard)
-        draft.executeSpeed = .quick
+        XCTAssertEqual(draft.effort, .standard)
+        draft.effort = .noReasoning
         draft.key = "test-key"
-        XCTAssertEqual(draft.executeSpeed, .quick)
+        XCTAssertEqual(draft.effort, .noReasoning)
         draft.model = "custom-model"
-        XCTAssertEqual(draft.executeSpeed, .standard)
-        draft.executeSpeed = .quick
+        XCTAssertEqual(draft.effort, .standard)
+        draft.effort = .noReasoning
         draft.model = ProviderDraft.defaultModel
-        XCTAssertEqual(draft.executeSpeed, .standard)
+        XCTAssertEqual(draft.effort, .standard)
 
         let model = AppModel(backend: FakeBackend())
-        model.draft.executeSpeed = .quick
+        model.draft.effort = .noReasoning
         model.draft.model = "custom-model"
-        XCTAssertEqual(model.draft.executeSpeed, .standard)
+        XCTAssertEqual(model.draft.effort, .standard)
+    }
+
+    func testEachOfferedModelShowsOnlyTheEffortsItsPageLists() {
+        XCTAssertEqual(OpenAIModel.offered.map(\.id), ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"])
+        XCTAssertEqual(ProviderDraft.defaultModel, OpenAIModel.terra.id)
+        var draft = ProviderDraft()
+        XCTAssertEqual(draft.efforts.map(\.rawValue), ["none", "low", "medium", "high", "xhigh", "max"])
+        for id in ["gpt-6.2-sol", "gpt-6.3-astra"] {
+            draft.model = id
+            XCTAssertEqual(draft.efforts.map(\.rawValue), ["low", "medium", "high", "xhigh", "max"], id)
+        }
+        draft.model = "custom-model"
+        XCTAssertEqual(draft.efforts, [.noReasoning, .low], "a typed model keeps what setup offered before")
+    }
+
+    func testSwitchingModelNeverKeepsAnEffortItRejects() {
+        let model = AppModel(backend: FakeBackend())
+        model.draft.key = "test-key"
+        model.draft.effort = .noReasoning
+        model.draft.model = OpenAIModel.sol.id
+        XCTAssertEqual(model.draft.effort, .low)
+        guard case .success(let config) = model.draft.config(environment: [:]) else { return XCTFail("low suits Sol") }
+        XCTAssertEqual(config.effort, .low)
+
+        // Even set by hand, an effort the model rejects never becomes a config, and so never a task or a check.
+        model.draft.effort = .noReasoning
+        guard case .failure(.unsupportedEffort) = model.draft.config(environment: [:]) else { return XCTFail("Sol rejects none") }
+        XCTAssertThrowsError(try ProviderConfig(model: OpenAIModel.astra.id, apiKey: "k", effort: .noReasoning).validate())
+        XCTAssertNoThrow(try ProviderConfig(model: OpenAIModel.astra.id, apiKey: "k", effort: .max).validate())
+    }
+
+    func testTheChosenModelAndEffortReachTheTask() async {
+        let backend = FakeBackend(grants: all)
+        let model = await connectedModel(backend)
+        model.draft.model = OpenAIModel.astra.id
+        model.draft.effort = .xhigh
+        await model.verifyModel()
+        await model.startExecute()
+        XCTAssertEqual(backend.liveRequests.last?.config.model, "gpt-6.3-astra")
+        XCTAssertEqual(backend.liveRequests.last?.config.effort, .xhigh)
     }
 
     func testFailedRecheckEndsExecute() async {

@@ -12,6 +12,8 @@ struct ConnectView: View {
     let start: () -> Void
     /// What the user has opened or folded by hand, until the step itself moves on.
     @State private var unfolded: [Step: Bool] = [:]
+    /// Other was chosen, so the model field shows even while it still holds an offered model.
+    @State private var typingModel = false
     @FocusState private var keyFocused: Bool
 
     var body: some View {
@@ -108,7 +110,7 @@ struct ConnectView: View {
     private var openAICard: some View {
         Card {
             stepHeader(.openAI, "Connect OpenAI", model.vision == .passed ? .done : model.hasRequiredAccess ? .next(2) : .later(2),
-                       summary: model.vision == .passed ? "Connected" : nil)
+                       summary: model.vision == .passed ? "\(modelName) · \(model.draft.effort.rawValue)" : nil)
             if isOpen(.openAI) {
                 Divider().overlay(Theme.border)
                 VStack(alignment: .leading, spacing: Theme.medium) {
@@ -128,15 +130,54 @@ struct ConnectView: View {
                     }
                     HStack(spacing: Theme.medium) {
                         Text("Model").font(Theme.body).foregroundStyle(Theme.textSecondary)
-                        TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
-                            .textFieldStyle(.plain).font(Theme.body)
+                        Picker("Model", selection: modelChoice) {
+                            ForEach(OpenAIModel.offered) { Text($0.name).tag($0.id) }
+                            Divider()
+                            Text("Other…").tag(Self.otherModel)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        if typesModel {
+                            TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
+                                .textFieldStyle(.plain).font(Theme.body)
+                        }
+                        Spacer(minLength: 0)
                         if !model.draft.key.isEmpty { Button("Forget Key", action: model.forgetKey).buttonStyle(PillButtonStyle()) }
                     }
                     .frame(minHeight: 24)
                     .padding(.leading, Theme.small)
+                    HStack(spacing: Theme.medium) {
+                        Text("Effort").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
+                        // Only what this model's OpenAI page lists, so a task never sends one it rejects.
+                        Picker("Reasoning effort", selection: $model.draft.effort) {
+                            ForEach(model.draft.efforts, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: CGFloat(model.draft.efforts.count) * 64, alignment: .leading)
+                        .disabled(!model.canChangeEffort)
+                        .help("Reasoning effort for tasks. Higher is slower and more careful. Changing it ends a session.")
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, Theme.small)
                 }
             }
         }
+    }
+
+    private static let otherModel = "other"
+
+    private var typesModel: Bool { typingModel || !OpenAIModel.offered.contains { $0.id == model.draft.model } }
+
+    private var modelName: String { OpenAIModel.offered.first { $0.id == model.draft.model }?.name ?? model.draft.model }
+
+    /// An offered model by name, or Other, which shows the field and keeps the name until it is edited.
+    private var modelChoice: Binding<String> {
+        Binding(get: { typesModel ? Self.otherModel : model.draft.model },
+                set: { choice in
+                    typingModel = choice == Self.otherModel
+                    if !typingModel { model.draft.model = choice }
+                })
     }
 
     /// Return checks the model. While Mac access is still to be allowed the button is not the one that stands out: macOS may
@@ -181,7 +222,7 @@ struct ConnectView: View {
 
 }
 
-/// The two choices that shape every task, always in view.
+/// The talk key, always in view.
 struct PreferencesCard: View {
     @ObservedObject var model: AppModel
     @StateObject private var keys = HeldKeys()
@@ -202,17 +243,6 @@ struct PreferencesCard: View {
                 .accessibilityHint("Opens the choice of keys.")
             }
             if choosing { choices }
-            Divider().overlay(Theme.border)
-            row("Execute Speed", model.hasLive ? "Changing it ends this session." : "Quick is faster but less careful.") {
-                Picker("Execute speed", selection: $model.draft.executeSpeed) {
-                    Text("Standard").tag(ExecuteSpeed.standard)
-                    Text("Quick").tag(ExecuteSpeed.quick)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(!model.canChangeSpeed)
-            }
         }
         .onChange(of: keys.down) { _, key in if choosing, let key { choose(key) } }
     }

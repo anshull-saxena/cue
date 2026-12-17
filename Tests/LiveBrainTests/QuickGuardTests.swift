@@ -180,12 +180,12 @@ final class RequestShapeTests: XCTestCase {
     }
 
     func testTasksUseTheChosenSpeed() throws {
-        func body(_ speed: ExecuteSpeed) throws -> [String: Any] {
-            let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", apiKey: "k", executeSpeed: speed))
+        func body(_ speed: ReasoningEffort) throws -> [String: Any] {
+            let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", apiKey: "k", effort: speed))
             return LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1))
         }
         func effort(_ body: [String: Any]) -> String? { (body["reasoning"] as? [String: String])?["effort"] }
-        var quick = try body(.quick), standard = try body(.standard)
+        var quick = try body(.noReasoning), standard = try body(.standard)
         XCTAssertEqual(effort(quick), "none")
         XCTAssertEqual(effort(standard), "low")
         quick["reasoning"] = nil
@@ -193,8 +193,18 @@ final class RequestShapeTests: XCTestCase {
         XCTAssertEqual(quick as NSDictionary, standard as NSDictionary, "picture, tier and instructions are the same")
     }
 
+    func testATaskSendsTheChosenEffortAndTheWarmUpStaysLow() throws {
+        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.2-sol", apiKey: "k", effort: .max))
+        XCTAssertEqual(options.model, "gpt-6.2-sol")
+        let body = LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1))
+        XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "max")
+        let data = try XCTUnwrap(LiveBrain.primeRequest(options: options, key: "k").httpBody)
+        let prime = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((prime["reasoning"] as? [String: String])?["effort"], "low")
+    }
+
     func testWarmUpIsTheSameAtEitherSpeed() throws {
-        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", executeSpeed: .quick))
+        let options = LiveOptions(config: ProviderConfig(model: "gpt-6.1-terra", effort: .noReasoning))
         XCTAssertEqual(options.effort, "none")
         let data = try XCTUnwrap(LiveBrain.primeRequest(options: options, key: "k").httpBody)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -34,11 +34,11 @@ final class OpenAIResponsesTests: XCTestCase {
         XCTAssertFalse(String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains(fakeKey))
     }
 
-    func testTheModelCheckNeverUsesTheExecuteSpeed() async throws {
-        XCTAssertEqual(ProviderConfig(model: "custom-model").executeSpeed, .standard)
-        XCTAssertEqual([ExecuteSpeed.standard, .quick].map(\.effort), ["low", "none"])
+    func testTheModelCheckNeverUsesTheReasoningEffort() async throws {
+        XCTAssertEqual(ProviderConfig(model: "custom-model").effort, .standard)
+        XCTAssertEqual([ReasoningEffort.standard, .noReasoning].map(\.rawValue), ["low", "none"])
         let transport = FakeTransport(chunks: [sse("response.completed")])
-        let config = ProviderConfig(model: "custom-model", apiKey: fakeKey, executeSpeed: .quick)
+        let config = ProviderConfig(model: "custom-model", apiKey: fakeKey, effort: .noReasoning)
         _ = await collect(try OpenAIResponsesClient(config: config, transport: transport).stream(sampleRequest()))
         let body = jsonBody(try XCTUnwrap(transport.requests.first))
         XCTAssertEqual((body["reasoning"] as? [String: Any])?["effort"] as? String, "low")

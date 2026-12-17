@@ -45,10 +45,20 @@ import XCTest
 
         await first.startExecute()
         try draw(first, "6-running")
-        first.draft.executeSpeed = .quick
+        first.draft.effort = .noReasoning
         XCTAssertNotNil(first.notice)
         try draw(first, "7-ended")
         XCTAssertFalse(backend.permissionCalls.contains { $0.0 == .microphone && $0.1 })
+    }
+
+    func testDrawsEachModelWithItsEfforts() async throws {
+        let backend = FakeBackend(grants: .execute)
+        let model = AppModel(backend: backend)
+        await model.refreshPermissions()
+        for id in OpenAIModel.offered.map(\.id) + ["custom-model"] {
+            model.draft.model = id
+            try draw(model, "model-\(id)")
+        }
     }
 
     func testDrawsTheChoiceOfTalkKeys() async throws {
