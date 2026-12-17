@@ -164,7 +164,6 @@ final class HUDStateTests: XCTestCase {
 
     private let resultCards: [(LabEvent, HUDState.Phase, Bool)] = [
         (LabEvent(.failed, run: 1, reason: .maxTurns), .failed, true),
-        (LabEvent(.finished, run: 1, note: "The File menu is open."), .done, false),
         (LabEvent(.stopped, run: 1, reason: .cancelled), .stopped, false),
     ]
 
@@ -184,6 +183,30 @@ final class HUDStateTests: XCTestCase {
                 XCTAssertEqual(hud.detail, detail)
                 XCTAssertEqual(hud.isResumable, resumable)
             }
+        }
+    }
+
+    /// Done shows for a moment and then looks like Ready, so sound without words must not show it again.
+    func testSoundWithoutWordsDoesNotBringBackDone() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.finished, run: 1, note: "The File menu is open."))
+        hud.voice(listening: true)
+        XCTAssertEqual(hud.phase, .listening)
+        hud.voice(listening: false)
+        XCTAssertEqual(hud.phase, .ready)
+        XCTAssertNil(hud.detail)
+    }
+
+    func testAnEventThatChangesNothingKeepsTheCoveredCard() {
+        for (event, phase, _) in resultCards {
+            var hud = HUDState()
+            hud.apply(event)
+            let card = hud
+            hud.voice(listening: true)
+            hud.apply(LabEvent(.stopped, run: 1, reason: .superseded))
+            XCTAssertEqual(hud.phase, .listening)
+            hud.voice(listening: false)
+            XCTAssertEqual(hud, card, "\(phase)")
         }
     }
 
@@ -210,19 +233,28 @@ final class HUDStateTests: XCTestCase {
         }
     }
 
-    func testHandsFreeWaitingShowsListeningOnlyOverReady() {
+    func testHandsFreeWaitingKeepsFailedAndStoppedCards() {
         var hud = HUDState()
         hud.voiceWaiting()
         XCTAssertEqual(hud.phase, .listening)
         hud.voiceWaiting()
         XCTAssertEqual(hud.phase, .listening)
+        for (event, phase, _) in resultCards {
+            hud.apply(event)
+            hud.voiceWaiting()
+            XCTAssertEqual(hud.phase, phase, "turning hands-free on does not hide a card")
+            hud.voice(listening: true)
+            hud.voiceWaiting()
+            XCTAssertEqual(hud.phase, phase)
+            XCTAssertEqual(hud.detail, event.reason?.userText)
+        }
+    }
+
+    func testHandsFreeWaitingShowsListeningOverDone() {
+        var hud = HUDState()
         hud.apply(LabEvent(.finished, run: 1, note: "Done."))
         hud.voiceWaiting()
-        XCTAssertEqual(hud.phase, .done, "turning hands-free on does not hide a card")
-        hud.voice(listening: true)
-        hud.voiceWaiting()
-        XCTAssertEqual(hud.phase, .done)
-        XCTAssertEqual(hud.detail, "Done.")
+        XCTAssertEqual(hud.phase, .listening)
     }
 
     func testEveryRejectionHasEnglishText() {

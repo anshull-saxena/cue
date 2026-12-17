@@ -24,7 +24,8 @@ struct HUDState: Equatable {
     private(set) var anchor: CGPoint?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
-    /// A Failed, Done or Stopped card that Listening covers while the microphone hears something.
+    /// A Failed or Stopped card that Listening covers while the microphone hears something. Done is not kept: it
+    /// shows for a moment and then looks like Ready, so bringing it back would show it again.
     private var covered: Card?
 
     private struct Card: Equatable {
@@ -68,8 +69,6 @@ struct HUDState: Equatable {
             // Late events from the run the user took over must not wake it up.
             return
         }
-        // Something happened since the microphone covered the card, so the card is out of date.
-        covered = nil
         switch event.kind {
         case .speechStarted:
             set(.listening)
@@ -115,8 +114,8 @@ struct HUDState: Equatable {
         }
     }
 
-    /// Voice status arrives outside the run numbering. Listening covers a Failed, Done or Stopped card while the
-    /// microphone hears something; the card comes back when the listening ends with nothing else in between.
+    /// Voice status arrives outside the run numbering. Listening covers a Failed or Stopped card while the microphone
+    /// hears something; the card comes back when the listening ends with nothing else in between.
     mutating func voice(listening: Bool) {
         // An open task keeps saying what it does, and can be stopped. The microphone button shows who listens.
         guard !isActive || phase == .listening else { return }
@@ -124,7 +123,7 @@ struct HUDState: Equatable {
         guard ![.paused, .asking, .unverified, .noAction, .answered].contains(phase) else { return }
         if listening {
             guard phase != .listening else { return }
-            let card = [.failed, .done, .stopped].contains(phase) ? Card(phase: phase, detail: detail) : nil
+            let card = Self.keptCards.contains(phase) ? Card(phase: phase, detail: detail) : nil
             set(.listening)
             covered = card
         } else if phase == .listening {
@@ -133,10 +132,12 @@ struct HUDState: Equatable {
         }
     }
 
-    /// Hands-free is on and hears nothing: a card that speech covered comes back, and only Ready says Listening.
+    /// Hands-free is on and hears nothing: a Failed or Stopped card stays or comes back; elsewhere it says Listening.
     mutating func voiceWaiting() {
-        voice(listening: phase == .ready || (phase == .listening && covered == nil))
+        voice(listening: covered == nil && !Self.keptCards.contains(phase))
     }
+
+    private static let keptCards: [Phase] = [.failed, .stopped]
 
     mutating func stoppedByUser() {
         set(.stopped)
