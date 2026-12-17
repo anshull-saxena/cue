@@ -43,6 +43,8 @@ extension [Permission: Bool] {
     var grants: [Permission: Bool]
     var talkKey = TalkKey.standard
     var recordsSessions = false
+    var savedModel: String?
+    var savedEffort: String?
     var visionError: Error?
     var liveError: Error?
     var holdLive = false

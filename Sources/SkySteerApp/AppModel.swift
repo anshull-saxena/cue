@@ -13,7 +13,8 @@ import SkySteerCore
 
     @Published private(set) var mode: Mode = .idle
     @Published private(set) var hud = HUDState()
-    @Published var draft = ProviderDraft() { didSet { if draft != oldValue { draftChanged(from: oldValue) } } }
+    /// Starts from the model and effort kept from the last launch; setting it in `init` changes nothing else.
+    @Published var draft: ProviderDraft { didSet { if draft != oldValue { draftChanged(from: oldValue) } } }
     @Published private(set) var permissions: [Permission: Bool] = [:]
     @Published private(set) var vision: Vision = .unchecked
     @Published private(set) var notice: String?
@@ -60,6 +61,7 @@ import SkySteerCore
     /// Creating the model never asks for a permission, reads the Keychain or opens a connection; `loadSavedKey` reads it.
     init(backend: Backend) {
         self.backend = backend
+        draft = ProviderDraft(model: backend.savedModel, effort: backend.savedEffort)
         talkKey = backend.talkKey
         talkKeySetting = TalkKeySetting(backend.talkKey)
         isRecording = backend.recordsSessions
@@ -114,6 +116,9 @@ import SkySteerCore
 
     /// A session keeps the key, model and effort it started with, so changing any of them ends it at once.
     private func draftChanged(from old: ProviderDraft) {
+        if draft.model != old.model || draft.effort != old.effort {
+            (backend.savedModel, backend.savedEffort) = (draft.model, draft.effort.rawValue)
+        }
         visionCheck += 1
         attempt += 1
         // The check does not use the effort, so its result still counts and is not paid for twice. One under way is dropped.

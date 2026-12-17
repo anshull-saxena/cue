@@ -75,9 +75,16 @@ Set **Effort** under **Connect OpenAI** in **Settings…** to choose how much th
 
 `low` is the default. `none` skips reasoning and may make more mistakes on complex tasks; Sol and Astra reject it. Higher values are slower and more careful.
 
+The model and effort you choose are remembered for the next launch; the key stays in the Keychain. For scripted runs, set them before launch; **Check Model** is still needed after each launch:
+
+```sh
+defaults write io.github.withalignai.skysteer model gpt-6.3-astra
+defaults write io.github.withalignai.skysteer effort medium
+```
+
 Only tasks use this setting. **Check Model** and warm-up requests always send `low`, so passing **Check Model** does not show that a typed model supports `none`. The service tier, screenshot quality, context, and every safety check stay the same.
 
-Once **Check Model** passes, the step folds to the model and effort, such as `GPT-6.1 Terra · low`; open it to change them. Switching ends a running session, so choose **Start Now** again. If **Check Model** already passed for the same key and model, the result still counts. Changing the model or quitting Open Voice Cursor returns to `low`.
+Once **Check Model** passes, the step folds to the model and effort, such as `GPT-6.1 Terra · low`; open it to change them. Switching ends a running session, so choose **Start Now** again. If **Check Model** already passed for the same key and model, the result still counts. Changing the model returns to `low`.
 
 ## Keeping permissions across rebuilds
 
