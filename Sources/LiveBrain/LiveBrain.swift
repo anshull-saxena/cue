@@ -479,8 +479,9 @@ public struct Sent: Sendable {
                 // The screen became another one while the model called it done on the old one.
                 let isOutdated = executor.hasChangedMuch(since: frame)
                 if case .done = ending, isOutdated, verifying || !acted {
-                    outdated += 1
-                    if outdated > 2 { return conclude(.unverified("")) }
+                    // The final check has one budget, whatever makes it look again.
+                    if verifying { looks += 1 } else { outdated += 1 }
+                    if (verifying ? looks : outdated) > 2 { return conclude(.unverified("")) }
                     history.append(["role": "user", "content": "Much of the screen changed while you replied. Look at the new image: is it done?"])
                     continue
                 }
@@ -676,8 +677,8 @@ public struct Sent: Sendable {
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
         var lineCount = 0, skipped = 0, refused = false, noted = false, invalid: String?
-        /// The last line was a wait that ended early while an app was opening; a key went on after such a wait.
-        var cutShort = false, onlyKeys = false
+        /// The last line was a wait that ended early while an app was opening. Only a key goes on after it.
+        var cutShort = false
         var lost: Error?
         do { for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, so the rest of it must not run, whether or not it
@@ -690,11 +691,9 @@ public struct Sent: Sendable {
                 continue
             }
             if commands == options.maxCommandsPerTurn { results.append("only \(commands) commands run per turn"); break }
-            // Keys for the app that was just opened need no new picture. A point is from the picture before it.
-            if onlyKeys, let next = try? Step(line: line), !next.coordinates.isEmpty { break }
             if cutShort {
                 guard (try? Step(line: line))?.command.usesKeyboard == true else { break }
-                (cutShort, onlyKeys) = (false, true)
+                cutShort = false
                 results[results.count - 1] = "wait: sent"
             }
             said.append(line)
@@ -725,6 +724,14 @@ public struct Sent: Sendable {
                 invalid = error.code
                 refusal = .invalid
                 emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command SkySteer could not read."))
+                break
+            }
+            // Keys for an app the reply has brought to the front need no new picture. A point is from the picture before it.
+            if step.hasPoint, executor.hasSwitchedApp(in: turn) {
+                let message = "not done: the point is from the image before the app opened; look at the new image"
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
+                                                              "result": "refused", "reason": "app_opened", "message": message])
+                results.append("\(step.name): \(message)")
                 break
             }
             switch step.command {

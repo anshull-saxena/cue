@@ -361,6 +361,7 @@ struct StepContext {
             }
         }
         let started = nowMs(), latest = frames.latest, windows = step.command.usesKeyboard ? desktop.windows() : []
+        let front = desktop.frontApp()?.pid
         // What had the keyboard before a click, so typing can tell whether the click moved it.
         let before = step.command.isPointer ? desktop.focusedElement() : nil
         if case .click(_, _, .left) = step.command { beforeClick = frames.latest }
@@ -372,7 +373,7 @@ struct StepContext {
         try await inject(step.command, points, target: target, seen: expected(context).frame, run: context.run)
         if case .wait = step.command {} else { earlyWakes = 0 }
         if let typed { evidence = typed }
-        noteKeyboard(step.command, context, sentTo: target.element, at: started, latest: latest, windows: windows)
+        noteKeyboard(step.command, context, sentTo: target.element, at: started, latest: latest, windows: windows, front: front)
         switch step.command {
         case .click(_, _, let kind):
             if kind == .left, target.isTextInput { evidence = .focusing }
@@ -406,9 +407,11 @@ struct StepContext {
         var front: Int32??, focus: ElementRef??
         /// The screen and windows the next key or wait is compared with.
         var frame: LiveFrame, windows: [WindowStamp]
-        /// Set from `open_app` to the first key after it: when that key may be sent. What changes until then is the app
-        /// opening, as the model meant, so only the app in front is compared.
+        /// Set from an `open_app` that brought another app to the front to the first key after it: when that key may be
+        /// sent. What changes until then is the app opening, as the model meant, so only the app in front is compared.
         var opening: Double?
+        /// The reply has brought another app to the front, so points from the picture the model saw mean nothing any more.
+        var hasSwitchedApp = false
     }
     private var keyboard: Keyboard?
     /// Keys in a row that were held back because much of the screen had changed. The brain gives up after a few: a screen
@@ -426,8 +429,11 @@ struct StepContext {
                         frame: context.frame, windows: context.windows)
     }
 
-    /// The reply of `turn` has opened an app and pressed no key since.
+    /// The reply of `turn` has brought another app to the front and pressed no key since.
     func isOpeningApp(in turn: Int) -> Bool { keyboard?.turn == turn && keyboard?.opening != nil }
+
+    /// The reply of `turn` has brought another app to the front.
+    func hasSwitchedApp(in turn: Int) -> Bool { keyboard?.turn == turn && keyboard?.hasSwitchedApp == true }
 
     /// A wait after `open_app` ends early for the sake of the next picture. A key that follows needs no picture but an app
     /// that is ready, so it gets the rest of the time the model asked for.
@@ -463,9 +469,9 @@ struct StepContext {
     }
 
     /// What the next key of the reply may expect after `command`.
-    /// `latest` and `windows` are from right before it was sent.
+    /// `latest`, `windows` and `front`, the app in front, are from right before it was sent.
     private func noteKeyboard(_ command: LiveCommand, _ context: StepContext, sentTo focus: ElementRef?, at started: Double,
-                              latest: LiveFrame?, windows: [WindowStamp]) {
+                              latest: LiveFrame?, windows: [WindowStamp], front: Int32?) {
         var next = expected(context)
         let stays: Bool
         switch command {
@@ -479,9 +485,10 @@ struct StepContext {
         }
         if command.usesKeyboard { (heldBack, next.front) = (0, .some(desktop.frontApp()?.pid)) } else { next.front = nil }
         next.opening = nil
-        if case .openApp = command {
-            // It returns only once the app is in front, and the keys that follow are meant for that app.
-            (next.front, next.opening) = (.some(desktop.frontApp()?.pid), started)
+        if case .openApp = command, let opened = desktop.frontApp()?.pid, opened != front {
+            // It returns only once the app is in front, and the keys that follow are meant for that app. An app that was in
+            // front already has not opened: what changed in it since the picture is news to the model.
+            (next.front, next.opening, next.hasSwitchedApp) = (.some(opened), started, true)
         } else if command.usesKeyboard, expected(context).opening != nil, let latest {
             // From here on a change is no longer the app opening.
             (next.frame, next.windows) = (latest, windows)
@@ -742,8 +749,9 @@ struct StepContext {
     private(set) var wokeEarly = false
     private var earlyWakes = 0
 
-    /// Waits for the screen to differ from `seen`, the one the model saw or the first key after `open_app` found, at most `ms`. A screen that never rests must not
-    /// use up every turn: after two early ends without another action in between, one wait runs its full length.
+    /// Waits for the screen to differ from `seen`, the one the model saw or the first key after `open_app` found, at most
+    /// `ms`. A screen that never rests must not use up every turn: after two early ends without another action in between,
+    /// one wait runs its full length.
     private func wait(_ ms: Int, seen: LiveFrame) async throws {
         wokeEarly = false
         let deadline = nowMs() + Double(ms)
