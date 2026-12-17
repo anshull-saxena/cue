@@ -1,10 +1,21 @@
-# Open Voice Cursor
+<p align="center">
+  <img src="docs/assets/icon.png" width="80" height="80" alt="">
+</p>
 
-**Control your Mac with your voice. Open source, and fast.** An open-source alternative to OpenAI’s Skydive: say what you want, and it clicks, types, drags and scrolls in any app.
+<h1 align="center">Open Voice Cursor</h1>
+
+<p align="center">
+  <b>Control your Mac with your voice. Open source, and fast.</b><br>
+  An open-source alternative to OpenAI’s Skydive: say what you want, and it clicks, types, drags and scrolls in any app.
+</p>
+
+<p align="center">
+  <a href="https://github.com/voice-cursor/open-voice-cursor/releases/latest"><b>Download for Mac</b></a> (Apple silicon, macOS 14+) · <a href="#build-from-source">Build from source</a> · <a href="#get-started">Get started</a>
+</p>
 
 ![Open Voice Cursor and OpenAI’s Skydive playing 2048 side by side, each trying to reach a 256 tile. Skydive showed a slow connection warning throughout.](docs/assets/2048-vs-skydive.gif)
 
-Same starting board, same typed prompt, one take each. Shown at 6× speed with real-time clocks ([original speed MP4](docs/assets/2048-vs-skydive.mp4)). Skydive showed “Slow connection” throughout this run on our proxy, so read it as a demo, not a race. [How it was run](docs/arena.md#2048-next-to-skydive)
+<sub>Same starting board, same typed prompt, one take each. Shown at 6× speed with real-time clocks (<a href="docs/assets/2048-vs-skydive.mp4">original speed MP4</a>). Skydive showed “Slow connection” throughout this run on our proxy, so read it as a demo, not a race. <a href="docs/arena.md#2048-next-to-skydive">How it was run</a></sub>
 
 - **Fastest open-source agent we tested.** 912 ms median between clicks in our Speed Grid test, all ten targets hit. Skydive’s closed model took 704 ms.
 - **Beat Skydive to 256 in our 2048 demo:** 28.3 s against 82.5 s.
@@ -12,14 +23,12 @@ Same starting board, same typed prompt, one take each. Shown at 6× speed with r
 
 Made by **[Voice Cursor](https://www.voicecursor.ai/)**, [#1 Product of the Day on Product Hunt](https://www.producthunt.com/products/voice-cursor). Follow us on [X](https://x.com/VoiceCursor).
 
-**[Download for Mac](https://github.com/voice-cursor/open-voice-cursor/releases/latest)** (Apple silicon, macOS 14+) · [Build from source](#build-from-source) · [Get started](#get-started)
+## Speed
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/speed-chart-dark.svg">
   <img src="docs/assets/speed-chart-light.svg" width="840" alt="Speed Grid median time between hits. Skydive was fastest at 704 ms. Open Voice Cursor Quick led the open-source agents at 912 ms, followed by Standard at 1,166 ms and NanoSkydive at 1,884 ms. All hit 10 of 10 targets. Freefall hit 5 of 10 at 5,798 ms. OpenSky hit only one, so it had no median.">
 </picture>
-
-## Speed
 
 Our Speed Grid test shows ten targets one at a time on an 8 × 8 grid. The agent has to look again before each click. Skydive had the shortest median gap between hits (704 ms in one run). Open Voice Cursor Quick led the open-source agents at 912 ms and hit all ten targets in all three runs.
 
