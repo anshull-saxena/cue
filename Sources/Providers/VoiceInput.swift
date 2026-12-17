@@ -336,6 +336,8 @@ actor VoiceEngine {
     private var listener: Task<Void, Never>?
     /// Push to talk: when the key went down, and the sound since then while it may still be only a tap.
     private var pressedAt: TimeInterval = 0, withheld: [Data]?
+    /// Push to talk: when the microphone of this press was open. A tap or shortcut seen meanwhile is cancelled only after.
+    private var microphoneOpenedAt: TimeInterval = 0
     /// Push to talk: when the key was let go, until the last piece of sound is in.
     private var releasedAt: TimeInterval?
     private(set) var status: VoiceStatus = .off
@@ -503,6 +505,7 @@ actor VoiceEngine {
             cancelTalking()
             throw error
         }
+        microphoneOpenedAt = clock()
         startTimer()
         return true
     }
@@ -524,6 +527,14 @@ actor VoiceEngine {
         isEnding = true
         drain()
     }
+
+    /// A microphone can be slow to open, and a cancel that came meanwhile is handled only after it is. Until it had its
+    /// turn, the press may still be a tap.
+    private var mayAdmit: Bool {
+        let now = clock()
+        return now - pressedAt >= options.holdAfter && now - microphoneOpenedAt >= Self.cancelGrace
+    }
+    static let cancelGrace: TimeInterval = 0.05
 
     /// It is no tap any more.
     private func admit() {
@@ -640,7 +651,7 @@ actor VoiceEngine {
             guard openIndex != nil else { return }
             if withheld != nil { withheld?.append(chunk) } else { upload(chunk) }
             // Pieces from before the release may still come in after it, so only the time says when the last word is in.
-            if releasedAt == nil, clock() - pressedAt >= options.holdAfter { admit() }
+            if releasedAt == nil, mayAdmit { admit() }
             return
         }
         switch vad.feed(chunk) {
@@ -876,7 +887,7 @@ actor VoiceEngine {
         if isIdle { return keepAlive() }
         if let releasedAt {
             if now - releasedAt >= options.releaseTail { endTalking() }
-        } else if withheld != nil, now - pressedAt >= options.holdAfter { admit() }
+        } else if withheld != nil, mayAdmit { admit() }
         drain()
         releaseEndlessSound(now)
     }

@@ -637,6 +637,44 @@ final class VoiceInputTests: XCTestCase {
         }
     }
 
+    /// The cancel of a tap waits in line while the microphone opens. The sound that comes first does not make it a hold.
+    func testATapWhoseMicrophoneIsSlowToOpenSendsNothing() async throws {
+        for lost in [false, true] {
+            resetFakes()
+            let clock = self.clock!
+            let voice = await makeKeptVoice { $0.languages = ["en"] }
+            await makeReady(voice)
+            audio.onStart = { clock.advance(0.3) }
+            try await voice.start(continuous: false)
+            if lost {
+                socket.drop()
+                await settle()
+            }
+            speak(0.1)
+            await settle()
+            await tick(voice)
+            await voice.cancelSpeaking()
+            await settle()
+            XCTAssertEqual(socket.sentTypes, ["session.update"], "lost: \(lost)")
+            XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)], "lost: \(lost)")
+            XCTAssertFalse(statuses.all.contains(.failed) || statuses.all.contains(.speaking), "lost: \(lost)")
+            await voice.abort()
+        }
+    }
+
+    func testAQuickMicrophoneStillAdmitsAHoldAfterTheUsualTime() async throws {
+        let voice = await makeKeptVoice()
+        await makeReady(voice)
+        try await voice.start(continuous: false)
+        clock.advance(0.15)
+        await tick(voice)
+        XCTAssertTrue(statuses.all.isEmpty)
+        clock.advance(0.06)
+        await tick(voice)
+        XCTAssertEqual(statuses.all, [.speaking])
+        await voice.abort()
+    }
+
     /// Hands-free took the microphone while a sentence was transcribed, gave it back, and the key is held again before that
     /// sentence is back. The old connection says nothing about the microphone of the new hold.
     func testARetiredConnectionIsQuietDuringAHoldOnTheNextKeptOne() async throws {
