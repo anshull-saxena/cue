@@ -26,7 +26,7 @@ The three commands are in the [README](../README.md#build-from-source). Building
 
 **To speak a task**, hold **Right Command**, speak, and let go. The microphone is open only while you hold the key, and letting go ends the sentence. The first time, macOS asks for microphone access: allow it, then hold the key again. A tap does nothing, and Right Command still works in shortcuts, which drop what you were saying.
 
-For **hands-free**, press Right Command twice, or choose the microphone button in the capsule or **Talk** in the menu bar. The microphone then stays open and a short pause ends a sentence, so holding the key does nothing more. The same button or double press, or **Stop Talking** in the menu bar, turns it off. Every session starts with hands-free off.
+For **hands-free**, press Right Command twice, or choose the microphone button in the capsule or **Talk** in the menu bar. The microphone then stays open, everything it hears streams to OpenAI, and OpenAI hears where each sentence ends, so a short pause in the middle of one does not cut it. Holding the key does nothing more. The same button or double press, or **Stop Talking** in the menu bar, turns it off. Every session starts with hands-free off.
 
 The capsule shows **Listening** while you speak and **Transcribing** while your words are turned into text. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The languages and keyboards set up on your Mac and the names of open apps go with it as hints, so app names are easier to get right. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete. When no words were heard, the task goes on by itself from a new picture.
 
@@ -41,7 +41,7 @@ The task, the microphone and the session end separately:
 | Add to or correct a task | The keyboard button, now **Add to task**, pauses it while you type. Or hold **Right Command** and say it. |
 | Stop a task by button | **Stop** in the menu bar. The task is over, the microphone and session stay. |
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
-| Turn hands-free off | The microphone button, Right Command twice or **Stop Talking** in the menu bar. It stays off until you turn it on again. |
+| Turn hands-free off | The microphone button, Right Command twice or **Stop Talking** in the menu bar. The microphone closes at once; a sentence you were saying is still carried out. It stays off until you turn it on again. |
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, set [**Execute speed**](setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
@@ -51,9 +51,9 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 
 ## Known limits
 
-- **Hands-free hears everyone.** With hands-free on, speech that is not meant for SkySteer, such as music with lyrics, a video or someone else talking, can be taken as an instruction. Turn it off and hold the talk key instead when there are other voices around.
+- **Hands-free hears the room.** With music, a video or other people talking nearby, it can still take their words for an instruction; use the talk key there.
 - **A keychain prompt after each rebuild.** A build signed without an Apple team identity, as with `CODESIGN_IDENTITY=-`, counts as a new app to the keychain. Once you have saved a key, macOS asks for your login keychain password at the first launch after a rebuild, and SkySteer shows no window until you answer. **Always Allow** stops the prompt for that build.
-- **Voice needs a second model.** Speech uses `gpt-live-transcribe`, which **Check Model** does not test. Your OpenAI key needs access to it as well as to the task model. Typed tasks work without it.
+- **Voice needs more models.** The talk key uses `gpt-live-transcribe` and hands-free `gpt-transcribe`, which **Check Model** does not test. Your OpenAI key needs access to it as well as to the task model. Typed tasks work without it.
 
 ## Everyday controls
 
