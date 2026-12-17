@@ -46,7 +46,7 @@ public struct VoiceOptions: Sendable {
     public var prompt: String? = nil
     /// Languages to expect, as ISO 639-1 codes. Empty leaves them out.
     public var languages: [String] = []
-    /// Names that may be said. Asked for, off the main thread, when a connection opens and before the sound of a hold is
+    /// Names that may be said. Asked for, off the main thread, when hands-free opens and before the sound of a hold is
     /// uploaded. Never log them.
     public var keywords: @Sendable () -> [String] = { [] }
     /// Quiet that ends a sentence in continuous mode. Long enough to pause for a moment within one.
@@ -68,15 +68,14 @@ public struct VoiceOptions: Sendable {
     /// Push to talk: the microphone hands over sound in pieces, and the one under way at release still has the end of
     /// the last word. So it stays open this long after the release.
     public var releaseTail: TimeInterval = 0.15
-    /// A connection can be gone without a sign, as after sleep or a change of network. One that is kept ready is asked
-    /// this often whether it is still there.
-    public var pingEvery: TimeInterval = 15
-    /// Push to talk: between two sentences, a connection that has said nothing for this long is replaced.
-    public var silenceLimit: TimeInterval = 35
-    /// The service ends a session after an hour. Between two sentences it is replaced this long before.
-    public var expiryMargin: TimeInterval = 300
-    /// How often a connection that is kept ready is looked at, and the least time between two opened ahead of a press.
-    public var checkEvery: TimeInterval = 1, reopenAfter: TimeInterval = 15
+    /// Push to talk: a connection can be gone without a sign, so between two sentences it is asked this often whether it
+    /// is still there, and has `pongWithin` to answer. A press trusts none that has been silent for longer than both.
+    public var pingEvery: TimeInterval = 15, pongWithin: TimeInterval = 5
+    /// The service ends a session after an hour, unless it says when. Between two sentences it is replaced this long before.
+    public var sessionLength: TimeInterval = 3600, expiryMargin: TimeInterval = 300
+    /// A connection kept ready that ends is replaced at once if it has lasted for `reconnectMost`. Otherwise after
+    /// `reconnectAfter`, and after twice as long each time, up to `reconnectMost`.
+    public var reconnectAfter: TimeInterval = 15, reconnectMost: TimeInterval = 300
 
     public init() {}
 
@@ -100,16 +99,17 @@ public final class VoiceInput: Sendable {
     public init(target: any SpeechTarget, options: VoiceOptions = .init(), audio: any AudioSource,
                 connect: @escaping @Sendable () throws -> any TranscriptionSocket,
                 clock: @escaping @Sendable () -> TimeInterval = { labNow() },
+                asleep: @escaping @Sendable () -> TimeInterval = { timeAsleep() },
                 onStatus: @escaping @Sendable (VoiceStatus) -> Void,
                 onEvent: @escaping @Sendable (VoiceEvent) -> Void = { _ in },
                 onLevel: @escaping @Sendable (Double) -> Void = { _ in }) {
         controller = VoiceController(target: target, options: options, audio: audio, connect: connect,
-                                     clock: clock, onStatus: onStatus, onEvent: onEvent, onLevel: onLevel)
+                                     clock: clock, asleep: asleep, onStatus: onStatus, onEvent: onEvent, onLevel: onLevel)
     }
 
-    /// Keeps a connection ready for push to talk until `abort`, so a press need not wait for one. Opens no microphone and
-    /// sends no sound. One that closes is replaced in the background.
-    public func keepReady() async { await controller.keepReady() }
+    /// Keeps a connection ready for push to talk until `retire` or `abort`, so a press need not wait for one. Opens no
+    /// microphone and sends neither sound nor hints. `allowed` is asked each time before one is opened.
+    public func keepReady(if allowed: @escaping @Sendable () -> Bool) async { await controller.keepReady(if: allowed) }
 
     /// Opens the microphone and a transcription connection. `continuous: false` is push to talk: actions are held from
     /// this moment until what was said is transcribed. Its connection stays open for the next press, its microphone not.
@@ -123,15 +123,21 @@ public final class VoiceInput: Sendable {
     public func cancelSpeaking() async { await controller.cancelSpeaking() }
 
     /// Push to talk gives the microphone up, and it is closed when this returns. What was let go of is still delivered;
-    /// that connection closes after that, or now.
+    /// the connection closes after that, or now, and none is kept ready.
     public func retire() async { await controller.retire() }
 
     /// Closes at once. Anything that arrives afterwards is discarded.
     public func abort() async { await controller.abort() }
 
     var currentEngine: VoiceEngine? { get async { await controller.engine } }
-    /// What `keepReady` does by itself every `checkEvery`.
-    func checkConnection() async { await controller.check() }
+    /// Before the last connection opened ahead of a press, or the next one.
+    var reconnectPause: TimeInterval { get async { await controller.pause } }
+}
+
+/// How long the Mac has slept since it started. `labNow` leaves that time out.
+public func timeAsleep() -> TimeInterval {
+    let awake = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    return Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - awake) / 1_000_000_000
 }
 
 actor VoiceController {
@@ -140,21 +146,23 @@ actor VoiceController {
     private let audio: any AudioSource
     private let connect: @Sendable () throws -> any TranscriptionSocket
     private let clock: @Sendable () -> TimeInterval
+    private let asleep: @Sendable () -> TimeInterval
     private let onStatus: @Sendable (VoiceStatus) -> Void
     private let onEvent: @Sendable (VoiceEvent) -> Void
     private let onLevel: @Sendable (Double) -> Void
     private(set) var engine: VoiceEngine?
-    /// Replaced, but still waiting for the transcript of their last sentence.
+    private var openedAt: TimeInterval = 0
+    /// Replaced or retired, but perhaps still waiting for the transcript of their last sentence.
     private var ending: [VoiceEngine] = []
-    private var keeper: Task<Void, Never>?
-    /// The check under way. A press waits for it, and no check begins during a press, so each sees the engine of the other.
-    private var checking: Task<Void, Never>?
-    private var isStarting = false
-    /// When a connection was last opened ahead of a press.
-    private var reopenedAt: ContinuousClock.Instant?
+    private var isAborted = false
+    /// Set while a connection is kept ready: whether one may be opened ahead of a press.
+    private var mayConnect: (@Sendable () -> Bool)?
+    private var reopening: Task<Void, Never>?
+    private(set) var pause: TimeInterval = 0
 
     init(target: any SpeechTarget, options: VoiceOptions, audio: any AudioSource,
          connect: @escaping @Sendable () throws -> any TranscriptionSocket, clock: @escaping @Sendable () -> TimeInterval,
+         asleep: @escaping @Sendable () -> TimeInterval,
          onStatus: @escaping @Sendable (VoiceStatus) -> Void, onEvent: @escaping @Sendable (VoiceEvent) -> Void,
          onLevel: @escaping @Sendable (Double) -> Void) {
         self.target = target
@@ -162,83 +170,94 @@ actor VoiceController {
         self.audio = audio
         self.connect = connect
         self.clock = clock
+        self.asleep = asleep
         self.onStatus = onStatus
         self.onEvent = onEvent
         self.onLevel = onLevel
     }
 
-    func keepReady() {
-        guard keeper == nil else { return }
-        let pause = UInt64(options.checkEvery * 1_000_000_000)
-        keeper = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.check()
-                try? await Task.sleep(nanoseconds: pause)
-            }
-        }
+    func keepReady(if allowed: @escaping @Sendable () -> Bool) async {
+        guard !isAborted else { return }
+        mayConnect = allowed
+        await openAhead()
     }
 
-    func check() async {
-        guard keeper != nil, !isStarting, checking == nil else { return }
-        let task = Task { await replaceLost() }
-        checking = task
-        await task.value
-        checking = nil
+    private func openAhead() async {
+        guard engine == nil, let mayConnect, mayConnect() else { return }
+        // If it cannot open, `ended` hears of it.
+        try? await makeEngine(continuous: false).start(talking: false)
     }
 
-    private func replaceLost() async {
-        if let engine, await !engine.checkIsOver() { return }
-        // The session may have ended meanwhile. A service that refuses or drops every connection is not asked all the time.
-        guard keeper != nil, reopenedAt.map({ ContinuousClock.now - $0 >= .seconds(options.reopenAfter) }) ?? true else { return }
-        reopenedAt = .now
-        let next = makeEngine(continuous: false)
-        engine = next
-        // If it cannot open, a press tries again and tells the user.
-        do { try await next.start(talking: false) } catch { if engine === next { engine = nil } }
-    }
-
+    /// The current one from here on, so a press, an abort and the next connection opened ahead all see it at once.
     private func makeEngine(continuous: Bool) -> VoiceEngine {
-        VoiceEngine(target: target, options: options, audio: audio, connect: connect, continuous: continuous,
-                    clock: clock, onStatus: onStatus, onEvent: onEvent, onLevel: onLevel)
+        let next = VoiceEngine(target: target, options: options, audio: audio, connect: connect, continuous: continuous,
+                               clock: clock, asleep: asleep, onStatus: onStatus, onEvent: onEvent, onLevel: onLevel,
+                               onOver: { [weak self] engine, error in Task { await self?.ended(engine, error) } })
+        (engine, openedAt) = (next, clock() + asleep())
+        return next
+    }
+
+    private func ended(_ old: VoiceEngine, _ error: ProviderError?) {
+        ending.removeAll { $0 === old }
+        guard engine === old else { return }
+        engine = nil
+        reopening?.cancel()
+        // The next press tries again and tells the user.
+        guard mayConnect != nil, error?.staysUntilFixed != true else { return }
+        let lasted = clock() + asleep() - openedAt >= options.reconnectMost
+        pause = lasted ? 0 : min(max(pause * 2, options.reconnectAfter), options.reconnectMost)
+        reopening = Task { [weak self, pause] in
+            guard (try? await Task.sleep(for: .seconds(pause), clock: .continuous)) != nil else { return }
+            await self?.openAhead()
+        }
     }
 
     func start(continuous: Bool) async throws {
-        isStarting = true
-        defer { isStarting = false }
-        await checking?.value
-        if !continuous, let engine, await !engine.isStale, try await engine.beginTalking() { return }
-        if let old = engine {
-            // A connection that is only waiting for its last finals may finish on its own;
-            // one that is still listening is closed so two microphones never run at once.
-            var waiting: [VoiceEngine] = []
-            for other in ending + [old] where await other.giveWay() { waiting.append(other) }
-            (ending, engine) = (waiting, nil)
-        }
+        if !continuous, let engine, try await engine.beginTalking() { return }
+        guard !isAborted else { throw CancellationError() }
+        if let engine { ending.append(engine) }
         let next = makeEngine(continuous: continuous)
-        // Known before it opens the microphone, so an abort in the meantime reaches it.
-        engine = next
-        do { try await next.start() } catch {
-            if engine === next { engine = nil }
-            throw error
-        }
+        // A connection that is only waiting for its last finals may finish on its own;
+        // one that is still listening is closed so two microphones never run at once.
+        for other in ending where await !other.giveWay() { ending.removeAll { $0 === other } }
+        try await next.start()
     }
 
     func finish() async { await engine?.finish() }
     func cancelSpeaking() async { await engine?.cancelTalking() }
 
     func retire() async {
+        stopKeeping()
         guard let engine else { return }
         while await engine.isCatchingTheLastWord { try? await Task.sleep(nanoseconds: 10_000_000) }
+        if self.engine === engine {
+            ending.append(engine)
+            self.engine = nil
+        }
         await engine.retire()
     }
 
     func abort() async {
-        keeper?.cancel()
-        keeper = nil
-        for other in ending { await other.abort() }
-        ending = []
-        await engine?.abort()
-        engine = nil
+        isAborted = true
+        stopKeeping()
+        let all = ending + [engine].compactMap { $0 }
+        (ending, engine) = ([], nil)
+        for other in all { await other.abort() }
+    }
+
+    private func stopKeeping() {
+        mayConnect = nil
+        reopening?.cancel()
+    }
+}
+
+private extension ProviderError {
+    /// Connecting again does not help before the user has changed something.
+    var staysUntilFixed: Bool {
+        switch self {
+        case .missingKey, .invalidConfig, .unauthorized, .forbidden, .modelNotFound, .quotaExceeded: return true
+        default: return false
+        }
     }
 }
 
@@ -266,39 +285,43 @@ actor VoiceEngine {
         var hasWords: Bool { !partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    private enum Outgoing { case audio(Data), commit, clear }
-
     private let target: any SpeechTarget
     private let options: VoiceOptions
     private let audio: any AudioSource
     private let connect: @Sendable () throws -> any TranscriptionSocket
     let continuous: Bool
     private let clock: @Sendable () -> TimeInterval
+    private let asleep: @Sendable () -> TimeInterval
     private let onStatus: @Sendable (VoiceStatus) -> Void
     private let onEvent: @Sendable (VoiceEvent) -> Void
     private let onLevel: @Sendable (Double) -> Void
+    /// Once, with what ended the connection if it was not asked to.
+    private let onOver: @Sendable (VoiceEngine, ProviderError?) -> Void
 
     private var socket: (any TranscriptionSocket)?
     private var outbox: AsyncStream<String>.Continuation?
     private(set) var tasks: [Task<Void, Never>] = []
+    private var timer: Task<Void, Never>?
     private var vad: EnergyVAD
     private(set) var utterances: [Utterance] = []
     private var settledItems: Set<String> = []
     private var preroll: [Data] = []
-    private var backlog: [Outgoing] = []
+    /// What waits for the service to be ready, in order.
+    private var backlog: [String] = []
     private var backlogBytes = 0
     private(set) var ready = false
     private(set) var isEnding = false
     private(set) var isOver = false
     /// A newer connection has the microphone.
     private var isReplaced = false
-    /// Opened ahead of a press that has not come yet.
-    private var isUnused = false
     private var simplified = false
-    private var keywords: [String] = []
-    /// When the service was last heard, also counting the time the Mac was asleep, and when it was last asked.
-    private var heardAt = ContinuousClock.now, pingedAt = ContinuousClock.now
-    private var expiresAt: Date?
+    /// The last session update handed over, and how many of hints the service has not answered yet.
+    private var session = "", unansweredHints = 0
+    /// When the service was last heard, and when it was asked for a sign of life it has not given yet.
+    private var heardAt: TimeInterval = 0, pingedAt: TimeInterval?
+    private var expiresAt: TimeInterval = 0, asleepAtStart: TimeInterval = 0
+    /// What ended the connection during a press that may still be only a tap.
+    private var lost: ProviderError?
     private var startedAt: TimeInterval = 0
     private var lastAccepted = false
     /// Counts the times the microphone was opened. Sound of an earlier time is late.
@@ -312,17 +335,21 @@ actor VoiceEngine {
 
     init(target: any SpeechTarget, options: VoiceOptions, audio: any AudioSource,
          connect: @escaping @Sendable () throws -> any TranscriptionSocket, continuous: Bool,
-         clock: @escaping @Sendable () -> TimeInterval, onStatus: @escaping @Sendable (VoiceStatus) -> Void,
-         onEvent: @escaping @Sendable (VoiceEvent) -> Void, onLevel: @escaping @Sendable (Double) -> Void) {
+         clock: @escaping @Sendable () -> TimeInterval, asleep: @escaping @Sendable () -> TimeInterval,
+         onStatus: @escaping @Sendable (VoiceStatus) -> Void, onEvent: @escaping @Sendable (VoiceEvent) -> Void,
+         onLevel: @escaping @Sendable (Double) -> Void,
+         onOver: @escaping @Sendable (VoiceEngine, ProviderError?) -> Void) {
         self.target = target
         self.options = options
         self.audio = audio
         self.connect = connect
         self.continuous = continuous
         self.clock = clock
+        self.asleep = asleep
         self.onStatus = onStatus
         self.onEvent = onEvent
         self.onLevel = onLevel
+        self.onOver = onOver
         vad = EnergyVAD(threshold: options.threshold, pauseAfter: options.pauseAfter)
     }
 
@@ -331,14 +358,18 @@ actor VoiceEngine {
     /// `talking: false` only connects, for a press that may come later.
     func start(talking: Bool = true) throws {
         guard socket == nil, !isOver else { return }
-        let socket = try connect()
+        let socket: any TranscriptionSocket
+        do { socket = try connect() } catch {
+            shutdown(ProviderError.from(error))
+            throw error
+        }
         self.socket = socket
-        isUnused = !talking
+        (startedAt, asleepAtStart) = (clock(), asleep())
+        (heardAt, expiresAt) = (startedAt, startedAt + options.sessionLength)
         do { if continuous { try openMicrophone() } else if talking { try beginTalking() } } catch {
             shutdown()
             throw error
         }
-        startedAt = clock()
         let (out, continuation) = AsyncStream<String>.makeStream()
         outbox = continuation
         // One writer keeps every client event in order without suspending the actor.
@@ -361,32 +392,45 @@ actor VoiceEngine {
                 }
             }
         })
-        let tickNanos = UInt64(max(options.tick, 0.005) * 1_000_000_000)
-        tasks.append(Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: tickNanos)
-                await self?.tick()
-            }
-        })
-        keywords = options.keywords()
-        sendHints()
+        startTimer()
+        // Nothing about this Mac goes out before the user has spoken.
+        session = sessionUpdate(hints: continuous)
+        enqueue(session)
         if continuous { setStatus(.listening) }
     }
 
-    private func sendHints() {
-        enqueue(TranscriptionProtocol.sessionUpdate(model: options.model, prompt: options.prompt, languages: options.languages,
-                                                    keywords: keywords, simplified: false))
+    private func sessionUpdate(hints: Bool) -> String {
+        TranscriptionProtocol.sessionUpdate(model: options.model, prompt: hints ? options.prompt : nil,
+                                            languages: hints ? options.languages : [], keywords: hints ? options.keywords() : [],
+                                            simplified: simplified)
     }
 
-    /// Apps were opened or closed since. Only before any sound of a sentence, and none is being transcribed: an update in
-    /// the middle of one can cost the sound before it.
-    private func refreshHints() {
-        guard ready, !simplified, utterances.count == 1 else { return }
-        let names = options.keywords()
-        guard names != keywords else { return }
-        keywords = names
-        sendHints()
+    /// For the first hold, and later when apps were opened or closed. Only before any sound of a sentence, and while none is
+    /// being transcribed: an update in the middle of one can cost the sound before it. What was refused is not sent again.
+    private func sendHints() {
+        guard !simplified, utterances.count == 1 else { return }
+        let next = sessionUpdate(hints: true)
+        guard next != session else { return }
+        session = next
+        unansweredHints += 1
+        post(next)
     }
+
+    /// Nothing is said or transcribed.
+    private var isIdle: Bool { !continuous && !isEnding && utterances.isEmpty }
+
+    /// Runs often only while something is said or transcribed. Counts the time the Mac is asleep.
+    private func startTimer() {
+        timer?.cancel()
+        timer = Task { [weak self] in
+            while let pace = await self?.pace {
+                guard (try? await Task.sleep(for: .seconds(pace), clock: .continuous)) != nil else { return }
+                await self?.tick()
+            }
+        }
+    }
+
+    private var pace: TimeInterval { !isIdle ? max(options.tick, 0.005) : ready ? options.pingEvery : options.readyTimeout }
 
     private func openMicrophone() throws {
         let stream = try audio.start()
@@ -436,7 +480,7 @@ actor VoiceEngine {
 
     // MARK: Push to talk
 
-    /// False when this connection cannot take another sentence.
+    /// False when this connection cannot take another sentence, or may be gone without a sign.
     @discardableResult
     func beginTalking() throws -> Bool {
         guard !continuous, !isOver, !isEnding else { return false }
@@ -444,7 +488,7 @@ actor VoiceEngine {
         if releasedAt != nil { endTalking() }
         guard !isOver else { return false }
         guard openIndex == nil else { return true }
-        isUnused = false
+        if utterances.isEmpty, isSpent || clock() - heardAt >= options.pingEvery + options.pongWithin { return false }
         (pressedAt, withheld) = (clock(), [])
         // Held before the microphone opens, which can take a while.
         speechStarted()
@@ -452,6 +496,7 @@ actor VoiceEngine {
             cancelTalking()
             throw error
         }
+        startTimer()
         return true
     }
 
@@ -477,7 +522,8 @@ actor VoiceEngine {
     private func admit() {
         guard let sound = withheld else { return }
         withheld = nil
-        refreshHints()
+        if let lost { return fail(lost) }
+        sendHints()
         sound.forEach(upload)
         setStatus(.speaking)
     }
@@ -493,36 +539,28 @@ actor VoiceEngine {
     /// Keeps its place in the order, so the hold it took ends only once the sentences before it are delivered.
     private func dropOpen() {
         guard let i = openIndex else { return }
-        if utterances[i].audioBytes > 0 {
-            if ready { enqueue(TranscriptionProtocol.clear) } else { backlog.append(.clear) }
-        }
+        if utterances[i].audioBytes > 0 { post(TranscriptionProtocol.clear) }
         if let id = utterances[i].itemID { settledItems.insert(id) }
         (utterances[i].itemID, utterances[i].committed, utterances[i].dropped, utterances[i].result) = (nil, true, true, .empty)
     }
 
-    /// Silent for too long or about to expire, with nothing to lose.
-    var isStale: Bool {
-        guard utterances.isEmpty else { return false }
-        return ContinuousClock.now - heardAt >= .seconds(options.silenceLimit)
-            || expiresAt.map { $0.timeIntervalSinceNow < options.expiryMargin } ?? false
+    /// The Mac has slept since it was opened, or it is about to expire.
+    private var isSpent: Bool { asleep() - asleepAtStart > 1 || expiresAt - clock() <= options.expiryMargin }
+
+    /// Between two sentences. Asks for a sign of life, and gives the connection up when the last one asked for never came.
+    private func keepAlive() {
+        guard ready else { return }
+        if isSpent { return close() }
+        if let pingedAt {
+            if clock() - pingedAt >= options.pongWithin { close(.streamEnded) }
+            return
+        }
+        pingedAt = clock()
+        socket?.ping { [weak self] error in Task { await self?.pong(error) } }
     }
 
-    /// Asks the service for a sign of life now and then. Returns whether a new connection is needed.
-    func checkIsOver() -> Bool {
-        if isOver { return true }
-        guard !continuous, !isEnding else { return false }
-        if isStale {
-            closeNormally()
-            return true
-        }
-        if ready, ContinuousClock.now - pingedAt >= .seconds(options.pingEvery) {
-            pingedAt = .now
-            socket?.ping { [weak self] in Task { await self?.heard() } }
-        }
-        return false
-    }
-
-    private func heard() { heardAt = .now }
+    private func pong(_ error: Error?) { if let error { connectionLost(error) } else { heard() } }
+    private func heard() { (heardAt, pingedAt) = (clock(), nil) }
 
     /// True when it stays for the transcript of its last sentence. Otherwise it is closed.
     func giveWay() -> Bool {
@@ -544,9 +582,11 @@ actor VoiceEngine {
     private func fail(_ error: ProviderError) {
         guard !isOver else { return }
         // Between two presses nothing is lost with the connection. The next press opens a new one.
-        if !continuous, utterances.isEmpty { return closeNormally() }
+        if !continuous, utterances.isEmpty { return close(error) }
+        // Nor with a tap or a shortcut. Once it is neither, `admit` says so.
+        if withheld != nil, utterances.count == 1 { return lost = error }
         let held = utterances.last
-        shutdown()
+        shutdown(error)
         // Something the user said may be lost, and it may have been a correction or a stop.
         if let held { target.stop("Voice input failed.", ticket: held.ticket) }
         onEvent(.failed(error))
@@ -554,17 +594,18 @@ actor VoiceEngine {
         onEvent(.closed)
     }
 
-    private func closeNormally() {
+    private func close(_ error: ProviderError? = nil) {
         guard !isOver else { return }
-        shutdown()
+        shutdown(error)
         setStatus(.off)
         onEvent(.closed)
     }
 
-    private func shutdown() {
+    private func shutdown(_ error: ProviderError? = nil) {
         isOver = true
         tasks.forEach { $0.cancel() }
         tasks = []
+        timer?.cancel()
         outbox?.finish()
         outbox = nil
         socket?.close()
@@ -574,6 +615,7 @@ actor VoiceEngine {
         preroll = []
         (withheld, releasedAt) = (nil, nil)
         utterances = []
+        onOver(self, error)
     }
 
     func connectionLost(_ error: Error) {
@@ -633,11 +675,8 @@ actor VoiceEngine {
 
     private func upload(_ pcm: Data) {
         if let i = openIndex { utterances[i].audioBytes += pcm.count }
-        if ready {
-            enqueue(TranscriptionProtocol.append(pcm))
-            return
-        }
-        backlog.append(.audio(pcm))
+        post(TranscriptionProtocol.append(pcm))
+        guard !ready else { return }
         backlogBytes += pcm.count
         if Double(backlogBytes) > options.maxBacklog * VoiceOptions.bytesPerSecond { fail(.timeout) }
     }
@@ -646,11 +685,14 @@ actor VoiceEngine {
         guard let i = openIndex else { return }
         utterances[i].committed = true
         utterances[i].committedAt = clock()
-        if ready { enqueue(TranscriptionProtocol.commit) } else { backlog.append(.commit) }
+        post(TranscriptionProtocol.commit)
         setStatus(.transcribing)
         // A final may already have arrived for this sentence before the commit was recorded.
         drain()
     }
+
+    /// Waits for the service to have accepted the session.
+    private func post(_ text: String) { if ready { enqueue(text) } else { backlog.append(text) } }
 
     private func enqueue(_ text: String) {
         guard !isOver else { return }
@@ -663,21 +705,20 @@ actor VoiceEngine {
         guard !isOver else { return }
         heard()
         guard let event = try? JSONDecoder().decode(TranscriptionProtocol.ServerEvent.self, from: Data(text.utf8)) else { return }
-        if let expiry = event.session?.expires_at { expiresAt = Date(timeIntervalSince1970: expiry) }
+        if let expiry = event.session?.expires_at { expiresAt = clock() + expiry - Date().timeIntervalSince1970 }
         let prefix = TranscriptionProtocol.eventPrefix
         switch event.type {
         case "session.updated":
-            guard !ready else { return }
-            ready = true
-            for item in backlog {
-                switch item {
-                case .audio(let pcm): enqueue(TranscriptionProtocol.append(pcm))
-                case .commit: enqueue(TranscriptionProtocol.commit)
-                case .clear: enqueue(TranscriptionProtocol.clear)
-                }
+            guard !ready else {
+                unansweredHints = max(unansweredHints - 1, 0)
+                return
             }
+            ready = true
+            backlog.forEach(enqueue)
             backlog = []
             backlogBytes = 0
+            // The service has the waiting sentences only now, so their transcripts have from now on to come.
+            for i in utterances.indices where utterances[i].committed { utterances[i].committedAt = clock() }
             onEvent(.connected)
         case "input_audio_buffer.committed":
             if let id = event.item_id { confirm(id) }
@@ -696,7 +737,7 @@ actor VoiceEngine {
         case prefix + "failed":
             settle(event.item_id, .failed)
         case "error":
-            handleError(event.error?.code ?? event.error?.type ?? "", about: event.error?.param)
+            handleError(event.error?.code ?? event.error?.type ?? "")
         default:
             break
         }
@@ -731,15 +772,19 @@ actor VoiceEngine {
         drain()
     }
 
-    private func handleError(_ code: String, about param: String?) {
+    private func handleError(_ code: String) {
+        if code.contains("invalid_api_key") { return fail(.unauthorized) }
+        if code.contains("insufficient_quota") { return fail(.quotaExceeded) }
+        if code.contains("model_not_found") { return fail(.modelNotFound) }
         if !ready, !simplified {
             // Optional hints were refused: drop them once and try again.
             simplified = true
-            enqueue(TranscriptionProtocol.sessionUpdate(model: options.model, prompt: nil, languages: [], keywords: [], simplified: true))
+            backlog.removeAll { $0 == session }
+            unansweredHints = 0
+            session = sessionUpdate(hints: false)
+            enqueue(session)
             return
         }
-        // New names were refused. The ones before them still count.
-        if ready, param?.hasPrefix("session.") == true { return }
         if code == "input_audio_buffer_commit_empty" {
             // A confirmed sentence had sound, so the error is about a later one.
             if let i = utterances.firstIndex(where: { $0.committed && !$0.confirmed && $0.result == nil }) {
@@ -748,7 +793,9 @@ actor VoiceEngine {
             }
             return
         }
-        fail(code.contains("invalid_api_key") ? .unauthorized : .invalidResponse("The transcription service reported an error."))
+        // Answers come in order and the hints go before the sound, so this is about them. Those before still count.
+        if unansweredHints > 0 { return unansweredHints -= 1 }
+        fail(.invalidResponse("The transcription service reported an error."))
     }
 
     // MARK: Ordering
@@ -759,7 +806,7 @@ actor VoiceEngine {
         let now = clock()
         while let head = utterances.first, head.committed {
             var outcome = head.result
-            if outcome == nil, now - head.committedAt >= options.finalTimeout {
+            if outcome == nil, ready, now - head.committedAt >= options.finalTimeout {
                 // Its late transcript would pass for the next sentence, so push to talk goes on over a new connection.
                 if !continuous { return fail(.timeout) }
                 outcome = .failed
@@ -771,7 +818,7 @@ actor VoiceEngine {
             if isOver { return }
         }
         if utterances.isEmpty {
-            if isEnding { return closeNormally() }
+            if isEnding || lost != nil { return close(lost) }
             setStatus(.listening)
         }
     }
@@ -818,7 +865,8 @@ actor VoiceEngine {
         guard !isOver else { return }
         let now = clock()
         // A press on a connection that is still opening has as long as one that opens its own.
-        if !ready, now - max(startedAt, pressedAt) > options.readyTimeout { return fail(.timeout) }
+        if !ready, now - max(startedAt, pressedAt) >= options.readyTimeout { return fail(.timeout) }
+        if isIdle { return keepAlive() }
         if let releasedAt {
             if now - releasedAt >= options.releaseTail { endTalking() }
         } else if withheld != nil, now - pressedAt >= options.holdAfter { admit() }
@@ -829,7 +877,7 @@ actor VoiceEngine {
     private func setStatus(_ next: VoiceStatus) {
         guard next != status else { return }
         status = next
-        // The status is about the microphone, so of an old connection only a loss is news, and of an unused one nothing.
-        if !(isReplaced || isUnused) || next == .failed { onStatus(next) }
+        // The status is about the microphone, so of an old connection only a loss is news.
+        if !isReplaced || next == .failed { onStatus(next) }
     }
 }

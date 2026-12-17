@@ -14,16 +14,18 @@ enum TalkKeyEvent: Sendable {
     case failed(Error)
 }
 
-/// Speaks for the talk key: the microphone is open only while it is held, the transcription connection is kept ready from
-/// the start, without sound. Input is held on the thread of the monitor;
-/// the microphone opens off the main thread, so also while that is busy.
+/// Speaks for the talk key: the microphone is open only while it is held. If it is allowed, a connection for transcription
+/// is kept ready meanwhile, except while hands-free has its own. Input is held on the thread of the monitor; the microphone
+/// opens off the main thread, so also while that is busy.
 final class HoldToTalk: @unchecked Sendable {
     private let input: VoiceInput
     private let speech: HeldSpeech
     private let mayListen: @Sendable () -> Bool
     private let log: LiveRunLog?
     private let notify: @Sendable (TalkKeyEvent) -> Void
-    private enum Work { case gesture(TalkGesture, at: Double, ticket: Int?), handOver(CheckedContinuation<Void, Never>) }
+    private enum Work {
+        case gesture(TalkGesture, at: Double, ticket: Int?), handOver(CheckedContinuation<Void, Never>), keepReady
+    }
     private let queue = AsyncStream<Work>.makeStream()
     private let lock = NSLock()
     /// The request that turned hands-free on. Its microphone hears everything, so the key opens no second one.
@@ -36,7 +38,6 @@ final class HoldToTalk: @unchecked Sendable {
         let stream = queue.stream
         worker = Task.detached { [weak self] in
             var isOpen = false
-            await input.keepReady()
             for await work in stream {
                 switch work {
                 case .gesture(let gesture, let at, let ticket):
@@ -46,9 +47,13 @@ final class HoldToTalk: @unchecked Sendable {
                     await input.retire()
                     isOpen = false
                     done.resume()
+                case .keepReady:
+                    guard let self else { return }
+                    if !self.isHandsFree { await input.keepReady(if: self.mayListen) }
                 }
             }
         }
+        queue.continuation.yield(.keepReady)
     }
 
     /// Called on the thread of the input monitor. Nothing is sent to the Mac from here on, however long the microphone
@@ -68,7 +73,14 @@ final class HoldToTalk: @unchecked Sendable {
         }
     }
     /// Its microphone is closed.
-    func handsFreeEnded(_ request: Int) { lock.withLock { if request == handsFree { handsFree = nil } } }
+    func handsFreeEnded(_ request: Int) {
+        let ended = lock.withLock { () -> Bool in
+            guard request == handsFree else { return false }
+            handsFree = nil
+            return true
+        }
+        if ended { queue.continuation.yield(.keepReady) }
+    }
     private var isHandsFree: Bool { lock.withLock { handsFree != nil } }
 
     /// Returns whether the microphone is open for the key.

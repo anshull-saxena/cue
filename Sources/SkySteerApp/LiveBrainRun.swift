@@ -160,7 +160,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         return run
     }
 
-    /// Connects to the transcription service at once, but opens no microphone before the key is held.
+    /// Connects to the transcription service at once if the microphone is allowed, but opens none before the key is held.
     func listenToTalkKey(apiKey: String, log: LiveRunLog?, mayListen: @escaping @Sendable () -> Bool,
                          notify: @escaping @Sendable (TalkKeyEvent) -> Void) {
         let speech = HeldSpeech(bridge: bridge, log: log)
@@ -232,7 +232,11 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         // Every older microphone is closed before the new one opens, and before anything said counts again.
         await hold?.handOver(to: request)
         await closing?.value
-        guard request == voiceRequest, !closed else { throw CancellationError() }
+        guard request == voiceRequest, !closed else {
+            // The close may have come before the key was handed over.
+            hold?.handsFreeEnded(request)
+            throw CancellationError()
+        }
         bridge.setHearing(true)
         let input = makeVoice(bridge, apiKey) { [weak self] status in
             if status == .failed {

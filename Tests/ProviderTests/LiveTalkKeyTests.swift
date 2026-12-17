@@ -77,17 +77,17 @@ final class LiveTalkKeyTests: XCTestCase {
         let voice = VoiceInput(target: RecordingTarget(), options: options, audio: audio, connect: {
             sent.wrap(try OpenAITranscriptionSocket(apiKey: key))
         }, onStatus: { _ in }, onEvent: { events.continuation.yield($0) })
-        await voice.keepReady()
+        await voice.keepReady(if: { true })
         for await event in events.stream where event == .connected { break }
         var results = [try await hold(voice, audio, events.stream)]
         try await Task.sleep(nanoseconds: 180_000_000_000)
         results.append(try await hold(voice, audio, events.stream))
-        XCTAssertEqual([sent.connections, sent.updates], [1, 3], "one connection, and new names with each hold")
+        XCTAssertEqual([sent.connections, sent.updates], [1, 3], "one connection, and hints with each hold")
         sent.drop()
         try await Task.sleep(nanoseconds: 100_000_000)
         results.append(try await hold(voice, audio, events.stream))
         await voice.abort()
-        XCTAssertEqual(sent.connections, 2)
+        XCTAssertEqual([sent.connections, sent.errors], [2, 0])
         return results
     }
 
@@ -128,7 +128,8 @@ final class LiveTalkKeyTests: XCTestCase {
         var results: [(String, Double)] = []
         for _ in 0..<2 { results.append(try await hold(voice, audio, events.stream)) }
         await voice.abort()
-        XCTAssertEqual(sent.updates, 1, "one connection, and the service took the hints")
+        XCTAssertEqual([sent.connections, sent.updates, sent.errors], [1, languages.isEmpty && keywords.isEmpty ? 1 : 2, 0],
+                       "one connection, and the service took the hints")
         return results
     }
 
@@ -211,11 +212,12 @@ private final class Names: @unchecked Sendable {
     }
 }
 
-/// Counts the connections and the session updates: more than expected means that the service refused the hints.
+/// Counts the connections, the session updates and the errors of the service, such as refused hints.
 private final class Sent: @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0, sockets: [any TranscriptionSocket] = []
+    private var count = 0, refusals = 0, sockets: [any TranscriptionSocket] = []
     var updates: Int { lock.withLock { count } }
+    var errors: Int { lock.withLock { refusals } }
     var connections: Int { lock.withLock { sockets.count } }
     func drop() { lock.withLock { sockets.last }?.close() }
     func wrap(_ socket: any TranscriptionSocket) -> any TranscriptionSocket {
@@ -229,8 +231,15 @@ private final class Sent: @unchecked Sendable {
             if text.contains("\"session.update\"") { sent.lock.withLock { sent.count += 1 } }
             try await socket.send(text)
         }
-        func receive() async throws -> String { try await socket.receive() }
-        func ping(_ pong: @escaping @Sendable () -> Void) { socket.ping(pong) }
+        func receive() async throws -> String {
+            let text = try await socket.receive()
+            if text.contains(#""type":"error""#) {
+                sent.lock.withLock { sent.refusals += 1 }
+                print("LIVE error event: \(text)")
+            }
+            return text
+        }
+        func ping(_ pong: @escaping @Sendable (Error?) -> Void) { socket.ping(pong) }
         func close() { socket.close() }
     }
 }

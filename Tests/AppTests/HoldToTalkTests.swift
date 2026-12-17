@@ -23,7 +23,9 @@ import SkySteerCore
         let brain = self.brain!
         bridge = LiveBridge(gate: brain.gate) { work in DispatchQueue.main.async { MainActor.assumeIsolated { work(brain) } } }
         run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
-            VoiceInput(target: target, audio: desk.microphone(), connect: { try desk.connect() }, onStatus: status)
+            var options = VoiceOptions()
+            options.reconnectAfter = 0.02
+            return VoiceInput(target: target, options: options, audio: desk.microphone(), connect: { try desk.connect() }, onStatus: status)
         }
         run.listenToTalkKey(apiKey: "k", log: log, mayListen: { allowed.isOn }, notify: { keys.add($0) })
         // The connection of the talk key is the first.
@@ -85,7 +87,7 @@ import SkySteerCore
     }
 
     func testATapAHoldWithoutWordsAndAShortcutLeaveTheTaskGoing() async {
-        for ending in ["tap", "empty", "shortcut"] {
+        for ending in ["tap", "empty", "shortcut", "shortcut while the connection drops"] {
             try? await tearDown()
             try? await setUp()
             model.script = [["wait 3000", "click 100 60"], ["click 20 20"], ["done"]]
@@ -99,6 +101,13 @@ import SkySteerCore
                 await say()
                 await until { self.desk.commits == 1 }
                 desk.final("a", "")
+            case "shortcut while the connection drops":
+                bridge.talk(.pressed)
+                await until { self.desk.open == 1 }
+                desk.sockets[0].drop()
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                bridge.talk(.cancelled)
+                await until { self.desk.sockets.count == 2 }
             default:
                 await say(thenCancel: true)
             }
@@ -107,6 +116,7 @@ import SkySteerCore
             XCTAssertFalse(events.kinds.contains(.stopped), ending)
             XCTAssertFalse(model.lastInput.contains("New words"), ending)
             XCTAssertEqual(keys.statuses.contains(.unheard), ending == "empty", ending)
+            XCTAssertFalse(keys.statuses.contains(.failed), ending)
             XCTAssertEqual(desk.open, 0, ending)
         }
     }
@@ -159,6 +169,40 @@ import SkySteerCore
         desk.final("a", "Open Notes")
         await until { self.model.calls == 1 }
         XCTAssertEqual(desk.mostOpen, 1)
+    }
+
+    func testWhileHandsFreeIsOnThereIsOneConnectionAndAfterwardsTheKeyHasItsOwnAgain() async throws {
+        for failed in [false, true] {
+            try? await tearDown()
+            try? await setUp()
+            try await run.startVoice(apiKey: "k") { _ in }
+            // Several times as long as a lost connection waits.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            XCTAssertEqual(desk.sockets.map(\.isClosed), [true, false])
+            if failed { desk.sockets[1].drop() } else { run.stopVoice() }
+            await until { self.desk.sockets.count == 3 && self.desk.sockets[1].isClosed }
+            XCTAssertEqual(desk.sockets.map(\.isClosed), [true, true, false])
+            XCTAssertEqual(desk.open, 0)
+        }
+    }
+
+    func testWithoutMicrophoneAccessThereIsNoConnectionBeforeAHoldThatHasIt() async {
+        await run.shutdown()
+        let desk = Desk(), allowed = Flag(false)
+        run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
+            VoiceInput(target: target, audio: desk.microphone(), connect: { try desk.connect() }, onStatus: status)
+        }
+        run.listenToTalkKey(apiKey: "k", log: log, mayListen: { allowed.isOn }, notify: { _ in })
+        bridge.talk(.pressed)
+        bridge.talk(.released)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(desk.sockets.count, 0)
+        allowed.isOn = true
+        bridge.talk(.pressed)
+        await until { desk.sockets.count == 1 && desk.open == 1 }
+        bridge.talk(.tapped)
+        await until { desk.open == 0 }
+        XCTAssertFalse(desk.sockets[0].isClosed, "kept for the next hold")
     }
 
     /// The sentence is let go of and its last word still coming in. It counts once, and there is only ever one microphone.
