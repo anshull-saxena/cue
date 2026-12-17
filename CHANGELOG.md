@@ -57,6 +57,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A page that finishes loading while SkySteer checks the result is looked at again instead of ending the task as **Not Verified**. A screen that keeps changing still ends that way, after three looks.
 - With hands-free on, music or other sound that goes on without a pause no longer keeps a running task waiting. After five seconds without any words the task goes on from a new picture. Words that come later still stop what is running.
 - Typing into Electron apps such as Slack, VS Code or chat apps. SkySteer asks each app to expose its accessibility tree, so their focused field can be read.
 - Sound without words, such as music, a cough or typing near the microphone, no longer pauses a task as speech that could not be understood. The task goes on from a new picture. Words that were heard and then lost still pause it.

@@ -480,7 +480,7 @@ public struct Sent: Sendable {
                 let isOutdated = executor.hasChangedMuch(since: frame)
                 if case .done = ending, isOutdated, verifying || !acted {
                     outdated += 1
-                    if verifying || outdated > 2 { return conclude(.unverified("")) }
+                    if outdated > 2 { return conclude(.unverified("")) }
                     history.append(["role": "user", "content": "Much of the screen changed while you replied. Look at the new image: is it done?"])
                     continue
                 }

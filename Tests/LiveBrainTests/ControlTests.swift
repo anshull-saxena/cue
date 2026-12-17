@@ -432,9 +432,24 @@ import SkySteerCore
             brain.submit("Read it")
             await ended(brain, count + 1)
             XCTAssertEqual(ends.last?.kind, script.isEmpty ? .finishedWithoutAction : .finishedUnverified)
-            XCTAssertLessThanOrEqual(server.count - calls, 3)
+            XCTAssertEqual(server.count - calls, script.isEmpty ? 3 : 5, "the click, the done that starts the check, and three looks")
             brain.shutdown()
         }
+    }
+
+    /// The page was still loading when the result was checked and was there before the model had answered.
+    func testAResultThatAppearsWhileItIsCheckedIsLookedAtAgain() async {
+        let frames = frames
+        let brain = start([["click 20 20", "done"], ["done"], ["done Loaded"]], before: {
+            if $0 == 2 { frames.latest = makeFrame(id: 2, signature: Self.another) }
+        })
+        brain.submit("Open the page")
+        await ended(brain)
+        XCTAssertEqual(ends.map(\.kind), [.finished])
+        XCTAssertEqual(ends.last?.note, "Loaded")
+        XCTAssertEqual(server.count, 3)
+        XCTAssertTrue(server.text(2).contains("Much of the screen changed while you replied."))
+        XCTAssertEqual(sink.actions.count, 1, "looking again sends nothing")
     }
 
     func testALongTaskSendsASummaryInsteadOfEverything() async {
