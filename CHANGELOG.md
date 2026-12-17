@@ -59,6 +59,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The microphone keeps working when the audio input changes, such as AirPods connecting, a headset being plugged in or another default input being chosen. It used to go silent until Talk was turned off and on. SkySteer starts it again on the new input, trying three times half a second apart.
 - Sound without words no longer erases a **Failed**, **Done** or **Stopped** card. **Listening** covers it while the microphone hears something, and the card comes back, with **Continue** where it had it, when no words came. Turning on hands-free no longer hides such a card.
 - A shortcut or text right after opening an app goes to that app in the same reply. It used to be refused because the screen had changed, although the change was the app opening, and cost another request. Clicks and other points planned before the app opened are dropped, and an app that was already in front gets no such exception.
 - A page that finishes loading while SkySteer checks the result is looked at again instead of ending the task as **Not Verified**. A screen that keeps changing still ends that way, after three looks.
