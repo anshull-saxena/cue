@@ -2,8 +2,6 @@ import Foundation
 
 public enum SafetyPolicy {
     private static let blockedApps: Set<String> = [
-        "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "com.mitchellh.ghostty",
-        "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",
         "com.apple.scripteditor2", "com.apple.automator", "com.apple.keychainaccess", "com.apple.passwords",
         "com.1password.1password", "com.bitwarden.desktop", "com.apple.securityagent", "com.apple.loginwindow",
         "com.apple.localauthentication.uiagent", "com.agilebits.onepassword7", "com.1password.1password-launcher",

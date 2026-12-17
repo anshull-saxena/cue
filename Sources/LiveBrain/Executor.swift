@@ -323,6 +323,7 @@ struct StepContext {
 
     private func run(_ step: Step, _ context: StepContext) async throws -> Outcome {
         try user()
+        if step.command.usesKeyboard { try await finishOpening(context) }
         let frame = context.frame
         var points: [CGPoint] = []
         for (x, y) in step.coordinates {
@@ -359,7 +360,8 @@ struct StepContext {
                               reason: .windowChanged)
             }
         }
-        let started = nowMs()
+        let started = nowMs(), latest = frames.latest, windows = step.command.usesKeyboard ? desktop.windows() : []
+        let front = desktop.frontApp()?.pid
         // What had the keyboard before a click, so typing can tell whether the click moved it.
         let before = step.command.isPointer ? desktop.focusedElement() : nil
         if case .click(_, _, .left) = step.command { beforeClick = frames.latest }
@@ -368,10 +370,10 @@ struct StepContext {
            let field = desktop.text(of: element) {
             typed = .typed(text, in: element, before: Self.occurrences(of: text, in: field))
         }
-        try await inject(step.command, points, target: target, seen: context.frame, run: context.run)
+        try await inject(step.command, points, target: target, seen: expected(context).frame, run: context.run)
         if case .wait = step.command {} else { earlyWakes = 0 }
         if let typed { evidence = typed }
-        noteKeyboard(step.command, context, sentTo: target.element)
+        noteKeyboard(step.command, context, sentTo: target.element, at: started, latest: latest, windows: windows, front: front)
         switch step.command {
         case .click(_, _, let kind):
             if kind == .left, target.isTextInput { evidence = .focusing }
@@ -400,7 +402,17 @@ struct StepContext {
 
     /// Where keys of one reply are meant to go: what the model saw, then what the reply's own commands made of it.
     /// Nil for what one of those commands may rightly have changed.
-    private struct Keyboard { let turn: Int; var front: Int32??, focus: ElementRef?? }
+    private struct Keyboard {
+        let turn: Int
+        var front: Int32??, focus: ElementRef??
+        /// The screen and windows the next key or wait is compared with.
+        var frame: LiveFrame, windows: [WindowStamp]
+        /// Set from an `open_app` that brought another app to the front to the first key after it: when that key may be
+        /// sent. What changes until then is the app opening, as the model meant, so only the app in front is compared.
+        var opening: Double?
+        /// The reply has brought another app to the front, so points from the picture the model saw mean nothing any more.
+        var hasSwitchedApp = false
+    }
     private var keyboard: Keyboard?
     /// Keys in a row that were held back because much of the screen had changed. The brain gives up after a few: a screen
     /// that never rests is no reason to press one blindly.
@@ -413,7 +425,23 @@ struct StepContext {
 
     private func expected(_ context: StepContext) -> Keyboard {
         if let keyboard, keyboard.turn == context.turn { return keyboard }
-        return Keyboard(turn: context.turn, front: .some(context.front), focus: .some(context.focus))
+        return Keyboard(turn: context.turn, front: .some(context.front), focus: .some(context.focus),
+                        frame: context.frame, windows: context.windows)
+    }
+
+    /// The reply of `turn` has brought another app to the front and pressed no key since.
+    func isOpeningApp(in turn: Int) -> Bool { keyboard?.turn == turn && keyboard?.opening != nil }
+
+    /// The reply of `turn` has brought another app to the front.
+    func hasSwitchedApp(in turn: Int) -> Bool { keyboard?.turn == turn && keyboard?.hasSwitchedApp == true }
+
+    /// A wait after `open_app` ends early for the sake of the next picture. A key that follows needs no picture but an app
+    /// that is ready, so it gets the rest of the time the model asked for.
+    private func finishOpening(_ context: StepContext) async throws {
+        while let ready = expected(context).opening, case let left = ready - nowMs(), left > 0 {
+            try await Task.sleep(nanoseconds: UInt64(min(left, 20) * 1_000_000))
+            try user()
+        }
     }
 
     /// A click is checked against the pixels and the window at its point. A key has no point, so what counts is what would
@@ -427,29 +455,44 @@ struct StepContext {
         if let planned = expected.focus, let seen = planned, focus != seen {
             throw Refusal(code: "focus_changed", message: "something else has the keyboard now; look at the new image", reason: .focusChanged)
         }
+        if expected.opening != nil { return }
         // A small dialog may take the key although the same field is still said to have the keyboard. Windows of other apps
         // cannot: those come and go without meaning anything here.
-        let seen = Set(context.windows.map(\.id)), front = desktop.frontApp()?.pid
+        let seen = Set(expected.windows.map(\.id)), front = desktop.frontApp()?.pid
         if desktop.windows().contains(where: { $0.pid == front && !$0.isOwn && !seen.contains($0.id) }) {
             throw Refusal(code: "window_changed", message: "a new window opened; look at the new image", reason: .windowChanged)
         }
-        if hasChangedMuch(since: context.frame) {
+        if hasChangedMuch(since: expected.frame) {
             heldBack += 1
             throw Refusal(code: "stale", message: "much of the screen changed; look at the new image", reason: .staleTarget)
         }
     }
 
     /// What the next key of the reply may expect after `command`.
-    private func noteKeyboard(_ command: LiveCommand, _ context: StepContext, sentTo focus: ElementRef?) {
+    /// `latest`, `windows` and `front`, the app in front, are from right before it was sent.
+    private func noteKeyboard(_ command: LiveCommand, _ context: StepContext, sentTo focus: ElementRef?, at started: Double,
+                              latest: LiveFrame?, windows: [WindowStamp], front: Int32?) {
         var next = expected(context)
         let stays: Bool
         switch command {
-        case .wait, .scroll, .move: return
+        case .wait(let ms):
+            if wokeEarly, isOpeningApp(in: context.turn) { keyboard?.opening = started + Double(ms) }
+            return
+        case .scroll, .move: return
         case .key(let chord): stays = LiveKeys.keepsFocus(chord)
         case .type(let text): stays = !text.contains { $0.isNewline || $0 == "\t" }
         default: stays = false
         }
         if command.usesKeyboard { (heldBack, next.front) = (0, .some(desktop.frontApp()?.pid)) } else { next.front = nil }
+        next.opening = nil
+        if case .openApp = command, let opened = desktop.frontApp()?.pid, opened != front {
+            // It returns only once the app is in front, and the keys that follow are meant for that app. An app that was in
+            // front already has not opened: what changed in it since the picture is news to the model.
+            (next.front, next.opening, next.hasSwitchedApp) = (.some(opened), started, true)
+        } else if command.usesKeyboard, expected(context).opening != nil, let latest {
+            // From here on a change is no longer the app opening.
+            (next.frame, next.windows) = (latest, windows)
+        }
         // What took this key takes the next one too, also after a click: anything else has come in between.
         next.focus = stays && focus != nil ? .some(focus) : nil
         keyboard = next
@@ -706,8 +749,9 @@ struct StepContext {
     private(set) var wokeEarly = false
     private var earlyWakes = 0
 
-    /// Waits for the screen to differ from the one the model saw, at most `ms`. A screen that never rests must not
-    /// use up every turn: after two early ends without another action in between, one wait runs its full length.
+    /// Waits for the screen to differ from `seen`, the one the model saw or the first key after `open_app` found, at most
+    /// `ms`. A screen that never rests must not use up every turn: after two early ends without another action in between,
+    /// one wait runs its full length.
     private func wait(_ ms: Int, seen: LiveFrame) async throws {
         wokeEarly = false
         let deadline = nowMs() + Double(ms)
