@@ -17,7 +17,7 @@ import SkySteerCore
     @Published private(set) var permissions: [Permission: Bool] = [:]
     @Published private(set) var vision: Vision = .unchecked
     @Published private(set) var notice: String?
-    /// Hands-free: the microphone stays open.
+    /// Hands-free: the microphone stays open. Only ever the user's own choice, so a session starts without it.
     @Published private(set) var talking = false
     /// The talk key is held, and the microphone open only for as long.
     @Published private(set) var holding = false
@@ -204,8 +204,7 @@ import SkySteerCore
             }
             live = run
             starting = false
-            await toggleTalk()
-            return current == generation && hasLive
+            return true
         } catch {
             guard current == generation else { return false }
             starting = false

@@ -22,7 +22,7 @@ import SkySteerCore
 
     func testItEndsTheSessionTheMicrophoneAndEveryWayToAct() async {
         let backend = FakeBackend(grants: .executeAndTalk), model = await running(backend), run = backend.runs[0]
-        XCTAssertTrue(model.talking)
+        await model.toggleTalk()
         model.receive(LabEvent(.instruction, run: 1), generation: model.generation)
         backend.callbacks[0].onCaptureStopped()
         await drainMain()
@@ -44,8 +44,6 @@ import SkySteerCore
 
     func testAMicrophoneStillBeingAskedForStaysClosed() async {
         let backend = FakeBackend(grants: .executeAndTalk), model = await running(backend)
-        await model.toggleTalk()
-        let before = backend.runs[0].voiceStarts
         backend.holdPermission = .microphone
         let talk = Task { await model.toggleTalk() }
         while !backend.isHoldingPermission { await Task.yield() }
@@ -54,7 +52,7 @@ import SkySteerCore
         backend.releasePermission()
         await talk.value
         assertOver(model)
-        XCTAssertEqual(backend.runs[0].voiceStarts, before)
+        XCTAssertEqual(backend.runs[0].voiceStarts, 0)
     }
 
     func testALossWhileStartingLeavesNoSession() async {
@@ -118,6 +116,7 @@ import SkySteerCore
         backend.callbacks[0].onCaptureStopped()
         await drainMain()
         await model.startExecute()
+        await model.toggleTalk()
         backend.callbacks[0].onCaptureStopped()
         await drainMain()
         XCTAssertTrue(model.hasLive && model.talking)
