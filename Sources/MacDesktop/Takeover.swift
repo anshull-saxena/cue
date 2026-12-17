@@ -33,7 +33,7 @@ public final class Takeover: @unchecked Sendable {
 
     /// Real input from `sink` is allowed only while this monitor is listening and has seen the user.
     public func start(target: any TakeoverTarget, sink: EventSink, talkKey: TalkKeySetting) throws {
-        guard CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
+        guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw Rejection.listeningLost }
         try lock.withLock {
             guard listener == nil else { throw Rejection.unavailable }
             let next = Listener(session: target, sink: sink, setting: talkKey)
@@ -57,9 +57,7 @@ public final class Takeover: @unchecked Sendable {
         private let session: any TakeoverTarget
         private let sink: EventSink
         private let setting: TalkKeySetting
-        /// The button went down on one of Open VoiceCursor's own windows. Read and written on the tap thread only.
-        private var ownGesture = false
-        /// On the tap thread only, too.
+        /// On the tap thread only.
         private var talkKey = TalkKeyDetector()
         private let lifecycle = NSLock()
         private var closed = false
@@ -74,6 +72,8 @@ public final class Takeover: @unchecked Sendable {
             let types: [CGEventType] = [.keyDown, .flagsChanged, .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
                                         .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
             let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+            // An active tap needs Accessibility, where a listen-only tap would need Input Monitoring. It sits in the input
+            // path, so the callback must never wait, and it hands every event on unchanged.
             let callback: CGEventTapCallBack = { _, type, event, context in
                 if let context {
                     Unmanaged<Listener>.fromOpaque(context).takeUnretainedValue().receive(type, event)
@@ -81,7 +81,7 @@ public final class Takeover: @unchecked Sendable {
                 return Unmanaged.passUnretained(event)
             }
             guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                              options: .listenOnly, eventsOfInterest: mask, callback: callback,
+                                              options: .defaultTap, eventsOfInterest: mask, callback: callback,
                                               userInfo: Unmanaged.passUnretained(self).toOpaque()),
                   let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
                 throw Rejection.listeningLost
@@ -111,8 +111,8 @@ public final class Takeover: @unchecked Sendable {
                     CFRunLoopRunInMode(.defaultMode, 0.25, false)
                     if let gesture = talkKey.use(setting.key) ?? talkKey.check(isDown: talkKey.key.isPhysicallyDown) { session.talk(gesture) }
                     // A permission taken away ends this monitor for good: giving it back must not bring Execute back.
-                    if CFMachPortIsValid(tap) && (!CGEvent.tapIsEnabled(tap: tap) || !CGPreflightListenEventAccess()
-                                                  || !AXIsProcessTrusted() || !CGPreflightPostEventAccess()) {
+                    if CFMachPortIsValid(tap) && (!CGEvent.tapIsEnabled(tap: tap) || !AXIsProcessTrusted()
+                                                  || !CGPreflightPostEventAccess()) {
                         invalidate()
                     }
                 }
@@ -132,36 +132,6 @@ public final class Takeover: @unchecked Sendable {
             session.talk(.cancelled)
         }
 
-        /// Using Open VoiceCursor itself is not taking over another app; its buttons say what they do to the task.
-        private func isOwn(_ type: CGEventType, _ event: CGEvent) -> Bool {
-            let isForUs = event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid())
-            switch type {
-            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-                ownGesture = isForUs || Self.isOverOwnWindow(event.location)
-                return ownGesture
-            case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return ownGesture
-            case .scrollWheel: return isForUs
-            // Esc pauses wherever it is pressed.
-            case .keyDown: return isForUs && event.getIntegerValueField(.keyboardEventKeycode) != 53
-            default: return false
-            }
-        }
-
-        /// The capsule lives above the ordinary windows of other apps.
-        private static func isOverOwnWindow(_ point: CGPoint) -> Bool {
-            let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                     kCGNullWindowID) as? [[String: Any]] ?? []
-            for entry in entries {
-                guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
-                      let dictionary = entry[kCGWindowBounds as String] as? NSDictionary,
-                      let rect = CGRect(dictionaryRepresentation: dictionary), !rect.isEmpty,
-                      (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0, rect.contains(point) else { continue }
-                if pid == getpid() { return true }
-                if entry[kCGWindowLayer as String] as? Int == 0 { return false }
-            }
-            return false
-        }
-
         private func receive(_ type: CGEventType, _ event: CGEvent) {
             guard let port, CFMachPortIsValid(port) else { return }
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -170,9 +140,7 @@ public final class Takeover: @unchecked Sendable {
             }
             guard event.getIntegerValueField(.eventSourceUserData) != sink.marker else { return }
             sink.observedInput(port)
-            // Asked on every event: a press that pauses nothing still decides whether the drag after it is Open VoiceCursor's own.
-            let own = isOwn(type, event)
-            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker), !own { session.stop(reason.rawValue) }
+            if let reason = TakeoverDetector.reason(type: type, event: event, marker: sink.marker) { session.stop(reason.rawValue) }
             // After a takeover, so that dropping what was being said cannot let the task go on first.
             if let gesture = talkKey.use(setting.key) { session.talk(gesture) }
             if let gesture = talkKey.take(type, event, now: ProcessInfo.processInfo.systemUptime) { session.talk(gesture) }

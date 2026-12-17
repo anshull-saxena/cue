@@ -38,8 +38,6 @@
 	<string>Open VoiceCursor looks at your main display so the model you connect can find what to click. Screenshots go only to api.openai.com and only while a task runs. If you turn on session recording, copies are also kept on this Mac.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Open VoiceCursor uses Accessibility to send the clicks and keys for your tasks and to check targets such as password fields before acting.</string>
-	<key>NSInputMonitoringUsageDescription</key>
-	<string>Open VoiceCursor monitors your mouse and keyboard so that pressing Esc pauses the task, and to notice when you hold the talk key. Open VoiceCursor never records what you type.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

@@ -34,7 +34,7 @@ import SkySteerCore
 }
 
 extension [Permission: Bool] {
-    static let execute: Self = [.screen: true, .accessibility: true, .inputMonitoring: true]
+    static let execute: Self = [.screen: true, .accessibility: true]
     static let executeAndTalk = execute.merging([.microphone: true]) { $1 }
 }
 

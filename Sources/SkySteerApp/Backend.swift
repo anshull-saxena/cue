@@ -6,10 +6,10 @@ import SkySteerCore
 
 /// System permissions Open VoiceCursor can ask for, in the order the checklist shows them.
 enum Permission: String, CaseIterable, Identifiable {
-    case screen, accessibility, inputMonitoring, microphone
+    case screen, accessibility, microphone
 
     /// What Execute cannot run without.
-    static let required: [Permission] = [.screen, .accessibility, .inputMonitoring]
+    static let required: [Permission] = [.screen, .accessibility]
 
     var id: String { rawValue }
 
@@ -17,7 +17,6 @@ enum Permission: String, CaseIterable, Identifiable {
         switch self {
         case .screen: return .screen
         case .accessibility: return .accessibility
-        case .inputMonitoring: return .listen
         case .microphone: return .microphone
         }
     }
@@ -26,7 +25,6 @@ enum Permission: String, CaseIterable, Identifiable {
         switch self {
         case .screen: return "Screen Recording"
         case .accessibility: return "Accessibility"
-        case .inputMonitoring: return "Input Monitoring"
         case .microphone: return "Microphone"
         }
     }
@@ -35,7 +33,6 @@ enum Permission: String, CaseIterable, Identifiable {
         switch self {
         case .screen: return "display"
         case .accessibility: return "cursorarrow"
-        case .inputMonitoring: return "keyboard"
         case .microphone: return "mic"
         }
     }
@@ -43,8 +40,7 @@ enum Permission: String, CaseIterable, Identifiable {
     var purpose: String {
         switch self {
         case .screen: return "Sees your main display. Allow it first: macOS may reopen Open VoiceCursor."
-        case .accessibility: return "Clicks, types and checks targets."
-        case .inputMonitoring: return "Notices Esc and the talk key."
+        case .accessibility: return "Clicks, types, checks targets, and notices Esc and the talk key."
         case .microphone: return "Optional. Sends what you say to OpenAI."
         }
     }
