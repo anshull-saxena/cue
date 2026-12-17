@@ -23,7 +23,8 @@ import SkySteerCore
     @Published private(set) var holding = false
     /// The last hold had no words in it.
     @Published private(set) var unheard = false
-    /// Talk was pressed and macOS has not answered the microphone question yet. The microphone is still closed.
+    /// Talk was pressed or the talk key held, and macOS has not answered the microphone question yet. The microphone is
+    /// still closed.
     @Published private(set) var talkPending = false
     @Published private(set) var starting = false
     /// Records subsequent tasks locally while turned on. Stays as the user left it, off until then.
@@ -401,6 +402,7 @@ import SkySteerCore
         if holding {
             // Whatever kept the microphone closed before is over.
             (unheard, notice) = (false, nil)
+            refused.remove(.microphone)
             if !hud.isActive { primeForTask() }
             hud.voice(listening: true)
         } else if wasHolding {
@@ -410,10 +412,18 @@ import SkySteerCore
         if status == .failed { notice = "Voice stopped. Hold \(talkKey.name) to try again, or type." }
     }
 
+    /// Shares the pending state of `toggleTalk`, so there is one question at a time and a press of Talk or the end of the
+    /// session takes it back.
     private func askForMicrophone() async {
-        let current = generation
+        guard !talking, !talkPending else { return }
+        talkRequest += 1
+        let request = talkRequest
+        talkPending = true
         let granted = await check(.microphone, request: true)
-        guard current == generation else { return }
+        guard request == talkRequest else { return }
+        talkPending = false
+        // A hold that already has the microphone needs no advice.
+        guard !holding else { return }
         notice = granted ? "Microphone access is on. Hold \(talkKey.name) and speak."
             : "Microphone access is off. You can still type a task."
     }

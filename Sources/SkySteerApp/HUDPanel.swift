@@ -246,6 +246,7 @@ struct HUDView: View {
             talking: model.talking,
             holding: model.holding,
             talkPending: model.talkPending,
+            microphoneRefused: model.wasRefused(.microphone),
             voiceActivity: model.voiceActivity,
             isRecording: model.isRecording,
             notice: model.notice,

@@ -64,6 +64,7 @@ struct HUDPresentation: Equatable {
         talking: Bool,
         holding: Bool,
         talkPending: Bool,
+        microphoneRefused: Bool,
         voiceActivity: AppModel.VoiceActivity = .idle,
         isRecording: Bool,
         notice: String?,
@@ -122,6 +123,7 @@ struct HUDPresentation: Equatable {
                 talking: talking,
                 holding: holding,
                 talkPending: talkPending,
+                microphoneRefused: microphoneRefused,
                 activeVoice: activeVoice,
                 notice: notice,
                 talkHint: talkHint,
@@ -175,6 +177,7 @@ struct HUDPresentation: Equatable {
         talking: Bool,
         holding: Bool,
         talkPending: Bool,
+        microphoneRefused: Bool,
         activeVoice: AppModel.VoiceActivity,
         notice: String?,
         talkHint: String?,
@@ -188,8 +191,9 @@ struct HUDPresentation: Equatable {
             return .status(label: "Starting", detail: "Connecting Execute session…", tone: .accent, action: nil)
         }
 
-        // The microphone is closed and nothing runs, so the capsule says how to speak.
-        let howToTalk: HUDBubbleContent? = isLive && !talking && !holding && !talkPending ? .hint("Hold \(talkKeyName) to talk") : nil
+        // The microphone is closed and nothing runs, so the capsule says how to speak, unless macOS would not allow it.
+        let canHold = isLive && !talking && !holding && !talkPending && !microphoneRefused
+        let howToTalk: HUDBubbleContent? = canHold ? .hint("Hold \(talkKeyName) to talk") : nil
 
         let extraNotice = notice.flatMap { value in
             value == hud.detail ? nil : value
