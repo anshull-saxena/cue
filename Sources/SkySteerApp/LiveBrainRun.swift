@@ -14,8 +14,6 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private var hearing = true
     private var stopReason = Rejection.cancelled
     private var onTalk: (@Sendable (TalkGesture) -> Void)?
-    /// What hands-free has held for the latest sentence it heard.
-    private var handsFreeTicket: Int?
     private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
 
     init(gate: LiveGate, main: @escaping @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void) {
@@ -23,7 +21,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         self.main = main
     }
 
-    /// Off while hands-free is being closed: nothing it hears then can act any more. The talk key has its own microphone.
+    /// Off once the session ends: nothing hands-free hears then can act any more. The talk key has its own microphone.
     func setHearing(_ on: Bool) { lock.withLock { hearing = on } }
 
     var lastStop: Rejection { lock.withLock { stopReason } }
@@ -76,16 +74,12 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private func hold(byKey: Bool, _ move: () -> Int?) -> Int? {
         let held = lock.withLock { () -> Int? in
             guard byKey || hearing, let next = move() else { return nil }
-            if !byKey { handsFreeTicket = next }
             return next
         }
         guard let next = held else { return nil }
         main { $0.holdForSpeech(ticket: next) }
         return next
     }
-
-    /// A sentence that hands-free has heard is not delivered yet. One said with the talk key does not count.
-    var awaitsHandsFree: Bool { lock.withLock { handsFreeTicket.map(gate.isCurrent) ?? false } }
 
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool { submit(text, ticket: ticket, byKey: false) }
     func submit(_ text: String, ticket: Int?, byKey: Bool) -> Bool {
@@ -258,25 +252,21 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
     }
 
-    /// Closing the microphone in the middle of a sentence loses its end, which may have been a correction,
-    /// so the task it would have changed waits until the user goes on.
-    func stopVoice() {
-        let wasOpen = voice != nil
-        closeVoice()
-        if wasOpen, bridge.awaitsHandsFree { end(.speechLost) }
-    }
+    /// Turning hands-free off closes its microphone at once. A sentence said before, also one still being said then, is
+    /// delivered as usual, so the task it changes does not wait for it in vain; nothing said afterwards is heard.
+    func stopVoice() { closeVoice(finishing: true) }
 
-    /// Nothing said counts from here on; the microphone itself closes right after.
-    private func closeVoice() {
+    /// `finishing: false`: nothing said counts from here on, and the microphone closes right after.
+    private func closeVoice(finishing: Bool = false) {
         let request = voiceRequest, hold = hold
         voiceRequest += 1
-        bridge.setHearing(false)
+        if !finishing { bridge.setHearing(false) }
         guard let input = voice else { return hold?.handsFreeEnded(request) ?? () }
         voice = nil
         let earlier = closing
         closing = Task {
             await earlier?.value
-            await input.abort()
+            if finishing { await input.finishSpeaking() } else { await input.abort() }
             hold?.handsFreeEnded(request)
         }
     }
@@ -286,7 +276,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         closed = true
         brain.shutdown()
         takeover?.stop()
-        stopVoice()
+        closeVoice()
         bridge.setTalk(nil)
         await hold?.close()
         await closing?.value
