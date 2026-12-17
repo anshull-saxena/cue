@@ -292,7 +292,7 @@ final class VoiceInputTests: XCTestCase {
 
     func testAMicrophoneTheEngineClosedReportsNothing() async throws {
         let endings: [(String, (VoiceInput) async -> Void)] = [
-            ("release", { await $0.finishSpeaking() }),
+            ("release", { await self.letGo($0) }),
             ("cancel", { await $0.cancelSpeaking() }),
             ("retire", { await $0.retire() }),
             ("abort", { await $0.abort() }),
