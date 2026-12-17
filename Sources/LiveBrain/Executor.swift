@@ -199,11 +199,23 @@ public final class LiveGate: @unchecked Sendable {
     /// Throws a refusal when the app is missing, blocked or did not come to the front. `commit` runs the
     /// launch itself only while the command is still valid.
     func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws
+    /// The status capsule, which steps aside for the model's own pointer commands. Nil when there is none.
+    var capsule: LiveCapsule? { get }
 }
 
 public extension LiveDesktop {
     /// A desktop without accessibility trees to wake, such as a test's, has nothing to do here.
     func wakeAccessibility(pid: Int32) -> Bool { false }
+    var capsule: LiveCapsule? { nil }
+}
+
+/// Open Voice Cursor's status capsule. Pictures leave it out, so the model plans clicks on whatever lies below it; when
+/// one of them lands under it, the capsule moves out of the way instead of the click being refused.
+@MainActor public protocol LiveCapsule: AnyObject {
+    /// Its window number while it is on screen and may move.
+    var windowID: Int? { get }
+    /// Moves to the other end of the screen: from the top to the bottom, or back.
+    func moveAside()
 }
 
 public enum Outcome: Equatable, Sendable {
@@ -244,6 +256,7 @@ extension LiveCommand {
         default: return false
         }
     }
+    var isScroll: Bool { if case .scroll = self { return true } else { return false } }
     var usesKeyboard: Bool {
         switch self {
         case .type, .key: return true
@@ -335,6 +348,7 @@ struct StepContext {
         if !points.isEmpty, desktop.display() != frame.geometry.display {
             throw Refusal(code: "display_changed", message: "the display changed, use the new image", reason: .displayChanged)
         }
+        if step.command.isPointer || step.command.isScroll { try await clearCapsule(from: points) }
         // While the button is held the dragged item moves with the pointer, so what is in front there says nothing.
         let holding = gate.isHolding
         switch step.command {
@@ -550,6 +564,24 @@ struct StepContext {
             try user()
         }
         lastClick?.waited = true
+    }
+
+    /// The capsule covers a point the model means to reach. Only the model's own commands come here, never the user's
+    /// pointer. It moves away, and the command goes on once the window list no longer shows it there. If it is still
+    /// there after half a second, the usual checks refuse the command.
+    private func clearCapsule(from points: [CGPoint]) async throws {
+        guard !points.isEmpty, let capsule = desktop.capsule, let id = capsule.windowID else { return }
+        func covers() -> Bool {
+            let windows = desktop.windows()
+            return points.contains { point in windows.contains { $0.id == id && $0.bounds.contains(point) } }
+        }
+        guard covers() else { return }
+        capsule.moveAside()
+        let deadline = nowMs() + 500
+        while covers(), nowMs() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            try user()
+        }
     }
 
     /// The quick stale check: newest frame in memory versus the one the model saw, plus the window under the point.
@@ -836,7 +868,9 @@ struct StepContext {
 
 /// The real Mac behind `LiveDesktop`.
 @MainActor public final class SystemDesktop: LiveDesktop {
-    public init() {}
+    public private(set) weak var capsule: LiveCapsule?
+
+    public init(capsule: LiveCapsule? = nil) { self.capsule = capsule }
 
     public func target(at point: CGPoint) -> LiveTarget { LiveAccessibility.target(at: point) }
     public func focus() -> LiveTarget { LiveAccessibility.focus() }

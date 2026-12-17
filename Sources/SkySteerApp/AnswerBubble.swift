@@ -40,7 +40,9 @@ enum BubbleLayout {
     static func place(_ card: CGSize, below capsule: CGRect, in visible: CGRect) -> Placement {
         let area = visible.insetBy(dx: margin, dy: margin)
         let x = min(max(capsule.midX - card.width / 2, area.minX), max(area.minX, area.maxX - card.width))
-        let y = max(area.minY, capsule.minY - gap - card.height)
+        var y = capsule.minY - gap - card.height
+        // A capsule that moved to the bottom has its answer above it.
+        if y < area.minY { y = max(area.minY, min(capsule.maxY + gap, area.maxY - card.height)) }
         return Placement(card: CGRect(x: x, y: y, width: card.width, height: card.height))
     }
 

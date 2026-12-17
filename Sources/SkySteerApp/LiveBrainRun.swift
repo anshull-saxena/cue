@@ -123,7 +123,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     typealias MakeVoice = @MainActor (any SpeechTarget, String, @escaping @Sendable (VoiceStatus) -> Void) -> VoiceInput
 
     static func make(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(),
-                     talkKey: TalkKeySetting = TalkKeySetting(), callbacks: LiveCallbacks) async throws -> LiveBrainRun {
+                     talkKey: TalkKeySetting = TalkKeySetting(), capsule: LiveCapsule? = nil,
+                     callbacks: LiveCallbacks) async throws -> LiveBrainRun {
         guard let key = config.apiKey, !key.isEmpty else { throw Rejection.unavailable }
         let gate = LiveGate()
         let screen = Self.screen(closing: gate, onFailure: callbacks.onCaptureStopped)
@@ -133,7 +134,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
         let sink = EventSink(), log = try? LiveRunLog()
         let recorder = SessionRecorder(toggle: recording, trace: log?.path, build: BuildInfo.revision, model: config.model)
-        let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(),
+        let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(capsule: capsule),
                               sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
                               connect: { try ResponsesSocket(apiKey: key) }, recorder: recorder)
         let box = WeakBrain(brain)

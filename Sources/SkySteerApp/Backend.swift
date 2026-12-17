@@ -69,9 +69,11 @@ struct LiveRequest {
     let config: ProviderConfig
     let recording: RecordingSwitch
     let talkKey: TalkKeySetting
+    weak var capsule: LiveCapsule?
 
-    init(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(), talkKey: TalkKeySetting = TalkKeySetting()) {
-        (self.config, self.recording, self.talkKey) = (config, recording, talkKey)
+    init(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(), talkKey: TalkKeySetting = TalkKeySetting(),
+         capsule: LiveCapsule? = nil) {
+        (self.config, self.recording, self.talkKey, self.capsule) = (config, recording, talkKey, capsule)
     }
 }
 
@@ -166,6 +168,6 @@ enum WarmUp {
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
         try await LiveBrainRun.make(config: request.config, recording: request.recording, talkKey: request.talkKey,
-                                    callbacks: callbacks)
+                                    capsule: request.capsule, callbacks: callbacks)
     }
 }

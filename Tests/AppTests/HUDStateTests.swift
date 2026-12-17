@@ -271,6 +271,12 @@ final class HUDLayoutTests: XCTestCase {
         XCTAssertEqual(frame.midX, visible.midX, accuracy: 1)
     }
 
+    func testOutOfTheWayAtTheBottom() {
+        let frame = HUDLayout.frame(for: CGSize(width: 380, height: 60), in: visible, atBottom: true)
+        XCTAssertEqual(frame.minY, visible.minY + HUDLayout.margin)
+        XCTAssertEqual(frame.midX, visible.midX, accuracy: 1)
+    }
+
     func testGrowingKeepsTopEdgeAndStaysOnScreen() {
         let small = HUDLayout.frame(for: CGSize(width: 380, height: 60), in: visible)
         let tall = HUDLayout.frame(for: CGSize(width: 380, height: 5000), in: visible)

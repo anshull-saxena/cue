@@ -54,6 +54,8 @@ import SkySteerCore
     /// Asked for since launch and still off. macOS shows its question only once.
     @Published private var refused: Set<Permission> = []
     private let backend: Backend
+    /// The status capsule, so a session's model can ask it to move out of the way.
+    weak var capsule: LiveCapsule?
 
     /// Creating the model never asks for a permission, reads the Keychain or opens a connection; `loadSavedKey` reads it.
     init(backend: Backend) {
@@ -198,7 +200,7 @@ import SkySteerCore
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveAudioLevel(level, generation: current) } }
             })
         do {
-            let run = try await backend.makeLive(LiveRequest(config: config, recording: recording, talkKey: talkKeySetting), callbacks: callbacks)
+            let run = try await backend.makeLive(LiveRequest(config: config, recording: recording, talkKey: talkKeySetting, capsule: capsule), callbacks: callbacks)
             guard current == generation else {
                 await run.shutdown()
                 return false

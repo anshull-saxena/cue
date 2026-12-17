@@ -43,6 +43,7 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     var windowList: [WindowStamp] = [WindowStamp(id: 1, pid: 42, bounds: CGRect(x: 0, y: 0, width: 200, height: 120), isOwn: false)]
     var secureInput = false
     var opened: [String] = []
+    var capsule: LiveCapsule?
 
     func target(at point: CGPoint) -> LiveTarget { targets.isEmpty ? plain : targets.removeFirst() }
     /// Called on every focus query, so a test can move the keyboard at a chosen moment.
