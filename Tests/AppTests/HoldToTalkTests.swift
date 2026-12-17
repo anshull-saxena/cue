@@ -210,6 +210,39 @@ import SkySteerCore
         await hold.close()
     }
 
+    /// Turned off, or on again, while it waits for the key to hand over: the key has its own connection again, or the
+    /// newer hands-free has the only microphone.
+    func testHandsFreeCalledOffWhileItWaitsGivesTheKeyBack() async throws {
+        for replaced in [false, true] {
+            try? await tearDown()
+            try? await setUp()
+            let first = Task { try await run.startVoice(apiKey: "k") { _ in } }
+            await Task.yield()
+            if replaced { try await run.startVoice(apiKey: "k") { _ in } } else { run.stopVoice() }
+            do {
+                try await first.value
+                XCTFail("replaced: \(replaced)")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "replaced: \(replaced)")
+            }
+            if replaced {
+                XCTAssertEqual([desk.mostOpen, desk.open], [1, 1])
+                bridge.talk(.pressed)
+                bridge.talk(.released)
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                XCTAssertEqual(desk.mostOpen, 1, "the key opens no second microphone")
+                run.stopVoice()
+            }
+            await until { self.desk.open == 0 && self.desk.sockets.last?.isClosed == false }
+            model.script = [["done"]]
+            await say()
+            await until { self.desk.commits == 1 }
+            desk.final("a", "Open Notes")
+            await until { self.model.calls == 1 }
+            XCTAssertEqual(desk.mostOpen, 1, "replaced: \(replaced)")
+        }
+    }
+
     func testWithoutMicrophoneAccessThereIsNoConnectionBeforeAHoldThatHasIt() async {
         await run.shutdown()
         let desk = Desk(), allowed = Flag(false)
