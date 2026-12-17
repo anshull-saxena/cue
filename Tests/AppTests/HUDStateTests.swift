@@ -162,6 +162,101 @@ final class HUDStateTests: XCTestCase {
         }
     }
 
+    private let resultCards: [(LabEvent, HUDState.Phase, Bool)] = [
+        (LabEvent(.failed, run: 1, reason: .maxTurns), .failed, true),
+        (LabEvent(.stopped, run: 1, reason: .cancelled), .stopped, false),
+    ]
+
+    func testSoundWithoutWordsGivesBackTheCardItCovered() {
+        for (event, phase, resumable) in resultCards {
+            var hud = HUDState()
+            hud.apply(LabEvent(.instruction, run: 1, note: "Open the File menu"))
+            hud.apply(event)
+            let detail = hud.detail
+            XCTAssertNotNil(detail)
+            for round in 1...2 {
+                hud.voice(listening: true)
+                XCTAssertEqual(hud.phase, .listening, "\(phase) round \(round)")
+                XCTAssertFalse(hud.isResumable)
+                hud.voice(listening: false)
+                XCTAssertEqual(hud.phase, phase, "\(phase) round \(round)")
+                XCTAssertEqual(hud.detail, detail)
+                XCTAssertEqual(hud.isResumable, resumable)
+            }
+        }
+    }
+
+    /// Done shows for a moment and then looks like Ready, so sound without words must not show it again.
+    func testSoundWithoutWordsDoesNotBringBackDone() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.finished, run: 1, note: "The File menu is open."))
+        hud.voice(listening: true)
+        XCTAssertEqual(hud.phase, .listening)
+        hud.voice(listening: false)
+        XCTAssertEqual(hud.phase, .ready)
+        XCTAssertNil(hud.detail)
+    }
+
+    func testAnEventThatChangesNothingKeepsTheCoveredCard() {
+        for (event, phase, _) in resultCards {
+            var hud = HUDState()
+            hud.apply(event)
+            let card = hud
+            hud.voice(listening: true)
+            hud.apply(LabEvent(.stopped, run: 1, reason: .superseded))
+            XCTAssertEqual(hud.phase, .listening)
+            hud.voice(listening: false)
+            XCTAssertEqual(hud, card, "\(phase)")
+        }
+    }
+
+    func testAnythingWhileListeningDropsTheCoveredCard() {
+        let between: [(String, (inout HUDState) -> Void)] = [
+            ("instruction", { $0.apply(LabEvent(.instruction, run: 2, note: "Open Notes")) }),
+            ("new words", { $0.apply(LabEvent(.speechStarted, run: 2)) }),
+            ("late event of the same run", { $0.apply(LabEvent(.waitEnded, run: 1)) }),
+            ("stop", { $0.stoppedByUser() }),
+            ("failure", { $0.fail("Screen capture stopped.") }),
+        ]
+        for (event, _, _) in resultCards {
+            for (name, step) in between {
+                var hud = HUDState()
+                hud.apply(event)
+                let card = hud
+                hud.voice(listening: true)
+                step(&hud)
+                let after = hud
+                hud.voice(listening: false)
+                if after.phase == .listening { XCTAssertEqual(hud.phase, .ready, name) } else { XCTAssertEqual(hud, after, name) }
+                XCTAssertNotEqual(hud, card, name)
+            }
+        }
+    }
+
+    func testHandsFreeWaitingKeepsFailedAndStoppedCards() {
+        var hud = HUDState()
+        hud.voiceWaiting()
+        XCTAssertEqual(hud.phase, .listening)
+        hud.voiceWaiting()
+        XCTAssertEqual(hud.phase, .listening)
+        for (event, phase, _) in resultCards {
+            hud.apply(event)
+            hud.voiceWaiting()
+            XCTAssertEqual(hud.phase, phase, "turning hands-free on does not hide a card")
+            hud.voice(listening: true)
+            hud.voiceWaiting()
+            XCTAssertEqual(hud.phase, phase)
+            XCTAssertEqual(hud.detail, event.reason?.userText)
+        }
+    }
+
+    func testHandsFreeWaitingShowsListeningOverDone() {
+        var hud = HUDState()
+        hud.apply(LabEvent(.finished, run: 1, note: "Done."))
+        hud.voiceWaiting()
+        XCTAssertEqual(hud.phase, .listening)
+    }
+
     func testEveryRejectionHasEnglishText() {
         for reason in Rejection.allCases { XCTAssertFalse(reason.userText.isEmpty) }
     }

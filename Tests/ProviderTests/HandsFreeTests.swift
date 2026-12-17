@@ -638,6 +638,50 @@ final class HandsFreeTests: XCTestCase {
         _ = voice
     }
 
+    // MARK: The microphone
+
+    func testAMicrophoneThatStopsOnItsOwnStopsAHandsFreeSessionAndFails() async throws {
+        let voice = try await openReady()
+        socket.push(Server.speechStarted("i1"))
+        await waitUntil { self.target.calls == [.hold] }
+        audio.end()
+        await waitUntil { self.statuses.all.last == .failed }
+        XCTAssertEqual(target.calls, [.hold, .stop])
+        XCTAssertTrue(events.all.contains(.failed(.invalidConfig("The microphone stopped."))))
+        XCTAssertEqual(levels.all.last, 0)
+        XCTAssertTrue(socket.closed)
+        _ = voice
+    }
+
+    /// Turning it off and replacing the connection both leave the microphone to the engine, so neither fails voice.
+    func testAMicrophoneTheEngineClosedOrKeptReportsNothing() async throws {
+        for ending in ["turned off", "replaced"] {
+            resetFakes()
+            let voice = try await openReady()
+            speak(0.1)
+            if ending == "turned off" {
+                socket.push(Server.speechStarted("i1"))
+                await waitUntil { self.target.calls == [.hold] }
+                await voice.finishSpeaking()
+                socket.push(Server.committed("i1"))
+                socket.push(Server.completed("i1", "Open Notes."))
+                await waitUntil { self.statuses.all.last == .off }
+            } else {
+                clock.advance(3300)
+                await tick(voice)
+                await waitUntil { self.connections.all.count == 2 }
+                socket.push(Server.updated)
+                speak(0.1)
+                await waitUntil { self.count(self.append) == 4 }
+                XCTAssertEqual(audio.starts - audio.stops, 1, "the microphone stays open")
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertFalse(statuses.all.contains(.failed), ending)
+            XCTAssertFalse(events.all.contains(.failed(.invalidConfig("The microphone stopped."))), ending)
+            await voice.abort()
+        }
+    }
+
     func testAudioLevelsStreamAndResetOnClose() async throws {
         let voice = makeVoice()
         try await voice.start(continuous: true)

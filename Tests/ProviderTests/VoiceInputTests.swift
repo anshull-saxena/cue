@@ -209,6 +209,37 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
+    func testAMicrophoneThatStopsOnItsOwnDuringAHoldStopsWhatWasHeld() async throws {
+        let voice = makeVoice()
+        socket.push(Server.updated)
+        try await hold(voice)
+        audio.end()
+        await waitUntil { self.statuses.all.last == .failed }
+        XCTAssertEqual(target.calls, [.hold, .stop])
+        XCTAssertTrue(events.all.contains(.failed(.invalidConfig("The microphone stopped."))))
+        XCTAssertEqual(levels.all.last, 0)
+    }
+
+    func testAMicrophoneTheEngineClosedReportsNothing() async throws {
+        let endings: [(String, (VoiceInput) async -> Void)] = [
+            ("release", { await self.letGo($0) }),
+            ("cancel", { await $0.cancelSpeaking() }),
+            ("retire", { await $0.retire() }),
+            ("abort", { await $0.abort() }),
+        ]
+        for (name, end) in endings {
+            resetFakes()
+            let voice = makeVoice()
+            socket.push(Server.updated)
+            try await hold(voice)
+            await end(voice)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertFalse(statuses.all.contains(.failed), name)
+            XCTAssertFalse(events.all.contains(.failed(.invalidConfig("The microphone stopped."))), name)
+            await voice.abort()
+        }
+    }
+
     func testAConnectionLostBetweenPressesIsReplacedWithoutAWord() async throws {
         for idle in [false, true] {
             resetFakes()

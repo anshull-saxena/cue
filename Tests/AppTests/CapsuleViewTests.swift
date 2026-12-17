@@ -66,7 +66,11 @@ import XCTest
             try draw(model, "execute-\(name)")
         }
         await model.toggleTalk()
+        // Hands-free that hears nothing leaves the Stopped card; sound covers it.
         backend.runs.last?.statuses.last?(.listening)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .stopped)
+        backend.runs.last?.statuses.last?(.speaking)
         model.receiveAudioLevel(0.11, generation: model.generation)
         await drainMain()
         XCTAssertEqual(model.hud.phase, .listening)
