@@ -455,7 +455,13 @@ actor VoiceEngine {
         let id = microphone
         listener = Task { [weak self] in
             for await chunk in stream { await self?.append(chunk, from: id) }
+            // The microphone stopped on its own, such as an input it could not start again: like a lost connection.
+            await self?.microphoneEnded(id)
         }
+    }
+
+    private func microphoneEnded(_ id: Int) {
+        if id == microphone, !isOver { fail(.invalidConfig("The microphone stopped.")) }
     }
 
     private func append(_ chunk: Data, from id: Int) { if id == microphone { append(chunk) } }

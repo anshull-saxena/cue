@@ -265,6 +265,65 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertTrue(socket.closed)
     }
 
+    func testAMicrophoneThatStopsOnItsOwnStopsAHandsFreeSessionAndFails() async throws {
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(Server.updated)
+        speak()
+        await waitUntil { self.target.calls == [.hold] }
+        audio.end()
+        await waitUntil { self.statuses.all.last == .failed }
+        XCTAssertEqual(target.calls, [.hold, .stop])
+        XCTAssertTrue(events.all.contains(.failed(.invalidConfig("The microphone stopped."))))
+        XCTAssertEqual(levels.all.last, 0)
+        XCTAssertTrue(socket.closed)
+    }
+
+    func testAMicrophoneThatStopsOnItsOwnDuringAHoldStopsWhatWasHeld() async throws {
+        let voice = makeVoice()
+        socket.push(Server.updated)
+        try await hold(voice)
+        audio.end()
+        await waitUntil { self.statuses.all.last == .failed }
+        XCTAssertEqual(target.calls, [.hold, .stop])
+        XCTAssertTrue(events.all.contains(.failed(.invalidConfig("The microphone stopped."))))
+        XCTAssertEqual(levels.all.last, 0)
+    }
+
+    func testAMicrophoneTheEngineClosedReportsNothing() async throws {
+        let endings: [(String, (VoiceInput) async -> Void)] = [
+            ("release", { await $0.finishSpeaking() }),
+            ("cancel", { await $0.cancelSpeaking() }),
+            ("retire", { await $0.retire() }),
+            ("abort", { await $0.abort() }),
+        ]
+        for (name, end) in endings {
+            resetFakes()
+            let voice = makeVoice()
+            socket.push(Server.updated)
+            try await hold(voice)
+            await end(voice)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertFalse(statuses.all.contains(.failed), name)
+            XCTAssertFalse(events.all.contains(.failed(.invalidConfig("The microphone stopped."))), name)
+            await voice.abort()
+        }
+        // Hands-free turned off: the remaining words are delivered, then it closes.
+        resetFakes()
+        let voice = makeVoice()
+        try await voice.start(continuous: true)
+        socket.push(Server.updated)
+        speak(); pause()
+        await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
+        await voice.finishSpeaking()
+        socket.push(Server.committed("i1"))
+        socket.push(Server.completed("i1", "Open Notes."))
+        await waitUntil { self.statuses.all.last == .off }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertFalse(statuses.all.contains(.failed))
+        XCTAssertEqual(statuses.all.last, .off)
+    }
+
     func testRefusedHintsAreDroppedOnceThenErrorsFail() async throws {
         let voice = makeVoice { $0.prompt = "macOS" }
         try await voice.start(continuous: true)

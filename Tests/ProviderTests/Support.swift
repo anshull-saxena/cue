@@ -207,6 +207,15 @@ final class FakeAudio: AudioSource, @unchecked Sendable {
         onStop?()
         c?.finish()
     }
+
+    /// The microphone stops on its own, as one that cannot start again on a new input does.
+    func end() {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.finish()
+    }
 }
 
 func pcm(loud: Bool, seconds: Double) -> Data {
