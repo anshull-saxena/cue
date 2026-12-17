@@ -10,6 +10,7 @@ final class HUDPresentationTests: XCTestCase {
         talking: Bool = false,
         holding: Bool = false,
         talkPending: Bool = false,
+        microphoneRefused: Bool = false,
         voiceActivity: AppModel.VoiceActivity = .idle,
         isRecording: Bool = false,
         notice: String? = nil,
@@ -28,6 +29,7 @@ final class HUDPresentationTests: XCTestCase {
             talking: talking,
             holding: holding,
             talkPending: talkPending,
+            microphoneRefused: microphoneRefused,
             voiceActivity: voiceActivity,
             isRecording: isRecording,
             notice: notice,
@@ -91,6 +93,11 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertEqual(idle.bubble, .hint("Hold Right Command to talk"))
         XCTAssertEqual(makePresentation(talkKeyName: "Left Option").bubble, .hint("Hold Left Option to talk"))
         XCTAssertNil(makePresentation(talkPending: true).bubble, "macOS is asking about the microphone")
+        XCTAssertNil(makePresentation(microphoneRefused: true).bubble, "holding the key would do nothing")
+        var done = HUDState()
+        done.apply(LabEvent(.finished, run: 1, note: "Saved"))
+        XCTAssertEqual(makePresentation(hud: done, doneDismissed: true).bubble, .hint("Hold Right Command to talk"))
+        XCTAssertNil(makePresentation(hud: done, microphoneRefused: true, doneDismissed: true).bubble)
         XCTAssertNil(makePresentation(typing: true).bubble)
         XCTAssertNil(makePresentation(mode: .idle).bubble)
         XCTAssertEqual(idle.activity, .voiceBars(listening: false, holding: false))

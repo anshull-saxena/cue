@@ -13,4 +13,11 @@ final class SpeechHintsTests: XCTestCase {
         XCTAssertEqual(SpeechHints.keywords(["Finder", " Notes ", "Finder", "", "微信"]), ["Finder", "Notes", "微信"])
         XCTAssertEqual(SpeechHints.keywords((0..<90).map { "App \($0)" }).count, SpeechHints.maxKeywords)
     }
+
+    func testKeywordsStayWithinTheirLengths() {
+        let longest = String(repeating: "a", count: SpeechHints.maxKeywordLength)
+        XCTAssertEqual(SpeechHints.keywords([longest + "a", longest, "Notes"]), [longest, "Notes"])
+        let many = SpeechHints.keywords((10..<50).map { "\($0)" + String(repeating: "x", count: 38) })
+        XCTAssertEqual(many.count, SpeechHints.maxKeywordsLength / 40)
+    }
 }

@@ -52,7 +52,7 @@ The four open-source agents all ran `gpt-6.1-terra`. Only Skydive was faster, an
 
 1. [Download SkySteer](https://github.com/withalignai/skysteer/releases/latest), open the disk image and drag SkySteer to Applications.
 2. Open it. In the setup window, allow **Screen Recording**, **Accessibility** and **Input Monitoring**, then paste an OpenAI API key that has access to `gpt-6.1-terra` and choose **Check Model**.
-3. Choose **Start Now**, allow the microphone and say what you want, or choose the keyboard button and type it.
+3. Choose **Start Now**, then hold **Right Command**, say what you want and let go. The first time, macOS asks for the microphone: allow it and hold the key again. Or choose the keyboard button and type it.
 
 For a first try, put a blank TextEdit document in front and send `Type hello in the document.` [Setup and troubleshooting](docs/setup.md) covers the first task, voice and controls, permissions and known limits.
 

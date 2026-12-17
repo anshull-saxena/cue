@@ -48,6 +48,8 @@ extension [Permission: Bool] {
     var holdLive = false
     var holdPermission: Permission?
     var holdVision = false
+    /// What macOS says is refused without being asked.
+    var refusedBySystem: Set<Permission> = []
 
     private(set) var permissionCalls: [(Permission, Bool)] = []
     private(set) var settingsOpened: [Permission] = []
@@ -100,6 +102,8 @@ extension [Permission: Bool] {
         if holdPermission == permission { await withCheckedContinuation { pendingPermission = $0 } }
         return grants[permission] ?? false
     }
+
+    func isRefused(_ permission: Permission) -> Bool { refusedBySystem.contains(permission) }
 
     func openSettings(for permission: Permission) { settingsOpened.append(permission) }
 

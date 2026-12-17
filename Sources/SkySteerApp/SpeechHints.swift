@@ -6,6 +6,9 @@ import Providers
 /// to the transcription service when a connection opens and is never written to a file.
 enum SpeechHints {
     static let maxLanguages = 5, maxKeywords = 50
+    /// In characters. OpenAI documents no size limit for keywords, only that a session update it finds invalid is refused,
+    /// which would cost all the hints. These are our own modest bounds: far more than app names need.
+    static let maxKeywordLength = 50, maxKeywordsLength = 1000
 
     /// The languages are read now, as macOS answers about keyboards only on the main thread; the apps with each connection and hold.
     @MainActor static func options() -> VoiceOptions {
@@ -23,8 +26,16 @@ enum SpeechHints {
         return unique(codes, atMost: maxLanguages)
     }
 
+    /// A name that is too long is left out, as half a name is no hint.
     static func keywords(_ names: [String]) -> [String] {
-        unique(names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }, atMost: maxKeywords)
+        let usable = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0.count <= maxKeywordLength }
+        var room = maxKeywordsLength
+        return unique(usable, atMost: maxKeywords).filter { name in
+            guard name.count <= room else { return false }
+            room -= name.count
+            return true
+        }
     }
 
     private static func unique(_ values: [String], atMost limit: Int) -> [String] {
