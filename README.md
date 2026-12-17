@@ -4,7 +4,7 @@
 
 ![Open Voice Cursor and OpenAI’s Skydive playing 2048 side by side, each trying to reach a 256 tile. Skydive showed a slow connection warning throughout.](docs/assets/2048-vs-skydive.gif)
 
-Same starting board, same typed prompt, one take each. Shown at 3× speed with real-time clocks ([original speed MP4](docs/assets/2048-vs-skydive.mp4)). Skydive showed “Slow connection” throughout this run on our proxy, so read it as a demo, not a race. [How it was run](docs/arena.md#2048-next-to-skydive)
+Same starting board, same typed prompt, one take each. Shown at 6× speed with real-time clocks ([original speed MP4](docs/assets/2048-vs-skydive.mp4)). Skydive showed “Slow connection” throughout this run on our proxy, so read it as a demo, not a race. [How it was run](docs/arena.md#2048-next-to-skydive)
 
 - **Fastest open-source agent we tested.** 912 ms median between clicks in our Speed Grid test, all ten targets hit. Skydive’s closed model took 704 ms.
 - **Beat Skydive to 256 in our 2048 demo:** 28.3 s against 82.5 s.
