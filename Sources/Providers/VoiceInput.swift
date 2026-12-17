@@ -40,7 +40,10 @@ public protocol SpeechTarget: AnyObject, Sendable {
 }
 
 public struct VoiceOptions: Sendable {
+    /// Push to talk: the client says where a sentence ends, and this model takes no turn detection.
     public var model = "gpt-live-transcribe"
+    /// Hands-free: the service says where a sentence starts and ends, which this model supports.
+    public var handsFreeModel = "gpt-transcribe"
     public var endpoint = OpenAITranscriptionSocket.endpoint
     /// Optional transcription prompt; omitted by default so language detection stays unbiased.
     public var prompt: String? = nil
@@ -49,17 +52,14 @@ public struct VoiceOptions: Sendable {
     /// Names that may be said. Asked for, off the main thread, when hands-free opens and before the sound of a hold is
     /// uploaded. Never log them.
     public var keywords: @Sendable () -> [String] = { [] }
-    /// Quiet that ends a sentence in continuous mode. Long enough to pause for a moment within one.
-    public var pauseAfter: TimeInterval = 0.7
-    public var threshold = 0.012
-    /// Audio kept from just before speech so first syllables are not cut off.
-    public var preroll: TimeInterval = 0.4
-    /// Shortest audio worth committing on release (seconds).
+    /// Push to talk: shortest audio worth committing on release (seconds).
     public var minCommit: TimeInterval = 0.1
     public var readyTimeout: TimeInterval = 5
-    /// Without any words for this long, none are expected: neither of a finished sentence nor, hands-free, of sound that
-    /// goes on and on, such as music.
+    /// Without a transcript for this long after the end of a sentence, none is expected.
     public var finalTimeout: TimeInterval = 5
+    /// Hands-free: a sentence the service keeps open this long, such as music, lets what it held go on. Its words, if it
+    /// has any, hold again when they come.
+    public var releaseAfter: TimeInterval = 8
     /// Audio buffered before the service is ready, at most.
     public var maxBacklog: TimeInterval = 30
     public var tick: TimeInterval = 0.05
@@ -71,7 +71,8 @@ public struct VoiceOptions: Sendable {
     /// Push to talk: a connection can be gone without a sign, so between two sentences it is asked this often whether it
     /// is still there, and has `pongWithin` to answer. A press trusts none that has been silent for longer than both.
     public var pingEvery: TimeInterval = 15, pongWithin: TimeInterval = 5
-    /// The service ends a session after an hour, unless it says when. Between two sentences it is replaced this long before.
+    /// The service ends a session after an hour, unless it says when. Between two sentences it is replaced this long before:
+    /// for push to talk with the next press, hands-free at once.
     public var sessionLength: TimeInterval = 3600, expiryMargin: TimeInterval = 300
     /// A connection kept ready that ends is replaced at once if it has lasted for `reconnectMost`. Otherwise after
     /// `reconnectAfter`, and after twice as long each time, up to `reconnectMost`.
@@ -82,8 +83,8 @@ public struct VoiceOptions: Sendable {
     static let bytesPerSecond = 48_000.0
 }
 
-/// Real-time voice input: local energy VAD, streaming transcription over WebSocket,
-/// and ordered finals tied to the target's tickets.
+/// Real-time voice input: streaming transcription over WebSocket, and ordered finals tied to the target's tickets. With
+/// the talk key the user says where a sentence ends; hands-free the transcription service does.
 public final class VoiceInput: Sendable {
     private let controller: VoiceController
 
@@ -115,8 +116,8 @@ public final class VoiceInput: Sendable {
     /// this moment until what was said is transcribed. Its connection stays open for the next press, its microphone not.
     public func start(continuous: Bool) async throws { try await controller.start(continuous: continuous) }
 
-    /// Push-to-talk release: closes the microphone and commits what was said. Continuous listening also delivers the
-    /// remaining finals, then closes.
+    /// Push-to-talk release: closes the microphone and commits what was said. Hands-free closes the microphone at once,
+    /// ends a sentence still being said there, delivers what was said, then closes.
     public func finishSpeaking() async { await controller.finish() }
 
     /// The key was only tapped or belonged to a shortcut. Nothing of this press is submitted.
@@ -311,10 +312,14 @@ actor VoiceEngine {
     private var outbox: AsyncStream<String>.Continuation?
     private(set) var tasks: [Task<Void, Never>] = []
     private var timer: Task<Void, Never>?
-    private var vad: EnergyVAD
     private(set) var utterances: [Utterance] = []
     private var settledItems: Set<String> = []
-    private var preroll: [Data] = []
+    /// Counts the connections this engine has used. Events of an earlier one are late.
+    private var connection = 0
+    /// Hands-free: the last moment of sound, for a connection that takes over between two sentences.
+    private var recent: [Data] = [], recentBytes = 0
+    /// Hands-free: when it last connected again by itself after a connection was lost.
+    private var reconnectedAt: TimeInterval?
     /// What waits for the service to be ready, in order.
     private var backlog: [String] = []
     private var backlogBytes = 0
@@ -363,7 +368,6 @@ actor VoiceEngine {
         self.onEvent = onEvent
         self.onLevel = onLevel
         self.onOver = onOver
-        vad = EnergyVAD(threshold: options.threshold, pauseAfter: options.pauseAfter)
     }
 
     // MARK: Lifecycle
@@ -376,20 +380,32 @@ actor VoiceEngine {
             shutdown(ProviderError.from(error))
             throw error
         }
-        self.socket = socket
-        (startedAt, asleepAtStart) = (clock(), asleep())
-        (heardAt, expiresAt) = (startedAt, startedAt + options.sessionLength)
+        use(socket)
         do { if continuous { try openMicrophone() } else if talking { try beginTalking() } } catch {
             shutdown()
             throw error
         }
+        startTimer()
+        // Nothing about this Mac goes out before the user has spoken.
+        session = sessionUpdate(hints: continuous)
+        enqueue(session)
+        if continuous { setStatus(.listening) }
+    }
+
+    /// Reads and writes `socket` from here on. Whatever is still under way on an earlier one is late.
+    private func use(_ socket: any TranscriptionSocket) {
+        connection += 1
+        let id = connection
+        self.socket = socket
+        (startedAt, asleepAtStart) = (clock(), asleep())
+        (heardAt, pingedAt, expiresAt) = (startedAt, nil, startedAt + options.sessionLength)
         let (out, continuation) = AsyncStream<String>.makeStream()
         outbox = continuation
         // One writer keeps every client event in order without suspending the actor.
         tasks.append(Task { [weak self] in
             for await text in out {
                 do { try await socket.send(text) } catch {
-                    await self?.connectionLost(error)
+                    await self?.connectionLost(error, on: id)
                     return
                 }
             }
@@ -398,24 +414,19 @@ actor VoiceEngine {
             while !Task.isCancelled {
                 do {
                     let text = try await socket.receive()
-                    await self?.handle(text)
+                    await self?.handle(text, on: id)
                 } catch {
-                    await self?.connectionLost(error)
+                    await self?.connectionLost(error, on: id)
                     return
                 }
             }
         })
-        startTimer()
-        // Nothing about this Mac goes out before the user has spoken.
-        session = sessionUpdate(hints: continuous)
-        enqueue(session)
-        if continuous { setStatus(.listening) }
     }
 
     private func sessionUpdate(hints: Bool) -> String {
-        TranscriptionProtocol.sessionUpdate(model: options.model, prompt: hints ? options.prompt : nil,
-                                            languages: hints ? options.languages : [], keywords: hints ? options.keywords() : [],
-                                            simplified: simplified)
+        TranscriptionProtocol.sessionUpdate(model: continuous ? options.handsFreeModel : options.model, serverTurns: continuous,
+                                            prompt: hints ? options.prompt : nil, languages: hints ? options.languages : [],
+                                            keywords: hints ? options.keywords() : [], simplified: simplified)
     }
 
     /// For the first hold, and later when apps were opened or closed. Only before any sound of a sentence, and while none is
@@ -479,7 +490,8 @@ actor VoiceEngine {
         }
         isEnding = true
         closeMicrophone()
-        commitOrDrop()
+        recent = []
+        endOpenTurn()
         if !utterances.isEmpty { setStatus(.transcribing) }
         drain()
     }
@@ -490,6 +502,97 @@ actor VoiceEngine {
             dropOpen()
             setStatus(.unheard)
         }
+    }
+
+    // MARK: Hands-free
+
+    // Every piece of sound goes to the service as it comes. The service says where a sentence starts and ends, and
+    // commits it by itself; nothing here decides that from loudness.
+
+    /// About as long as the service takes to hear that speech has started.
+    static let handOverSound: TimeInterval = 1
+
+    private func stream(_ chunk: Data) {
+        recent.append(chunk)
+        recentBytes += chunk.count
+        while Double(recentBytes) > Self.handOverSound * VoiceOptions.bytesPerSecond, recent.count > 1 {
+            recentBytes -= recent.removeFirst().count
+        }
+        upload(chunk)
+    }
+
+    /// Holds at once, before a word of it is known. One sentence at a time; none starts once the microphone is closed.
+    private func turnStarted(_ id: String?) {
+        guard !isEnding, openIndex == nil, let id else { return }
+        speechStarted()
+        if let i = openIndex { utterances[i].itemID = id }
+    }
+
+    /// Its transcript has `finalTimeout` from here on.
+    private func turnEnded(_ id: String?) {
+        guard let i = openIndex, utterances[i].itemID == id else { return }
+        endTurn(at: i)
+        setStatus(.transcribing)
+        drain()
+    }
+
+    private func endTurn(at i: Int) {
+        (utterances[i].committed, utterances[i].committedAt) = (true, clock())
+    }
+
+    /// An item that did not start as a sentence here is sound after the microphone was closed, or after a commit of its
+    /// own ended the sentence before it. Nothing of it counts.
+    private func turnCommitted(_ id: String) {
+        guard let i = utterances.firstIndex(where: { $0.itemID == id }) else {
+            settledItems.insert(id)
+            return
+        }
+        if !utterances[i].committed { endTurn(at: i) }
+        utterances[i].confirmed = true
+        drain()
+    }
+
+    /// The microphone was closed in the middle of a sentence. The service takes a commit while it detects turns itself,
+    /// so what was said up to now is that sentence.
+    private func endOpenTurn() {
+        guard let i = openIndex else { return }
+        endTurn(at: i)
+        post(TranscriptionProtocol.commit)
+    }
+
+    private func handsFreeTick(_ now: TimeInterval) {
+        guard !isOver else { return }
+        // Music and the like can keep a sentence open for long. What it held goes on; a stop or new words still count.
+        if let i = openIndex, !utterances[i].isReleased, now - utterances[i].startedAt >= options.releaseAfter {
+            utterances[i].isReleased = true
+            target.heardNothing(ticket: utterances[i].ticket)
+        }
+        if ready, !isEnding, utterances.isEmpty, isSpent { replaceConnection() }
+    }
+
+    /// Once, and again only after a while: a connection lost while nothing was said or transcribed. Anything else
+    /// that ends a connection may have cost words.
+    private func mayConnectAgain(after error: ProviderError) -> Bool {
+        guard continuous, ready, !isEnding, utterances.isEmpty, !error.staysUntilFixed else { return false }
+        return reconnectedAt.map { clock() - $0 >= options.reconnectMost } ?? true
+    }
+
+    /// Between two sentences a new connection takes over, and the old one is closed. The new one first gets the last
+    /// moment of sound, in case a sentence was beginning, then everything after; the microphone stays as it is.
+    private func replaceConnection() {
+        tasks.forEach { $0.cancel() }
+        tasks = []
+        outbox?.finish()
+        outbox = nil
+        socket?.close()
+        socket = nil
+        (ready, backlog, backlogBytes, unansweredHints, hintsPosted) = (false, [], 0, 0, [])
+        let next: any TranscriptionSocket
+        do { next = try connect() } catch { return fail(ProviderError.from(error)) }
+        use(next)
+        session = sessionUpdate(hints: true)
+        enqueue(session)
+        recent.forEach(upload)
     }
 
     // MARK: Push to talk
@@ -639,23 +742,29 @@ actor VoiceEngine {
         closeMicrophone()
         backlog = []
         backlogBytes = 0
-        preroll = []
+        (recent, recentBytes) = ([], 0)
         (withheld, releasedAt) = (nil, nil)
         utterances = []
         onOver(self, error)
     }
 
-    func connectionLost(_ error: Error) {
-        guard !isOver else { return }
+    /// `id` names the connection that was lost; nil is the one in use.
+    func connectionLost(_ error: Error, on id: Int? = nil) {
+        guard !isOver, id == nil || id == connection else { return }
         let mapped = ProviderError.from(error)
-        fail(mapped == .cancelled || mapped == .network ? .streamEnded : mapped)
+        let lost = mapped == .cancelled || mapped == .network ? ProviderError.streamEnded : mapped
+        if mayConnectAgain(after: lost) {
+            reconnectedAt = clock()
+            return replaceConnection()
+        }
+        fail(lost)
     }
 
     // MARK: Audio
 
     func append(_ chunk: Data) {
         guard !isOver, !isEnding, !chunk.isEmpty else { return }
-        onLevel(EnergyVAD.rms(chunk))
+        onLevel(AudioLevel.rms(chunk))
         guard continuous else {
             guard openIndex != nil else { return }
             if withheld != nil { withheld?.append(chunk) } else { upload(chunk) }
@@ -663,24 +772,7 @@ actor VoiceEngine {
             if releasedAt == nil, mayAdmit { admit() }
             return
         }
-        switch vad.feed(chunk) {
-        case .started:
-            speechStarted()
-            for p in preroll { upload(p) }
-            preroll = []
-            upload(chunk)
-        case .paused:
-            upload(chunk)
-            commitOpen()
-        case nil:
-            if openIndex != nil {
-                upload(chunk)
-            } else {
-                preroll.append(chunk)
-                let limit = Int(options.preroll * VoiceOptions.bytesPerSecond)
-                while preroll.reduce(0, { $0 + $1.count }) > limit, preroll.count > 1 { preroll.removeFirst() }
-            }
-        }
+        stream(chunk)
     }
 
     private var openIndex: Int? {
@@ -728,8 +820,8 @@ actor VoiceEngine {
 
     // MARK: Server events
 
-    func handle(_ text: String) {
-        guard !isOver else { return }
+    func handle(_ text: String, on id: Int) {
+        guard !isOver, id == connection else { return }
         heard()
         guard let event = try? JSONDecoder().decode(TranscriptionProtocol.ServerEvent.self, from: Data(text.utf8)) else { return }
         if let expiry = event.session?.expires_at { expiresAt = clock() + expiry - Date().timeIntervalSince1970 }
@@ -747,8 +839,13 @@ actor VoiceEngine {
             // The service has the waiting sentences only now, so their transcripts have from now on to come.
             for i in utterances.indices where utterances[i].committed { utterances[i].committedAt = clock() }
             onEvent(.connected)
+        case "input_audio_buffer.speech_started":
+            if continuous { turnStarted(event.item_id) }
+        case "input_audio_buffer.speech_stopped":
+            if continuous { turnEnded(event.item_id) }
         case "input_audio_buffer.committed":
-            if let id = event.item_id { confirm(id) }
+            guard let id = event.item_id else { return }
+            if continuous { turnCommitted(id) } else { confirm(id) }
         case prefix + "delta":
             guard let id = event.item_id, let i = index(for: id) else { return onEvent(.droppedLate) }
             utterances[i].partial += event.delta ?? ""
@@ -877,15 +974,6 @@ actor VoiceEngine {
         }
     }
 
-    /// Music and the like can keep a sentence open without an end. The talk key says by itself when one is over. Runs
-    /// after `drain`, which by then has delivered or given up every sentence before this one.
-    private func releaseEndlessSound(_ now: TimeInterval) {
-        guard continuous, ready, let i = openIndex, !utterances[i].isReleased, !utterances[i].hasWords,
-              now - utterances[i].startedAt >= options.finalTimeout else { return }
-        utterances[i].isReleased = true
-        target.heardNothing(ticket: utterances[i].ticket)
-    }
-
     // MARK: Timer
 
     func tick() {
@@ -898,7 +986,7 @@ actor VoiceEngine {
             if now - releasedAt >= options.releaseTail { endTalking() }
         } else if withheld != nil, mayAdmit { admit() }
         drain()
-        releaseEndlessSound(now)
+        if continuous { handsFreeTick(now) }
     }
 
     private func setStatus(_ next: VoiceStatus) {

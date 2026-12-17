@@ -294,6 +294,8 @@ enum Server {
     static func completed(_ id: String, _ text: String) -> String {
         #"{"type":"conversation.item.input_audio_transcription.completed","item_id":"\#(id)","transcript":"\#(text)"}"#
     }
+    static func speechStarted(_ id: String) -> String { #"{"type":"input_audio_buffer.speech_started","item_id":"\#(id)"}"# }
+    static func speechStopped(_ id: String) -> String { #"{"type":"input_audio_buffer.speech_stopped","item_id":"\#(id)"}"# }
     static func failed(_ id: String) -> String { #"{"type":"conversation.item.input_audio_transcription.failed","item_id":"\#(id)"}"# }
     static func error(_ code: String) -> String { #"{"type":"error","error":{"code":"\#(code)"}}"# }
 }
@@ -306,4 +308,21 @@ func waitUntil(_ timeout: TimeInterval = 2, file: StaticString = #filePath, line
         try? await Task.sleep(nanoseconds: 5_000_000)
     }
     XCTFail("Condition not met in time", file: file, line: line)
+}
+
+/// Every connection opened, in order.
+final class Connections: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sockets: [FakeSocket] = [], count = 0, failure: Error?
+    var all: [FakeSocket] { lock.withLock { sockets } }
+    var attempts: Int { lock.withLock { count } }
+    var error: Error? { get { lock.withLock { failure } } set { lock.withLock { failure = newValue } } }
+    func open() throws -> FakeSocket {
+        try lock.withLock {
+            count += 1
+            if let failure { throw failure }
+            sockets.append(FakeSocket())
+            return sockets[sockets.count - 1]
+        }
+    }
 }

@@ -179,9 +179,10 @@ import SkySteerCore
             // Several times as long as a lost connection waits.
             try? await Task.sleep(nanoseconds: 150_000_000)
             XCTAssertEqual(desk.sockets.map(\.isClosed), [true, false])
-            if failed { desk.sockets[1].drop() } else { run.stopVoice() }
-            await until { self.desk.sockets.count == 3 && self.desk.sockets[1].isClosed }
-            XCTAssertEqual(desk.sockets.map(\.isClosed), [true, true, false])
+            if failed { await failHandsFree() } else { run.stopVoice() }
+            let all = failed ? 4 : 3
+            await until { self.desk.sockets.count == all && self.desk.sockets[1].isClosed }
+            XCTAssertEqual(desk.sockets.map(\.isClosed), Array(repeating: true, count: all - 1) + [false])
             XCTAssertEqual(desk.open, 0)
         }
     }
@@ -317,14 +318,14 @@ import SkySteerCore
     func testHandsFreeOnceMoreAfterAFailureKeepsAHeldSentence() async throws {
         let failed = Flag(false)
         try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }
-        desk.sockets[1].drop()
+        await failHandsFree()
         await until { failed.isOn }
         model.script = [["wait 3000"], ["done"]]
         await startTask()
         await say()
         await until { self.desk.commits == 1 && self.brain.isAwaitingSpeech }
         try await run.startVoice(apiKey: "k") { _ in }
-        desk.final("a", "No, the folder", on: 2)
+        desk.final("a", "No, the folder", on: 3)
         await until { self.model.calls == 2 }
         XCTAssertTrue(model.lastInput.contains("New words from the user: No, the folder"))
         XCTAssertFalse(events.kinds.contains(.stopped))
@@ -334,12 +335,19 @@ import SkySteerCore
     func testHandsFreeThatFailedGivesTheKeyBack() async throws {
         let failed = Flag(false)
         try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }
-        desk.sockets[1].drop()
+        await failHandsFree()
         await until { failed.isOn }
         bridge.talk(.pressed)
         await until { self.desk.open == 1 }
         bridge.talk(.tapped)
         await until { self.desk.open == 0 }
+    }
+
+    /// Hands-free connects again once by itself when its connection is lost between two sentences, not twice.
+    private func failHandsFree() async {
+        desk.sockets[1].drop()
+        await until { self.desk.sockets.count == 3 }
+        desk.sockets[2].drop()
     }
 
     func testOnlyAHoldAsksForTheMicrophone() async {
