@@ -68,7 +68,7 @@ This needs macOS 14 or later and Swift 5.10 or later, which come with Xcode Comm
 
 ## Safety and privacy
 
-SkySteer controls your Mac for real and does not ask before each step, so stay nearby while it works. **Esc** takes over at once. It refuses the password fields it recognizes, terminals and password managers.
+SkySteer controls your Mac for real and does not ask before each step, so stay nearby while it works. **Esc** takes over at once. It refuses the password fields it recognizes and password managers. It can use a terminal, where a command runs as you.
 
 There is no backend, account or telemetry. Screenshots, instructions and audio go straight from your Mac to OpenAI under your own key, and logs stay on your Mac. [Privacy, cost and safety in detail](docs/privacy-and-safety.md) · [Security policy](SECURITY.md)
 
