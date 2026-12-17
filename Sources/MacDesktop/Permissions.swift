@@ -3,7 +3,7 @@ import AVFoundation
 import Foundation
 
 public enum Access: String, CaseIterable, Sendable {
-    case screen, accessibility, listen, microphone
+    case screen, accessibility, microphone
 }
 
 @MainActor public enum Permissions {
@@ -18,9 +18,6 @@ public enum Access: String, CaseIterable, Sendable {
                 _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
             }
             return AXIsProcessTrusted() && CGPreflightPostEventAccess()
-        case .listen:
-            if request && !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
-            return CGPreflightListenEventAccess()
         case .microphone:
             if request && AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
@@ -42,7 +39,6 @@ public enum Access: String, CaseIterable, Sendable {
         switch kind {
         case .screen: pane = "ScreenCapture"
         case .accessibility: pane = "Accessibility"
-        case .listen: pane = "ListenEvent"
         case .microphone: pane = "Microphone"
         }
         return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane)!

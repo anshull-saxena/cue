@@ -42,6 +42,17 @@ import SkySteerCore
         XCTAssertFalse(model.wasRefused(.screen))
     }
 
+    /// Takeover and the talk key ride on Accessibility: Execute never asks for Input Monitoring.
+    func testExecuteStartsWithOnlyScreenRecordingAndAccessibility() async {
+        let backend = FakeBackend()
+        backend.grants = [.screen: true, .accessibility: true]
+        let model = await connectedModel(backend)
+        let before = backend.permissionCalls.count
+        await model.startExecute()
+        XCTAssertTrue(model.hasLive)
+        XCTAssertEqual(backend.permissionCalls.dropFirst(before).map(\.0), [.screen, .accessibility])
+    }
+
     func testStartAsksForOneMissingPermissionPerPressAndNamesIt() async {
         let backend = FakeBackend()
         let model = await connectedModel(backend)
