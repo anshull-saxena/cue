@@ -28,7 +28,7 @@ enum TraceSchema {
     static let amounts: Set<String> = [
         "wait_ms", "connect_ms", "encode_ms", "body_bytes", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
         "input_tokens", "cached_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak", "notes_length",
-        "alive_ms", "idle_ms", "requests",
+        "alive_ms", "idle_ms", "requests", "earlier_screens",
     ]
     /// Needed to sort lines into tasks. Never exported.
     static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]

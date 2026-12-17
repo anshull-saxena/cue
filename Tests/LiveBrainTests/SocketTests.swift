@@ -110,12 +110,15 @@ import SkySteerCore
         XCTAssertEqual(server.opened, 1)
     }
 
-    func testARefusedStepSendsTheWholeContextOnTheSameConnection() async throws {
+    func testARefusedStepGoesOnFromTheReplyAndSaysWhatDidNotRun() async throws {
         let brain = try start { request, _ in request.answer(request.number == 1 ? ["click 500 60", "click 20 20"] : ["done"]) }
         await run(brain, "Open the report")
         let second = server.requests[1]
-        XCTAssertNil(second.body["previous_response_id"], "the model believes in a second click that never ran")
-        XCTAssertTrue(second.text.contains("Instruction: Open the report") && second.text.contains("click: not done"))
+        XCTAssertEqual(second.body["previous_response_id"] as? String, "resp-1", "the pictures the model has seen stay on the server")
+        XCTAssertTrue(second.text.contains("#1 click: not done"), second.text)
+        XCTAssertTrue(second.text.contains("The lines after that one did not run."), "the model must not believe in the second click")
+        XCTAssertFalse(second.text.contains("Instruction: Open the report"), "only what is new")
+        XCTAssertEqual(sink.actions, [], "neither click ran")
         XCTAssertEqual(server.opened, 1)
     }
 
@@ -130,6 +133,84 @@ import SkySteerCore
         }
         XCTAssertEqual(most, LiveSocket.maxPictures)
         XCTAssertEqual(server.requests.count, 15)
+    }
+
+    /// Notes on screens of two apps in turn: requests that start over show earlier screens, chained ones never do.
+    func testEveryContextHoldsAtMostSixPicturesAndAChainSendsNoEarlierOne() async throws {
+        let step = Counter()
+        desktop.onFocus = { [desktop, frames] in
+            let next = step.next()
+            desktop.front = (42, next % 3 == 0 ? "com.example.browser" : "com.example.editor")
+            frames.latest = makeFrame(id: next + 1, signature: [UInt8](repeating: UInt8(30 + next * 50 % 200), count: 2560))
+        }
+        let brain = try start { request, _ in request.answer(request.number < 16 ? ["note page \(request.number)"] : ["done"]) }
+        await run(brain, "Copy the list into the site")
+        var held = 0, rebuiltWithEarlier = 0
+        for request in server.requests {
+            let chained = request.body["previous_response_id"] != nil
+            held = chained ? held + request.pictures : request.pictures
+            XCTAssertLessThanOrEqual(held, LiveSocket.maxPictures, "request \(request.number)")
+            if chained {
+                XCTAssertEqual(request.pictures, 1, "request \(request.number)")
+                XCTAssertFalse(String(describing: request.body["input"]).contains("Earlier screen"))
+            } else if request.pictures > 1 { rebuiltWithEarlier += 1 }
+        }
+        XCTAssertGreaterThan(rebuiltWithEarlier, 0, "a request that starts over shows what the other app showed")
+    }
+
+    func testAChainThatWouldPassSixPicturesStartsOverWithTheWholeContext() async throws {
+        server.reply = { request, _ in request.answer(["done"]) }
+        let socket = socket()
+        let earlier = (1...3).map { EarlierScreen(makeFrame(id: $0), app: "com.example.editor") }
+        let detail = FrameDetail(jpeg: Data([0xFF, 0xD8, 0xFF, 0xD9]), region: CGRect(x: 0, y: 0, width: 20, height: 20),
+                                 pixels: CGSize(width: 40, height: 40))
+        func send(_ chain: LiveSocket.Chain?, detail: FrameDetail? = nil) async throws -> LiveSocket.Chain? {
+            var request = LiveRequest(options: LiveOptions(), history: [["role": "user", "content": "Instruction: x"]],
+                                      frame: makeFrame(id: 9), chain: chain)
+            (request.detail, request.earlier) = (detail, earlier)
+            return try await socket.respond(request, log: nil, onFirst: {}, onLine: { _ in })
+        }
+        // Started over: the current picture, the part, three earlier screens.
+        let first = try await send(nil, detail: detail)
+        XCTAssertEqual(server.requests[0].pictures, 5)
+        XCTAssertEqual(first?.pictures, 5)
+        // One more fits, and the earlier screens are not sent again.
+        let second = try await send(first)
+        XCTAssertEqual(server.requests[1].body["previous_response_id"] as? String, "resp-1")
+        XCTAssertEqual(server.requests[1].pictures, 1)
+        XCTAssertNil(second, "six held: the next one starts over")
+        // A part on top of five would make seven, so it starts over before sending.
+        _ = try await send(first, detail: detail)
+        XCTAssertNil(server.requests[2].body["previous_response_id"])
+        XCTAssertEqual(server.requests[2].pictures, 5)
+        XCTAssertTrue(server.requests[2].text.contains("Instruction: x"))
+        // A single screen on its own chain adds one each time.
+        let single = try await send(LiveSocket.Chain(responseID: "resp-3", lane: server.requests[2].lane, link: 1, pictures: 1, lines: 1))
+        XCTAssertEqual(server.requests[3].pictures, 1)
+        XCTAssertEqual(single?.pictures, 2)
+    }
+
+    /// Speech that began on another thread voids the turn, even when the rest of its reply arrives before the brain hears of it.
+    func testSpeechThatBeganDuringTheEndOfARefusedReplyLeavesNoChain() async throws {
+        let brain = try start { request, _ in
+            guard request.number == 1 else { return request.answer(["done"]) }
+            request.begin()
+            request.say("click 500 60\nclick 20 20\n")
+        }
+        brain.submit("Open the report")
+        _ = await waitUntil { self.events.events.contains { $0.kind == .rejected } }
+        let ticket = brain.gate.advance(held: true)
+        server.requests[0].endText()
+        server.requests[0].end()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(server.requests.count, 1, "nothing goes out while the user speaks")
+        brain.holdForSpeech(ticket: ticket)
+        brain.hear(text: "Use the other one", ticket: brain.gate.advance())
+        _ = await waitUntil { self.events.saidDone() }
+        let second = server.requests[1]
+        XCTAssertNil(second.body["previous_response_id"])
+        XCTAssertTrue(second.text.contains("Instruction: Open the report") && second.text.contains("Use the other one"))
+        XCTAssertEqual(sink.actions, [], "the line after the refused one never ran")
     }
 
     // MARK: The last line, which has no newline

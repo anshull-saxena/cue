@@ -13,17 +13,23 @@ struct LiveRequest: @unchecked Sendable {
     var detail: FrameDetail?
     /// The task's notes. A chained request leaves them out: the server already has every note since the chain began.
     var notes: String?
+    /// Screens the model saw before the current one. Left out of a chained request for the same reason.
+    var earlier: [EarlierScreen] = []
+
+    /// The `input_image`s this request adds to what the server holds: the current picture, an `inspect` part, and the
+    /// earlier screens only when it starts the context over.
+    func pictures(chained: Bool) -> Int { 1 + (detail == nil ? 0 : 1) + (chained ? 0 : earlier.count) }
 
     /// The whole context over HTTPS.
     func http(key: String) throws -> URLRequest {
         try LiveAPI.request(options: options, key: key, body: LiveAPI.body(options: options, history: history, words: nil, frame: frame,
-                                                                           focus: focus, detail: detail, notes: notes))
+                                                                           focus: focus, detail: detail, notes: notes, earlier: earlier))
     }
 
     /// One `response.create`. With a chain it carries only what is new since that reply.
     func message(chain: LiveSocket.Chain?, lane: String) throws -> Data {
         var body = LiveAPI.body(options: options, history: chain.map { Array(history[$0.from...]) } ?? history, words: nil, frame: frame,
-                                focus: focus, detail: detail, notes: chain == nil ? notes : nil)
+                                focus: focus, detail: detail, notes: chain == nil ? notes : nil, earlier: chain == nil ? earlier : [])
         body["stream"] = nil
         body["type"] = "response.create"
         body["stream_id"] = lane
@@ -56,7 +62,7 @@ final class LiveSocket: @unchecked Sendable {
         var idle = 240_000.0, age = 3_300_000.0
     }
 
-    /// Every chained turn adds a picture on the server. After this many the context starts over with the newest one.
+    /// Pictures one context may hold on the server, counted as `input_image`s. A request that would go past it starts over.
     static let maxPictures = 6
     private static let maxLanes = 32
 
@@ -212,6 +218,7 @@ final class LiveSocket: @unchecked Sendable {
             let began = nowMs()
             let link = try await ready()
             if chain?.link != link.number { chain = nil }
+            if let held = chain?.pictures, held + request.pictures(chained: true) > Self.maxPictures { chain = nil }
             guard let lane = takeLane(on: link, chain?.lane) else {
                 lose(link, "connection_limit")
                 continue
@@ -302,7 +309,8 @@ final class LiveSocket: @unchecked Sendable {
             }
         }
         log?.write("request_sent", ["transport": "ws", "reused": reused, "chained": chain != nil, "connect_ms": connectMs,
-                                    "encode_ms": encoded - encoding, "body_bytes": message.count, "effort": request.options.effort])
+                                    "encode_ms": encoded - encoding, "body_bytes": message.count, "effort": request.options.effort,
+                                    "earlier_screens": chain == nil ? request.earlier.count : 0])
         // Sending cannot be cancelled, so it must not hold up a correction.
         Task.detached { [weak self] in
             do {
@@ -346,7 +354,7 @@ final class LiveSocket: @unchecked Sendable {
                 })
                 guard isWhole else { continue }
                 try steering?.finish()
-                let pictures = (chain?.pictures ?? 0) + 1
+                let pictures = (chain?.pictures ?? 0) + request.pictures(chained: chain != nil)
                 guard let id = reply.id, pictures < Self.maxPictures else { return nil }
                 return Chain(responseID: id, lane: lane, link: link.number, pictures: pictures, lines: reply.lines)
             }

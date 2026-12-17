@@ -104,6 +104,18 @@ extension LiveFrameSource {
         }
         return latest
     }
+
+    /// The newest frame once nothing has moved for `quiet` ms, at most `timeout`. For a switch to another app: its window may fly
+    /// in, and a picture of that shows places nothing can be clicked at. Returns nil only when cancelled or no frame ever came.
+    func still(for quiet: Double = 120, timeout: Double = 800) async -> LiveFrame? {
+        let start = nowMs()
+        var seen = latest, since = start
+        while checkedAt < since + quiet, nowMs() < start + timeout {
+            do { try await Task.sleep(nanoseconds: 5_000_000) } catch { return nil }
+            if let now = latest, now.id != seen?.id, seen.map(now.differsMaterially(from:)) ?? true { (seen, since) = (now, nowMs()) }
+        }
+        return latest
+    }
 }
 
 /// What tells a click that has done something from one that has not yet. Only a picture taken after the click counts, and

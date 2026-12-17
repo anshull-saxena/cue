@@ -39,7 +39,7 @@ enum LiveAPI {
     }()
 
     static func body(options: LiveOptions, history: [[String: Any]], words: [String: Any]?, frame: LiveFrame,
-                     focus: String = "", detail: FrameDetail? = nil, notes: String? = nil) -> [String: Any] {
+                     focus: String = "", detail: FrameDetail? = nil, notes: String? = nil, earlier: [EarlierScreen] = []) -> [String: Any] {
         let size = frame.geometry.pixels
         var content: [[String: Any]] = [
             ["type": "input_text", "text": "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:" + focus],
@@ -52,7 +52,14 @@ enum LiveAPI {
         }
         let screen: [String: Any] = ["role": "user", "content": content]
         // First, right after the fixed instructions: it only grows, so most of it stays in the prompt cache.
-        let memory: [[String: Any]] = notes.map { [["role": "user", "content": $0]] } ?? []
+        var memory: [[String: Any]] = notes.map { [["role": "user", "content": $0]] } ?? []
+        if !earlier.isEmpty {
+            memory.append(["role": "user", "content": earlier.enumerated().flatMap { index, screen -> [[String: Any]] in
+                [["type": "input_text", "text": "Earlier screen \(index + 1) of \(earlier.count), oldest first"
+                    + (screen.app.map { ", with \($0) in front" } ?? "") + ". Only to read: it is not the current screen."],
+                 ["type": "input_image", "image_url": screen.dataURL, "detail": "high"]]
+            }])
+        }
         var body: [String: Any] = ["model": options.model, "stream": true, "store": false, "instructions": LivePrompt.instructions,
                                    "input": memory + history + [words, screen].compactMap { $0 }, "reasoning": ["effort": options.effort]]
         // Check Model has already found out whether this host takes the tier for this model.

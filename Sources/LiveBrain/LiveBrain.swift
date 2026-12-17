@@ -46,6 +46,13 @@ public struct Sent: Sendable {
 
     /// Replies in a row that held no command before the task stops as unusable.
     static let maxEmptyReplies = 3
+    /// Switches to another app in a row, with nothing done in between, before the model is told so.
+    static let maxIdleSwitches = 4
+    /// How long the end of a reply may still take once the rest of it is dropped, in ms. Only on the WebSocket, whose reply
+    /// the next request can go on from.
+    static let replyTail = 150.0
+    /// Refusals that mean the user spoke, stopped or took over, not that the plan failed.
+    private static let interruptions: Set<String> = ["superseded", "speaking", "stopped", "cancelled"]
 
     public let gate: LiveGate
     public let options: LiveOptions
@@ -104,6 +111,9 @@ public struct Sent: Sendable {
     private var scrolledFrom: LiveFrame?
     /// The last turn kept or rewrote a note.
     private var wroteNote = false
+    private var earlierScreens = EarlierScreens()
+    /// Turns in a row that did nothing but bring another app to the front.
+    private var idleSwitches = 0
     /// The run the open task reports under. Changes with every instruction or correction.
     public private(set) var run = 0
 
@@ -431,6 +441,9 @@ public struct Sent: Sendable {
         emptyReplies = 0
         executor.forgetClick()
         (acted, refusal, unseen, closeUp, verifying, scrolledFrom) = (false, nil, [], nil, false, nil)
+        (earlierScreens, idleSwitches) = (EarlierScreens(), 0)
+        // Its pictures go with the task.
+        defer { earlierScreens = EarlierScreens() }
         posted = ledger.hasSent
         // Going on: what was sent before still has to be seen.
         if posted { unseen = [(0, .none)] }
@@ -448,7 +461,9 @@ public struct Sent: Sendable {
             repeat {
                 while mustHold { try await Task.sleep(nanoseconds: 10_000_000) }
                 if stopRequested { break }
-                frame = if let lookAt { await frames.settled(at: lookAt, after: click) } else { frames.latest }
+                // After a switch to another app the picture counts once its window has stopped moving.
+                frame = if !first, executor.hasSwitchedApp(in: turnCount) { await frames.still() }
+                    else if let lookAt { await frames.settled(at: lookAt, after: click) } else { frames.latest }
             } while mustHold
             if stopRequested { break }
             guard let frame else { throw Rejection.streamStalled }
@@ -586,6 +601,8 @@ public struct Sent: Sendable {
                 + "Commands that were not done are gone. The user may have changed things since, so only the new image counts. "
                 + "Never repeat what was sent unless the image shows that it is needed."])
         }
+        // New words start from what is on the screen now, not from pictures taken for the old ones.
+        if !pending.isEmpty { earlierScreens = EarlierScreens() }
         for (index, words) in pending.enumerated() {
             let continues = words.isContinue
             verifying = false
@@ -624,6 +641,7 @@ public struct Sent: Sendable {
         }
         closeUp = nil
         request.notes = ledger.notesBlock
+        request.earlier = earlierScreens.see(frame, app: front?.bundleID)
         // A scroll that moved nothing is how the model learns that it reached the end.
         if let old = scrolledFrom, !old.signature.isEmpty, !frame.signature.isEmpty, !frame.differsMaterially(from: old) {
             request.focus += " The screen did not change after your last scroll: you may be at the end of it."
@@ -676,7 +694,8 @@ public struct Sent: Sendable {
         defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
-        var lineCount = 0, skipped = 0, refused = false, noted = false, invalid: String?
+        var lineCount = 0, skipped = 0, refused = false, wokeUp = false, heldUp = false, noted = false, invalid: String?
+        var switched = false, worked = false
         /// The last line was a wait that ended early while an app was opening. Only a key goes on after it.
         var cutShort = false
         var lost: Error?
@@ -692,7 +711,10 @@ public struct Sent: Sendable {
             }
             if commands == options.maxCommandsPerTurn { results.append("only \(commands) commands run per turn"); break }
             if cutShort {
-                guard (try? Step(line: line))?.command.usesKeyboard == true else { break }
+                guard (try? Step(line: line))?.command.usesKeyboard == true else {
+                    wokeUp = true
+                    break
+                }
                 cutShort = false
                 results[results.count - 1] = "wait: sent"
             }
@@ -732,6 +754,7 @@ public struct Sent: Sendable {
                 recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
                                                               "result": "refused", "reason": "app_opened", "message": message])
                 results.append("\(step.name): \(message)")
+                (refused, commands) = (true, commands + 1)
                 break
             }
             switch step.command {
@@ -831,7 +854,7 @@ public struct Sent: Sendable {
             switch outcome {
             case .executed: state = .sent
             case .refused(let code, _, _, _):
-                state = executor.posted != nil ? .partial : ["superseded", "speaking", "stopped", "cancelled"].contains(code) ? .cancelled : .refused
+                state = executor.posted != nil ? .partial : Self.interruptions.contains(code) ? .cancelled : .refused
             }
             if let action {
                 ledger.settle(action, state)
@@ -850,9 +873,8 @@ public struct Sent: Sendable {
                 emit(LabEvent(.posted, run: run, turn: turn, frameID: frame.id, verb: step.verb,
                               ms: nowMs() - started, changed: outcome.changed))
             case .refused(let code, let message, let reason, let changed):
-                refused = true
-                // An interruption by the user is not a failure of the action.
-                if !["superseded", "speaking", "stopped", "cancelled"].contains(code) { refusal = reason }
+                // An interruption by the user is not a failure of the action, and leaves no reply to go on from.
+                if Self.interruptions.contains(code) { heldUp = true } else { (refused, refusal) = (true, reason) }
                 if gate.isCurrent(run) {
                     emit(LabEvent(.rejected, run: run, turn: turn, frameID: frames.latest?.id, verb: step.verb, reason: reason,
                                   changed: changed, note: message))
@@ -870,6 +892,9 @@ public struct Sent: Sendable {
                 results.append("scroll: amount is in lines, not pixels; \(Int(asked)) was cut to 30 lines, more than a screen")
             }
             commands += 1
+            if outcome.ran || executor.posted != nil {
+                if case .openApp = step.command { switched = true } else if step.command.sendsInput { worked = true }
+            }
             scrolledFrom = outcome.ran && step.name == "scroll" ? frame : step.name == "wait" ? scrolledFrom : nil
             if outcome.ran, step.name == "wait" { (pacing.wait, pacing.click) = (nowMs(), nil) }
             // Text that was only partly typed changed the screen too.
@@ -882,9 +907,22 @@ public struct Sent: Sendable {
             }
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
             cutShort = wokeEarly && executor.isOpeningApp(in: turn)
-            if !outcome.ran || wokeEarly && !cutShort { break }
+            if !outcome.ran || wokeEarly && !cutShort {
+                wokeUp = wokeEarly
+                break
+            }
         } } catch { lost = error }
         // Speech without words leaves no other trace than a new run.
+        var isVoid: Bool { readerTask.isCancelled || self.run != run || stopRequested || speaking || !pending.isEmpty || !gate.isCurrent(run) }
+        // The rest of a reply that was dropped is usually a few words away. Once it is in, the next request can go on from it
+        // and the model keeps every picture it has seen; a reply cut off here would cost it all of them.
+        if refused || wokeUp, !heldUp, socket != nil, lost == nil, ending == nil, !isVoid {
+            let end = nowMs() + Self.replyTail
+            while streaming, box.chain == nil, !box.fellBack, nowMs() < end, !isVoid {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+        // Read after the wait: anything that happened during it counts.
         let cancelled = readerTask.isCancelled || self.run != run
         let replyCancelled = cancelled || stopRequested || speaking || !pending.isEmpty
         recorder?.record("model_reply", task: taskCount,
@@ -908,11 +946,19 @@ public struct Sent: Sendable {
         }
         if !said.isEmpty { history.append(["role": "assistant", "content": said.joined(separator: "\n")]) }
         if box.fellBack { socketFailed = true }
-        // The next request may carry only what is new if the model's own memory of this turn is exactly what happened:
-        // a whole reply, and every line of it run.
-        if commands > 0, commands == lineCount, !refused, lost == nil, !cancelled, var next = box.chain, next.lines == lineCount {
+        // The next request may carry only what is new if the model's own memory of this turn is what happened: a whole reply,
+        // with every line of it run or said to be not done.
+        if commands > 0, commands == lineCount, lost == nil, !heldUp, !isVoid, var next = box.chain,
+           next.lines == lineCount || next.lines > lineCount && (refused || wokeUp) {
+            if refused, next.lines > lineCount { results.append("The lines after that one did not run.") }
             next.from = history.count
             chain = next
+        }
+        idleSwitches = worked || wroteNote ? 0 : idleSwitches + (switched ? 1 : 0)
+        if idleSwitches >= Self.maxIdleSwitches {
+            idleSwitches = 0
+            results.append("You have switched between apps several times without doing anything in them. Do not switch again now: "
+                + "work on the current screen, or note what you need from it first.")
         }
         if !results.isEmpty { history.append(["role": "user", "content": "Results:\n" + results.joined(separator: "\n")]) }
         try Task.checkCancellation()
