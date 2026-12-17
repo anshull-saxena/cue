@@ -391,6 +391,7 @@ import SkySteerCore
             return
         }
         let wasHolding = holding
+        let wasHeard = heldVoice != .idle
         holding = status == .speaking
         switch status {
         case .speaking: heldVoice = .speaking
@@ -407,9 +408,10 @@ import SkySteerCore
             if talkPending { voidTalk() }
             if !hud.isActive { primeForTask() }
             hud.voice(listening: true)
-        } else if wasHolding {
-            if !talking { audioLevel = 0 }
-            hud.voice(listening: false)
+        } else {
+            if wasHolding, !talking { audioLevel = 0 }
+            // Listening lasts while the words are still being transcribed; a covered card comes back once the voice is over.
+            if wasHeard, heldVoice == .idle { hud.voice(listening: false) }
         }
         if status == .failed { notice = "Voice stopped. Hold \(talkKey.name) to try again, or type." }
     }
@@ -464,7 +466,8 @@ import SkySteerCore
         case .listening:
             handsFreeVoice = .idle
             syncVoiceActivity()
-            hud.voice(listening: true)
+            // It follows sound without words too, so a card that sound covered comes back.
+            hud.voiceWaiting()
         case .speaking:
             handsFreeVoice = .speaking
             syncVoiceActivity()
@@ -472,7 +475,6 @@ import SkySteerCore
         case .transcribing:
             handsFreeVoice = .transcribing
             syncVoiceActivity()
-            hud.voice(listening: false)
         case .off:
             talking = false
             handsFreeVoice = .idle

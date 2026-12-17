@@ -1,3 +1,4 @@
+import Providers
 import SkySteerCore
 import XCTest
 @testable import SkySteerApp
@@ -322,5 +323,86 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertEqual(model.voiceActivity, .speaking)
         model.endSession()
         XCTAssertEqual(model.voiceActivity, .idle)
+    }
+
+    @MainActor
+    func testSoundWithoutWordsLeavesTheCardInTheApp() async throws {
+        let backend = FakeBackend(grants: .executeAndTalk)
+        let model = await connectedModel(backend)
+        await model.startExecute()
+        let run = try XCTUnwrap(backend.runs.last)
+        let key = try XCTUnwrap(backend.callbacks.last).onTalkKey
+        model.receive(LabEvent(.failed, run: 1, reason: .maxTurns), generation: model.generation)
+        XCTAssertTrue(model.canContinue)
+
+        // A hold of the talk key that hears no words. While the words are transcribed the card stays covered.
+        key(.voice(.speaking))
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .listening)
+        key(.voice(.transcribing))
+        await drainMain()
+        XCTAssertNotEqual(model.hud.phase, .failed)
+        XCTAssertFalse(model.canContinue)
+        key(.voice(.unheard))
+        key(.voice(.listening))
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
+        XCTAssertEqual(model.hud.detail, Rejection.maxTurns.userText)
+        XCTAssertTrue(model.canContinue)
+
+        // Hands-free hears noise, then waits again.
+        await model.toggleTalk()
+        let status = try XCTUnwrap(run.statuses.last)
+        status(.listening)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
+        for next in [VoiceStatus.speaking, .transcribing, .unheard, .listening] { status(next) }
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
+        XCTAssertTrue(model.canContinue)
+        status(.speaking)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .listening)
+        status(.transcribing)
+        await drainMain()
+        XCTAssertNotEqual(model.hud.phase, .failed)
+        XCTAssertFalse(model.canContinue)
+        status(.listening)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
+        XCTAssertTrue(model.canContinue)
+    }
+
+    @MainActor
+    func testWordsTakenInDropTheCoveredCard() async throws {
+        let backend = FakeBackend(grants: .executeAndTalk)
+        let model = await connectedModel(backend)
+        await model.startExecute()
+        let run = try XCTUnwrap(backend.runs.last)
+        let key = try XCTUnwrap(backend.callbacks.last).onTalkKey
+        model.receive(LabEvent(.failed, run: 1, reason: .maxTurns), generation: model.generation)
+
+        // A hold whose words become an instruction, and the task then ends.
+        key(.voice(.speaking))
+        key(.voice(.transcribing))
+        await drainMain()
+        model.receive(LabEvent(.instruction, run: 2, note: "Open Notes"), generation: model.generation)
+        key(.voice(.listening))
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .planning)
+        model.receive(LabEvent(.stopped, run: 2, reason: .superseded), generation: model.generation)
+        XCTAssertEqual(model.hud.phase, .planning)
+
+        // The same with hands-free.
+        model.receive(LabEvent(.failed, run: 3, reason: .maxTurns), generation: model.generation)
+        await model.toggleTalk()
+        let status = try XCTUnwrap(run.statuses.last)
+        for next in [VoiceStatus.listening, .speaking, .transcribing] { status(next) }
+        await drainMain()
+        model.receive(LabEvent(.instruction, run: 4, note: "Open Notes"), generation: model.generation)
+        status(.listening)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .planning)
+        XCTAssertFalse(model.canContinue)
     }
 }
