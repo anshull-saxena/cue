@@ -74,14 +74,27 @@ final class VoiceInputTests: XCTestCase {
             $0.languages = ["en", "zh"]
             $0.keywords = { ["Notes", "a<b", "two\nlines", "", "微信"] }
         }
-        try await voice.start(continuous: false)
+        try await voice.start(continuous: true)
         await waitUntil { self.socket.sent.count == 1 }
         XCTAssertEqual(try transcription(socket.sent[0])["languages"] as? [String], ["en", "zh"])
         XCTAssertEqual(try transcription(socket.sent[0])["keywords"] as? [String], ["Notes", "微信"])
+        // Said before the service has accepted anything.
+        speak()
+        pause()
+        await waitUntil { self.statuses.all.last == .transcribing }
+        XCTAssertEqual(socket.sent.count, 1, "the sound waits")
         socket.push(Server.error("invalid_value"))
         await waitUntil { self.socket.sent.count == 2 }
         XCTAssertEqual(try transcription(socket.sent[1]).keys.sorted(), ["model"])
         XCTAssertFalse(socket.closed)
+
+        socket.push(Server.updated)
+        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
+        XCTAssertTrue(socket.sentTypes.dropFirst(2).dropLast().contains("input_audio_buffer.append"))
+        socket.push(Server.committed("i1"))
+        socket.push(Server.completed("i1", "Open Notes."))
+        await waitUntil { self.submits.count == 1 }
+        XCTAssertTrue(events.all.contains(.final("Open Notes.", accepted: true)))
         await voice.abort()
     }
 
