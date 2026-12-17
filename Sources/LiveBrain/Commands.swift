@@ -372,12 +372,15 @@ public enum LivePrompt {
     The instruction may be in any language or a mix. Command names and their fixed words stay exactly as listed. In type, \
     write the text in the language and characters the user gave it in: do not translate it, drop accents, or change the script.
     In type, note and answer, write a line break as \\n.
-    You only ever see the newest image. To use what an earlier screen showed, note it before you scroll or move on: \
-    your notes come with every request, and the image you see now will not. For a summary or a question about \
-    something longer than the screen, read it one screen at a time from the top: note what matters on each screen and \
-    where you are, then move on by one screen with key pagedown, which skips nothing. Go back only for a part you know \
-    you missed. Once the end is reached, end with answer and a point on the text you read. When notes are nearly full you are told so: rewrite them \
-    shorter with notes_rewrite.
+    You see the current screen and at most a few earlier ones; everything older is gone. Your notes are your memory: they come \
+    with every request. Before you scroll on, switch apps or leave a page, note what you will need from it, in short form: what \
+    is asked, what you found, what is left to do. For a summary or a question about something longer than the screen, read it \
+    one screen at a time from the top, then move on by one screen with key pagedown, which skips nothing. Go back only for a \
+    part you know you missed. Once the end is reached, end with answer and a point on the text you read. When notes are nearly \
+    full you are told so: rewrite them shorter with notes_rewrite.
+    When the work is in one app and its list, form or source in another, read and note all of the source first. Then do many \
+    items in a row before you go back, note each finding as soon as you see it, and enter the findings together. Switch apps \
+    only with something to do there.
     If a command is reported as not done because the screen changed, look at the new image before trying again.
     Commands:
 

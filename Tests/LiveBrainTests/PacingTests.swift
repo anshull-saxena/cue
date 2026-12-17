@@ -190,3 +190,31 @@ import SkySteerCore
         XCTAssertGreaterThanOrEqual(several, options.settle)
     }
 }
+
+/// After a switch to another app the next picture waits for its window to stop moving.
+final class StillScreenTests: XCTestCase {
+    func testAStillScreenIsTakenAfterAShortQuietTime() async {
+        let frames = FakeFrames(makeFrame(id: 1, signature: [UInt8](repeating: 50, count: 2560)))
+        let start = nowMs()
+        let frame = await frames.still(for: 120, timeout: 800)
+        XCTAssertEqual(frame?.id, 1)
+        XCTAssertGreaterThanOrEqual(nowMs() - start, 115)
+        XCTAssertLessThan(nowMs() - start, 400)
+    }
+
+    func testAMovingWindowIsWaitedForButNeverLongerThanTheLimit() async {
+        let frames = FakeFrames(makeFrame(id: 1, signature: [UInt8](repeating: 50, count: 2560)))
+        let mover = Task.detached {
+            for id in 2...40 {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                frames.latest = makeFrame(id: id, signature: [UInt8](repeating: UInt8(50 + id * 4), count: 2560))
+            }
+        }
+        let start = nowMs()
+        let frame = await frames.still(for: 120, timeout: 500)
+        mover.cancel()
+        XCTAssertGreaterThanOrEqual(nowMs() - start, 480, "it kept moving, so it waited to the limit")
+        XCTAssertLessThan(nowMs() - start, 700)
+        XCTAssertNotEqual(frame?.id, 1)
+    }
+}

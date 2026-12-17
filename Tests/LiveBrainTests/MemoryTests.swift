@@ -48,6 +48,26 @@ import SkySteerCore
 
     private func answered(_ events: Collector) -> String? { events.events.last { $0.kind == .answered }?.note }
 
+    // MARK: Switching without doing anything
+
+    func testSwitchingAppsAgainAndAgainWithNothingDoneIsPointedOutOnce() async {
+        let events = Collector(), app = ["open_app Notes", "wait 50"]
+        let (brain, bodies) = brain(lines: [app, app, app, app, app, ["done"]], frames: FakeFrames(makeFrame(id: 1)), events: events)
+        brain.submit("Copy the list into the note")
+        _ = await waitUntil(5) { events.saidDone() }
+        let told = (0..<bodies.all.count).map { bodies.texts($0).filter { $0.contains("switched between apps several times") }.count }
+        XCTAssertEqual(told, [0, 0, 0, 0, 1, 1], "after the fourth switch, and once: the next request only still has it in its history")
+    }
+
+    func testANoteOrRealWorkInBetweenIsNoIdleSwitching() async {
+        let events = Collector(), app = ["open_app Notes", "wait 50"]
+        let (brain, bodies) = brain(lines: [app, app, app, ["note list has 3 items"] + app, app, app, app, ["done"]],
+                                    frames: FakeFrames(makeFrame(id: 1)), events: events)
+        brain.submit("Copy the list into the note")
+        _ = await waitUntil(5) { events.saidDone() }
+        XCTAssertFalse((0..<bodies.all.count).contains { bodies.texts($0).contains { $0.contains("switched between apps several times") } })
+    }
+
     // MARK: Ledger
 
     func testANoteTooLongIsCutAndOneThatDoesNotFitIsRefused() {
