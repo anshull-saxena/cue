@@ -4,7 +4,7 @@ Tell your Mac what to do by voice or text. Open VoiceCursor clicks, types and dr
 
 ![Open VoiceCursor and OpenAI’s Skydive playing 2048 side by side, each trying to reach a 256 tile. Skydive showed a slow connection warning throughout.](docs/assets/2048-vs-skydive.gif)
 
-Same starting board, same prompt to reach a 256 tile. <!-- TODO times --> Skydive showed **“Slow connection”** throughout this run on our proxy. Skydive was faster in the click test below.
+Same starting board, same typed prompt, one take each: Open VoiceCursor reached 256 in **28.3 s**, Skydive in 82.5 s. Shown at 3× speed with real-time clocks ([original speed MP4](docs/assets/2048-vs-skydive.mp4)). Skydive showed “Slow connection” throughout this run on our proxy, so read it as a demo, not a race: in the click test below, Skydive is faster. [How it was run](docs/arena.md#2048-next-to-skydive)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/speed-chart-dark.svg">
