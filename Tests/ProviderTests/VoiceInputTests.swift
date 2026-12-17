@@ -765,6 +765,22 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
+    /// Hands-free says which words to expect at once; a connection kept ready for the key says nothing before a hold.
+    func testHandsFreeSendsHintsFirstAndAKeptConnectionABareUpdate() async throws {
+        let configure: (inout VoiceOptions) -> Void = { ($0.languages, $0.keywords) = (["en"], { ["Notes"] }) }
+        let handsFree = makeVoice(configure)
+        try await handsFree.start(continuous: true)
+        await waitUntil { self.socket.sent.count == 1 }
+        XCTAssertEqual(try transcription(socket.sent[0]).keys.sorted(), ["delay", "keywords", "languages", "model"])
+        await handsFree.abort()
+
+        resetFakes()
+        let kept = await makeKeptVoice(configure)
+        await waitUntil { self.socket.sent.count == 1 }
+        XCTAssertEqual(try transcription(socket.sent[0]).keys.sorted(), ["delay", "model"])
+        await kept.abort()
+    }
+
     func testAPingThatFailsOrIsNotAnsweredEndsTheConnection() async throws {
         for pong in [FakeSocket.Pong.failure, .silence] {
             resetFakes()
