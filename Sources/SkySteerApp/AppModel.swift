@@ -88,7 +88,7 @@ import SkySteerCore
     func check(_ permission: Permission, request: Bool) async -> Bool {
         let granted = await backend.check(permission, request: request)
         permissions[permission] = granted
-        if granted { refused.remove(permission) } else if request { refused.insert(permission) }
+        if granted { refused.remove(permission) } else if request || backend.isRefused(permission) { refused.insert(permission) }
         return granted
     }
 
@@ -380,7 +380,7 @@ import SkySteerCore
         switch event {
         case .voice(let status): held(status)
         case .toggleHandsFree: Task { await toggleTalk() }
-        case .needsMicrophone: Task { await askForMicrophone() }
+        case .needsMicrophone: Task { await askForMicrophone(generation: generation) }
         case .failed(let error): notice = "The microphone could not start: \(Self.describe(error)). You can still type."
         }
     }
@@ -403,6 +403,8 @@ import SkySteerCore
             // Whatever kept the microphone closed before is over.
             (unheard, notice) = (false, nil)
             refused.remove(.microphone)
+            // The question macOS may still show is answered: the microphone works.
+            if talkPending { voidTalk() }
             if !hud.isActive { primeForTask() }
             hud.voice(listening: true)
         } else if wasHolding {
@@ -414,8 +416,9 @@ import SkySteerCore
 
     /// Shares the pending state of `toggleTalk`, so there is one question at a time and a press of Talk or the end of the
     /// session takes it back.
-    private func askForMicrophone() async {
-        guard !talking, !talkPending else { return }
+    private func askForMicrophone(generation: Int) async {
+        // The session may have ended between the hold and this.
+        guard generation == self.generation, hasLive, !talking, !talkPending else { return }
         talkRequest += 1
         let request = talkRequest
         talkPending = true

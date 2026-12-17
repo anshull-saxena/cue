@@ -101,6 +101,8 @@ struct LiveCallbacks {
     /// Whether sessions are recorded for review. Kept between launches, off until the user turns it on.
     var recordsSessions: Bool { get set }
     func check(_ permission: Permission, request: Bool) async -> Bool
+    /// Known to be refused without asking. Only the microphone can say so; the others cannot tell it from never asked.
+    func isRefused(_ permission: Permission) -> Bool
     func openSettings(for permission: Permission)
     func checkVision(_ config: ProviderConfig) async throws
     func prime(_ config: ProviderConfig)
@@ -145,6 +147,8 @@ enum WarmUp {
     func check(_ permission: Permission, request: Bool) async -> Bool {
         await Permissions.check(permission.access, request: request)
     }
+
+    func isRefused(_ permission: Permission) -> Bool { permission == .microphone && Permissions.isMicrophoneRefused }
 
     func savedKey() -> String? { KeyStore.load() }
     func saveKey(_ key: String) { KeyStore.save(key) }

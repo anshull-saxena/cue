@@ -382,6 +382,30 @@ import SkySteerCore
         XCTAssertFalse(model.wasRefused(.microphone), "allowed in System Settings since")
     }
 
+    func testAMicrophoneRefusedBeforeThisLaunchOrTakenAwaySinceIsKnownWithoutAsking() async {
+        let backend = FakeBackend(grants: .execute), model = await executing(backend)
+        backend.refusedBySystem = [.microphone]
+        await model.refreshPermissions()
+        XCTAssertTrue(model.wasRefused(.microphone), "the capsule must not say to hold a key that cannot work")
+        XCTAssertEqual(backend.permissionCalls.filter { $0.0 == .microphone }.map(\.1), [false], "looked, never asked")
+        (backend.refusedBySystem, backend.grants[.microphone]) = ([], true)
+        await model.refreshPermissions()
+        XCTAssertFalse(model.wasRefused(.microphone))
+    }
+
+    func testAHoldThatHasTheMicrophoneEndsTheOpenQuestion() async {
+        let (backend, model) = await asking()
+        backend.callbacks[0].onTalkKey(.voice(.speaking))
+        await drainMain()
+        XCTAssertTrue(model.holding)
+        XCTAssertFalse(model.talkPending, "allowed in System Settings while macOS still showed the question")
+        backend.callbacks[0].onTalkKey(.voice(.listening))
+        await drainMain()
+        backend.releasePermission()
+        await drainMain()
+        XCTAssertNil(model.notice, "no late advice about a microphone that already worked")
+    }
+
     /// A model whose first hold made macOS ask for the microphone.
     private func asking() async -> (FakeBackend, AppModel) {
         let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend)

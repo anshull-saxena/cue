@@ -32,6 +32,11 @@ public enum Access: String, CaseIterable, Sendable {
     /// Looks without asking, from any thread.
     public nonisolated static var mayUseMicrophone: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
+    /// macOS tells a microphone that was refused from one never asked for, without asking.
+    public nonisolated static var isMicrophoneRefused: Bool {
+        [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio))
+    }
+
     public static func settingsURL(for kind: Access) -> URL {
         let pane: String
         switch kind {
