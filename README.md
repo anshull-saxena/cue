@@ -6,7 +6,8 @@
 
 <p align="center">
   <b>Control your Mac with your voice. Open source, and fast.</b><br>
-  An open-source alternative to OpenAI’s Skydive: say what you want, and it clicks, types, drags and scrolls in any app.
+  An open-source alternative to OpenAI’s Skydive.<br>
+  Say what you want, and it clicks, types, drags and scrolls in any app.
 </p>
 
 <p align="center">
