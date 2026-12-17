@@ -676,6 +676,8 @@ public struct Sent: Sendable {
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
         var lineCount = 0, skipped = 0, refused = false, noted = false, invalid: String?
+        /// The last line was a wait that ended early while an app was opening; a key went on after such a wait.
+        var cutShort = false, onlyKeys = false
         var lost: Error?
         do { for try await piece in pieces {
             // The user changed the plan, started speaking or stopped, so the rest of it must not run, whether or not it
@@ -688,6 +690,13 @@ public struct Sent: Sendable {
                 continue
             }
             if commands == options.maxCommandsPerTurn { results.append("only \(commands) commands run per turn"); break }
+            // Keys for the app that was just opened need no new picture. A point is from the picture before it.
+            if onlyKeys, let next = try? Step(line: line), !next.coordinates.isEmpty { break }
+            if cutShort {
+                guard (try? Step(line: line))?.command.usesKeyboard == true else { break }
+                (cutShort, onlyKeys) = (false, true)
+                results[results.count - 1] = "wait: sent"
+            }
             said.append(line)
             lineCount += 1
             // A note may quote the screen, so a page could otherwise have its own lines run.
@@ -865,7 +874,8 @@ public struct Sent: Sendable {
                 pacing.input = now
             }
             // A refused command means the plan no longer fits the screen: drop the rest and look again.
-            if !outcome.ran || wokeEarly { break }
+            cutShort = wokeEarly && executor.isOpeningApp(in: turn)
+            if !outcome.ran || wokeEarly && !cutShort { break }
         } } catch { lost = error }
         // Speech without words leaves no other trace than a new run.
         let cancelled = readerTask.isCancelled || self.run != run

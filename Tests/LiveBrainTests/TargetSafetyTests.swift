@@ -317,6 +317,68 @@ import SkySteerCore
         XCTAssertEqual(desktop.opened, ["Notes"])
     }
 
+    private static let calm = [UInt8](repeating: 100, count: 2560), another = [UInt8](repeating: 220, count: 2560)
+
+    /// Runs `lines` as one reply to a picture of the editor. Notes opens with its own window over the whole screen.
+    private func opening(_ lines: [String], before: @escaping (Int, FakeFrames) -> Void = { _, _ in }) async throws -> [Rejection?] {
+        let seen = makeFrame(id: 1, signature: Self.calm), frames = FakeFrames(seen)
+        desktop = FakeDesktop()
+        use(RecordingSink())
+        executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
+        let context = StepContext(run: gate.ticket, turn: 1, frame: seen, windows: desktop.windowList, front: 42,
+                                  focus: desktop.focused.element)
+        desktop.beforeOpening = { [unowned self] in
+            self.desktop.front = (43, "com.example.notes")
+            self.desktop.focused = known("", role: "AXTextArea", pid: 43)
+            self.desktop.windowList.insert(WindowStamp(id: 9, pid: 43, bounds: self.desktop.displayRect, isOwn: false), at: 0)
+            frames.latest = makeFrame(id: 2, fill: 220, signature: Self.another)
+        }
+        var refusals: [Rejection?] = []
+        for (index, line) in lines.enumerated() {
+            before(index, frames)
+            if case .refused(_, _, let reason, _) = await executor.perform(try Step(line: line), context) { refusals.append(reason) } else {
+                refusals.append(nil)
+            }
+        }
+        return refusals
+    }
+
+    func testKeysForAnAppTheReplyOpenedAreSent() async throws {
+        let sent = try await opening(["open_app Notes", "key cmd+l", "type hello"])
+        XCTAssertEqual(sent, [nil, nil, nil])
+        XCTAssertEqual(sink.actions, [.key(KeyChord("cmd+l")!), .text("hello")])
+    }
+
+    func testKeysAfterOpeningAnAppStillAnswerToTheOtherChecks() async throws {
+        let other = try await opening(["open_app Notes", "key return"]) { index, _ in
+            if index == 1 { (self.desktop.front, self.desktop.focused) = ((42, "com.example.editor"), known("", role: "AXTextField")) }
+        }
+        XCTAssertEqual(other, [nil, .focusChanged], "only the app that was opened may take it")
+        let secret = try await opening(["open_app Notes", "type hunter2"]) { index, _ in if index == 1 { self.desktop.secureInput = true } }
+        XCTAssertEqual(secret, [nil, .secureField])
+        XCTAssertTrue(sink.actions.isEmpty)
+        // The first key ends the opening. What comes after it is news again.
+        let page = try await opening(["open_app Notes", "key cmd+l", "type hello"]) { index, frames in
+            if index == 2 { frames.latest = makeFrame(id: 3, signature: Self.calm) }
+        }
+        XCTAssertEqual(page, [nil, nil, .staleTarget])
+        let dialog = try await opening(["open_app Notes", "key cmd+p", "key return"]) { index, _ in
+            if index == 2 { self.desktop.windowList.insert(self.popup(layer: 0, pid: 43), at: 0) }
+        }
+        XCTAssertEqual(dialog, [nil, nil, .windowChanged])
+    }
+
+    func testOnlyOpeningAnAppExcusesAChangeAndOnlyForKeys() async throws {
+        let point = try await opening(["open_app Notes", "click 100 60"])
+        XCTAssertEqual(point, [nil, .windowChanged], "the point is from the picture before")
+        let pixels = try await opening(["open_app Notes", "click 100 60"]) { index, _ in if index == 1 { self.desktop.windowList.removeFirst() } }
+        XCTAssertEqual(pixels, [nil, .staleTarget])
+        let key = try await opening(["key down", "key cmd+l"]) { index, frames in
+            if index == 1 { frames.latest = makeFrame(id: 2, signature: Self.another) }
+        }
+        XCTAssertEqual(key, [nil, .staleTarget], "nothing was opened")
+    }
+
     // MARK: Keyboard
 
     func testKeyboardWaitsForSkySteersOwnPanelToGiveItBack() async throws {

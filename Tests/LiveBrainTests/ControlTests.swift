@@ -452,6 +452,45 @@ import SkySteerCore
         XCTAssertEqual(sink.actions.count, 1, "looking again sends nothing")
     }
 
+    /// An app draws its window while the reply waits for it. The change ends the wait early, but the keys were meant for it.
+    func testKeysAfterOpeningAnAppAndWaitingNeedNoOtherRequest() async {
+        let frames = frames, opened = nowMs()
+        desktop.beforeOpening = { frames.latest = makeFrame(id: 2, signature: Self.another) }
+        let brain = start([["open_app Notes", "wait 200", "key cmd+l", "type hello", "scroll 100 60 down", "key return"], ["done"]])
+        brain.submit("Write hello in Notes")
+        await ended(brain)
+        XCTAssertEqual(ends.map(\.kind), [.finished])
+        XCTAssertEqual(sink.actions, [.key(KeyChord("cmd+l")!), .text("hello")], "a point from the old picture ends the reply")
+        XCTAssertEqual(server.count, 2)
+        XCTAssertTrue(server.text(1).contains("#1 open_app: sent\nwait: sent\n#2 key: sent\n#3 type: sent"))
+        XCTAssertGreaterThanOrEqual(nowMs() - opened, 200, "the app got the time the model asked for")
+    }
+
+    func testOtherLinesAfterOpeningAnAppAndWaitingAreDropped() async {
+        let frames = frames
+        desktop.beforeOpening = { frames.latest = makeFrame(id: 2, signature: Self.another) }
+        let brain = start([["open_app Notes", "wait 3000", "click 100 60", "key return"], ["done"]]), began = nowMs()
+        brain.submit("Open Notes and press the button")
+        await ended(brain)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(server.count, 2)
+        XCTAssertTrue(server.text(1).contains("wait: the screen changed, so the lines after it did not run"))
+        XCTAssertLessThan(nowMs() - began, 2000, "without a key the wait still ends early")
+    }
+
+    func testStopWhileAKeyWaitsForAnOpeningAppSendsNothing() async {
+        let frames = frames
+        desktop.beforeOpening = { frames.latest = makeFrame(id: 2, signature: Self.another) }
+        let brain = start([["open_app Notes", "wait 400", "key cmd+l"]])
+        brain.submit("Open Notes")
+        _ = await waitUntil { self.events.kinds().filter { $0 == .command }.count == 3 }
+        brain.stopTask()
+        await ended(brain)
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(ends.map(\.kind), [.stopped])
+    }
+
     func testALongTaskSendsASummaryInsteadOfEverything() async {
         let brain = start(Array(repeating: ["key down"], count: 26) + [["done"]])
         brain.submit("Go down")
