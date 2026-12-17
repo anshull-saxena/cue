@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/voice-cursor/open-voice-cursor/releases/latest"><b>Download for Mac</b></a> (Apple silicon, macOS 14+) · <a href="#build-from-source">Build from source</a> · <a href="#get-started">Get started</a>
+  <a href="https://github.com/voice-cursor/open-voice-cursor/releases/latest"><b>Download for Mac</b></a> · <a href="#build-from-source">Build from source</a> · <a href="#get-started">Get started</a>
 </p>
 
 ![Open Voice Cursor and OpenAI’s Skydive playing 2048 side by side, each trying to reach a 256 tile. Skydive showed a slow connection warning throughout.](docs/assets/2048-vs-skydive.gif)
