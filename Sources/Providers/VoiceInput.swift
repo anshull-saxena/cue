@@ -213,14 +213,21 @@ actor VoiceController {
     }
 
     func start(continuous: Bool) async throws {
-        if !continuous, let engine, try await engine.beginTalking() { return }
+        if !continuous, let engine {
+            await endingGivesWay()
+            if try await engine.beginTalking() { return }
+        }
         guard !isAborted else { throw CancellationError() }
         if let engine { ending.append(engine) }
         let next = makeEngine(continuous: continuous)
-        // A connection that is only waiting for its last finals may finish on its own;
-        // one that is still listening is closed so two microphones never run at once.
-        for other in ending where await !other.giveWay() { ending.removeAll { $0 === other } }
+        await endingGivesWay()
         try await next.start()
+    }
+
+    /// A connection that is only waiting for its last finals may finish on its own, without a word about the microphone;
+    /// one that is still listening is closed so two microphones never run at once.
+    private func endingGivesWay() async {
+        for other in ending where await !other.giveWay() { ending.removeAll { $0 === other } }
     }
 
     func finish() async { await engine?.finish() }

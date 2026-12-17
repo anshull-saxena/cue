@@ -637,6 +637,29 @@ final class VoiceInputTests: XCTestCase {
         }
     }
 
+    /// Hands-free took the microphone while a sentence was transcribed, gave it back, and the key is held again before that
+    /// sentence is back. The old connection says nothing about the microphone of the new hold.
+    func testARetiredConnectionIsQuietDuringAHoldOnTheNextKeptOne() async throws {
+        let voice = await makeKeptVoice()
+        await makeReady(voice)
+        try await hold(voice)
+        await letGo(voice)
+        let old = socket!
+        await voice.retire()
+        XCTAssertFalse(old.closed)
+        await voice.keepReady(if: { true })
+        XCTAssertEqual(connections.all.count, 2)
+        await makeReady(voice)
+        let before = statuses.all.count
+        try await hold(voice)
+        old.push(Server.committed("p1"))
+        old.push(Server.completed("p1", "Open Notes."))
+        await waitUntil { old.closed }
+        XCTAssertEqual(submits, [.submit("Open Notes.", stillSpeaking: false, ticket: 2)])
+        XCTAssertEqual(Array(statuses.all.dropFirst(before)), [.speaking])
+        await voice.abort()
+    }
+
     func testAPingThatFailsOrIsNotAnsweredEndsTheConnection() async throws {
         for pong in [FakeSocket.Pong.failure, .silence] {
             resetFakes()
