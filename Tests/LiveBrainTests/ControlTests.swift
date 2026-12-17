@@ -15,6 +15,7 @@ import SkySteerCore
         }
         var count: Int { lock.withLock { bodies.count } }
         func content(_ index: Int) -> [[String: Any]] { lock.withLock { bodies[index]["input"] as? [[String: Any]] ?? [] } }
+        func effort(_ index: Int) -> String? { lock.withLock { (bodies[index]["reasoning"] as? [String: Any])?["effort"] as? String } }
         func text(_ index: Int) -> String { content(index).compactMap { $0["content"] as? String }.joined(separator: "\n") }
         func pictures(_ index: Int) -> [String] {
             (content(index).last?["content"] as? [[String: Any]] ?? []).compactMap { $0["image_url"] as? String }
@@ -362,7 +363,8 @@ import SkySteerCore
     }
 
     func testAQuestionWaitsForTheAnswerAndStuckSaysWhy() async {
-        let brain = start([["click 20 20"], ["ask_user ¿Cuál?", "click 40 20"], ["finish stuck no button"]])
+        let brain = start([["click 20 20"], ["ask_user ¿Cuál?", "click 40 20"],
+                           ["finish stuck no button"], ["finish stuck no button"], ["finish stuck no button"]])
         brain.submit("Ábrelo")
         await ended(brain)
         XCTAssertEqual(ends.last?.kind, .asked)
@@ -374,6 +376,37 @@ import SkySteerCore
         XCTAssertTrue(server.text(2).contains("New words from the user: El segundo"))
         XCTAssertEqual(ends.last?.reason, .stuck)
         XCTAssertEqual(ends.last?.note, "no button")
+    }
+
+    // MARK: Keeping at it
+
+    func testStuckIsSentBackTwiceWithMoreEffortThenEndsAndTheNextTaskStartsAtTheSessionEffort() async {
+        let brain = start([["finish stuck no export item"], ["finish stuck still none"], ["finish stuck nothing left"], ["done"]])
+        brain.submit("Export it as PDF")
+        await ended(brain)
+        XCTAssertEqual(server.count, 3)
+        XCTAssertEqual((0..<3).map { server.effort($0) }, ["low", "medium", "high"])
+        XCTAssertTrue(server.text(1).contains("You wrote finish stuck, but the task is not finished"))
+        XCTAssertFalse(server.text(1).contains("last chance"))
+        XCTAssertTrue(server.text(2).contains("This is the last chance. You wrote finish stuck"))
+        XCTAssertEqual(ends.map(\.reason), [.stuck])
+        XCTAssertEqual(ends.last?.note, "nothing left")
+
+        brain.submit("Then just save it")
+        await ended(brain, 2)
+        XCTAssertEqual(server.effort(3), "low")
+    }
+
+    func testEscDuringAPushbackEndsTheTask() async {
+        let brain = start([["finish stuck no export item"], ["wait 3000", "click 20 20"]])
+        brain.submit("Export it as PDF")
+        _ = await waitUntil { self.server.count == 2 && self.events.kinds().contains(.command) }
+        brain.stopTask(.takeoverEscape)
+        await ended(brain)
+        XCTAssertEqual(ends.map(\.reason), [.takeoverEscape])
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(sink.actions.isEmpty)
+        XCTAssertEqual(server.count, 2)
     }
 
     // MARK: Looking
