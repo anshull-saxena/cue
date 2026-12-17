@@ -71,12 +71,4 @@ Open Voice Cursor controls your Mac without asking before each step. Stay nearby
 
 Screenshots, instructions and audio go directly to OpenAI under your own key. Logs stay on your Mac. Open Voice Cursor has no backend or telemetry and requires no separate account. [Privacy, cost and safety](docs/privacy-and-safety.md) · [Security policy](SECURITY.md)
 
-## Learn more
-
-- [Setup and troubleshooting](docs/setup.md) covers permissions, voice controls and known limits.
-- [Test notes](docs/arena.md) include the [original 2048 run](docs/arena.md#2048-run) and [Speed Grid replay](docs/assets/arena-race.gif).
-- [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Code of conduct](CODE_OF_CONDUCT.md)
-
-Formerly developed as SkySteer.
-
 [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
