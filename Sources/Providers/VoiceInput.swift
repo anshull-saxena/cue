@@ -213,9 +213,11 @@ actor VoiceController {
     }
 
     func start(continuous: Bool) async throws {
-        if !continuous, let engine {
+        if !continuous, engine != nil {
             await endingGivesWay()
-            if try await engine.beginTalking() { return }
+            // An abort or another connection may have come meanwhile.
+            guard !isAborted else { throw CancellationError() }
+            if let engine, try await engine.beginTalking() { return }
         }
         guard !isAborted else { throw CancellationError() }
         if let engine { ending.append(engine) }
