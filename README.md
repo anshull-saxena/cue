@@ -12,7 +12,7 @@ Same starting board, same typed prompt, one take each. Shown at 3× speed with r
 
 Made by **[Voice Cursor](https://www.voicecursor.ai/)**, [#1 Product of the Day on Product Hunt](https://www.producthunt.com/products/voice-cursor). Follow us on [X](https://x.com/VoiceCursor).
 
-**[Download for Mac](https://github.com/withalignai/open-voice-cursor/releases/latest)** (Apple silicon, macOS 14+) · [Build from source](#build-from-source) · [Get started](#get-started)
+**[Download for Mac](https://github.com/voice-cursor/open-voice-cursor/releases/latest)** (Apple silicon, macOS 14+) · [Build from source](#build-from-source) · [Get started](#get-started)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/speed-chart-dark.svg">
@@ -50,7 +50,7 @@ Open Voice Cursor is an open-source macOS menu-bar app written in Swift. It uses
 
 ## Get started
 
-1. [Download Open Voice Cursor](https://github.com/withalignai/open-voice-cursor/releases/latest), open the disk image and drag the app to Applications.
+1. [Download Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor/releases/latest), open the disk image and drag the app to Applications.
 2. Open the app and allow **Screen Recording** and **Accessibility**.
 3. Paste your OpenAI API key. Pick **GPT-6.1 Terra** (default), **GPT-6.2 Sol** or **GPT-6.3 Astra**, then choose **Check Model**.
 4. Choose **Start Now** and bring a blank TextEdit document to the front. Hold **Right Command**, say “Type hello in the document” and let go. If macOS asks for microphone access, allow it and try again. You can also use the keyboard button to type the instruction.
@@ -58,7 +58,7 @@ Open Voice Cursor is an open-source macOS menu-bar app written in Swift. It uses
 ### Build from source
 
 ```sh
-git clone https://github.com/withalignai/open-voice-cursor.git
+git clone https://github.com/voice-cursor/open-voice-cursor.git
 cd open-voice-cursor
 CODESIGN_IDENTITY=- Scripts/try.sh
 ```
