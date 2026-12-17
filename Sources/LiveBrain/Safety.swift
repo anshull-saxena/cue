@@ -178,7 +178,8 @@ enum LiveKeys {
     /// Keys that leave the keyboard in the same field.
     static func keepsFocus(_ chord: KeyChord) -> Bool {
         if chord.modifiers.contains(.cmd) { return ["a", "c", "v", "x", "z", "delete", "left", "right", "up", "down"].contains(chord.key) }
-        return !["tab", "return", "escape"].contains(chord.key)
+        // Function keys can open anything, such as a slideshow, so they count as moving the focus.
+        return !["tab", "return", "escape", "numpadenter"].contains(chord.key) && !isFunctionKey(chord.key)
     }
 
     /// Changes or activates whatever has the keyboard, so it must be known to be the right place.
@@ -186,10 +187,14 @@ enum LiveKeys {
         switch command {
         case .type: return true
         case .key(let chord):
-            if chord.modifiers.contains(.cmd) { return ["v", "x", "z", "delete", "return"].contains(chord.key) }
+            if chord.modifiers.contains(.cmd) { return ["v", "x", "z", "delete", "forwarddelete", "return", "numpadenter"].contains(chord.key) }
             return !["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "escape"].contains(chord.key)
         default: return false
         }
+    }
+
+    private static func isFunctionKey(_ key: String) -> Bool {
+        key.count > 1 && key.first == "f" && key.dropFirst().allSatisfy(\.isNumber)
     }
 }
 

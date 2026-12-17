@@ -77,7 +77,7 @@ struct CommandSpec {
             .init(name: "amount", kind: .number, help: "Lines, not pixels: 1 to 30. Default 5.", optional: true)]),
         .init(name: "type", help: "Type text into the focused field. A line break presses Return.",
               params: [.init(name: "text", kind: .rest, help: "Exact text.")]),
-        .init(name: "key", help: "Press one key or chord, such as return, cmd+a or shift+tab.",
+        .init(name: "key", help: "Press one key or chord, such as return, cmd+a, shift+tab, cmd+comma, f5 or numpad1.",
               params: [.init(name: "keys", kind: .rest, help: "Joined with +.")]),
         .init(name: "open_app", help: "Open an app or bring it to the front.",
               params: [.init(name: "name", kind: .rest, help: "App name.")]),
@@ -132,13 +132,17 @@ enum KeyNames {
         "command": "cmd", "meta": "cmd", "super": "cmd", "control": "ctrl", "option": "opt", "alt": "opt",
         "enter": "return", "esc": "escape", "backspace": "delete", "page_up": "pageup", "page_down": "pagedown",
         "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right",
+        "backtick": "grave", "forward_delete": "forwarddelete",
     ]
 
     static func chord(_ text: String) throws -> KeyChord {
-        let parts = text.split(separator: "+").map { part -> String in
-            let name = part.trimmingCharacters(in: .whitespaces).lowercased()
+        let trimmed = text.filter { !$0.isWhitespace }
+        var parts = trimmed.split(separator: "+").map { part -> String in
+            let name = part.lowercased()
             return aliases[name] ?? name
         }
+        // "+" separates keys, so "cmd++" or a lone "+" means the plus key.
+        if trimmed == "+" || trimmed.hasSuffix("++") { parts.append("plus") }
         guard Set(parts).count == parts.count, let chord = KeyChord(parts.joined(separator: "+")) else {
             throw CommandError(message: "key: cannot press \(text.prefix(30))", code: CommandError.unsupportedKey)
         }
@@ -281,7 +285,9 @@ extension Step {
             line = String(line.map { ",()".contains($0) ? " " : $0 })
         }
         if pointer || line.hasPrefix("key ") || line.hasPrefix("open_app ") {
-            while let last = line.last, ".;".contains(last) { line.removeLast() }
+            // A "." or ";" right after "+" or the verb is the key itself, as in key cmd+. or key ;
+            while let last = line.last, ".;".contains(last),
+                  !(line.hasPrefix("key ") && " +".contains(line.dropLast().last ?? " ")) { line.removeLast() }
             line = line.trimmingCharacters(in: .whitespaces)
         }
         return line

@@ -120,6 +120,11 @@ public final class EventSink: PreparedInputSink, @unchecked Sendable {
             if chord.modifiers.contains(.shift) { flags.insert(.maskShift) }
             if chord.modifiers.contains(.opt) { flags.insert(.maskAlternate) }
             if chord.modifiers.contains(.ctrl) { flags.insert(.maskControl) }
+            // As a real keyboard sends them: plus is shift+equal, the keypad marks its keys, and the function
+            // row and forward delete carry the fn flag.
+            if chord.key == "plus" { flags.insert(.maskShift) }
+            if chord.key.hasPrefix("numpad") { flags.insert(.maskNumericPad) }
+            if chord.key == "forwarddelete" || Self.functionKeys.contains(chord.key) { flags.insert(.maskSecondaryFn) }
             events = try keys(code, flags: flags)
         case .text(let text): events = try keys(0, text: text)
         }
@@ -134,5 +139,14 @@ public final class EventSink: PreparedInputSink, @unchecked Sendable {
         "o": 31, "u": 32, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "k": 40,
         "n": 45, "m": 46, "tab": 48, "space": 49, "delete": 51, "escape": 53, "home": 115,
         "pageup": 116, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+        "equal": 24, "plus": 24, "minus": 27, "bracketright": 30, "bracketleft": 33, "quote": 39, "semicolon": 41,
+        "backslash": 42, "comma": 43, "slash": 44, "period": 47, "grave": 50, "forwarddelete": 117,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
+        "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "numpaddecimal": 65, "numpadmultiply": 67, "numpadplus": 69, "numpaddivide": 75, "numpadenter": 76,
+        "numpadminus": 78, "numpad0": 82, "numpad1": 83, "numpad2": 84, "numpad3": 85, "numpad4": 86,
+        "numpad5": 87, "numpad6": 88, "numpad7": 89, "numpad8": 91, "numpad9": 92,
     ]
+
+    private static let functionKeys = Set((1...12).map { "f\($0)" })
 }

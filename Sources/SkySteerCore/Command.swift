@@ -6,14 +6,26 @@ public struct KeyChord: Sendable, Equatable, CustomStringConvertible {
     public let modifiers: Set<Modifier>
     public let key: String
 
-    public static let namedKeys: Set<String> = [
-        "return", "escape", "tab", "space", "delete", "left", "right", "up", "down",
-        "home", "end", "pageup", "pagedown",
+    public static let namedKeys: Set<String> = Set([
+        "return", "escape", "tab", "space", "delete", "forwarddelete", "left", "right", "up", "down",
+        "home", "end", "pageup", "pagedown", "plus", "numpaddecimal", "numpadplus", "numpadminus",
+        "numpadmultiply", "numpaddivide", "numpadenter",
+    ] + punctuation.values + (1...12).map { "f\($0)" } + (0...9).map { "numpad\($0)" })
+
+    /// US-layout punctuation keys, by the character they type unshifted.
+    public static let punctuation: [String: String] = [
+        ",": "comma", ".": "period", "/": "slash", ";": "semicolon", "'": "quote", "[": "bracketleft",
+        "]": "bracketright", "\\": "backslash", "-": "minus", "=": "equal", "`": "grave",
     ]
 
     public init?(_ text: String) {
-        var parts = text.lowercased().components(separatedBy: "+")
-        guard let last = parts.popLast(), Self.namedKeys.contains(last) ||
+        var text = text.lowercased()
+        // "+" separates keys, so a trailing "++" (or a lone "+") names the plus key itself.
+        if text == "+" || text.hasSuffix("++") { text = text.dropLast() + "plus" }
+        var parts = text.components(separatedBy: "+")
+        guard let typed = parts.popLast() else { return nil }
+        let last = Self.punctuation[typed] ?? typed
+        guard Self.namedKeys.contains(last) ||
                 (last.utf8.count == 1 && "abcdefghijklmnopqrstuvwxyz0123456789".contains(last)) else { return nil }
         let flags = Set(parts.compactMap(Modifier.init(rawValue:)))
         guard flags.count == parts.count else { return nil }

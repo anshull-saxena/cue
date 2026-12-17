@@ -44,4 +44,23 @@ final class ContractTests: XCTestCase {
             XCTAssertFalse(SafetyPolicy.isBlocked(try XCTUnwrap(KeyChord(chord))), chord)
         }
     }
+
+    func testKeyChordAcceptsPunctuationFunctionAndKeypadKeys() throws {
+        let same = ["cmd+,": "cmd+comma", "cmd+=": "cmd+equal", "cmd+-": "cmd+minus", "cmd+/": "cmd+slash",
+                    "cmd+[": "cmd+bracketleft", "cmd+]": "cmd+bracketright", "cmd+shift+.": "cmd+shift+period",
+                    "ctrl+`": "ctrl+grave", "\\": "backslash", ";": "semicolon", "'": "quote", "cmd++": "cmd+plus", "+": "plus"]
+        for (typed, named) in same {
+            XCTAssertEqual(KeyChord(typed), KeyChord(named), typed)
+            XCTAssertNotNil(KeyChord(named), named)
+        }
+        XCTAssertEqual(KeyChord("cmd++")?.description, "cmd+plus", "a chord reads back the way it parses")
+        for text in ["f1", "f12", "shift+f5", "opt+f11", "forwarddelete", "cmd+forwarddelete", "numpad0", "numpad9",
+                     "numpadenter", "ctrl+numpaddecimal", "numpadplus", "numpadminus", "numpadmultiply", "numpaddivide"] {
+            XCTAssertNotNil(KeyChord(text), text)
+        }
+        for text in ["f0", "f13", "numpad10", "numpad", "cmd+", "cmd+,,", "+cmd", "cmd+hyper+a", "!", "cmd+shift+q+q", ""] {
+            XCTAssertNil(KeyChord(text), text)
+        }
+        for chord in ["cmd+shift+q", "ctrl+cmd+q"] { XCTAssertTrue(SafetyPolicy.isBlocked(try XCTUnwrap(KeyChord(chord)))) }
+    }
 }
