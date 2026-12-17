@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Hold Right Command to talk; letting go ends the sentence. The microphone is closed otherwise, and the capsule says how to talk while no task runs. macOS asks for microphone access the first time.
 - Hands-free is off when a session starts. Pressing the talk key twice, the microphone button or **Talk** in the menu bar turns it on or off.
 - Transcription gets the languages and keyboards set up on the Mac and the names of open apps as hints, so app names are recognized better.
+- If the microphone is allowed, a connection for transcription opens when a session starts and is kept ready until it ends, so a short command no longer waits about two seconds for a new one. It carries no audio and nothing about your Mac until you hold the talk key.
 - The capsule shows **Listening** while you speak and **Transcribing** while your words are turned into text.
 - The talk key is a setting. Right Command stays the default; `defaults write io.github.withalignai.skysteer talkKey rightOption` picks another modifier key.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.

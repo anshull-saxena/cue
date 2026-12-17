@@ -97,7 +97,19 @@ final class FakeSocket: TranscriptionSocket, @unchecked Sendable {
     private var waiters: [CheckedContinuation<String, Error>] = []
     private var sentStorage: [String] = []
     private var closedStorage = false
+    private var pingsStorage = 0, pongStorage = Pong.answer
 
+    enum Pong { case answer, silence, failure }
+    var pong: Pong { get { lock.withLock { pongStorage } } set { lock.withLock { pongStorage = newValue } } }
+    var pings: Int { lock.withLock { pingsStorage } }
+    func ping(_ pong: @escaping @Sendable (Error?) -> Void) {
+        lock.withLock { pingsStorage += 1 }
+        switch self.pong {
+        case .answer: pong(nil)
+        case .silence: break
+        case .failure: pong(URLError(.notConnectedToInternet))
+        }
+    }
     var sent: [String] { lock.lock(); defer { lock.unlock() }; return sentStorage }
     var closed: Bool { lock.lock(); defer { lock.unlock() }; return closedStorage }
     var sentTypes: [String] { sent.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["type"] as? String } }
@@ -128,7 +140,7 @@ final class FakeSocket: TranscriptionSocket, @unchecked Sendable {
     }
 
     func push(_ json: String) { deliver(.success(json)) }
-    func drop() { deliver(.failure(URLError(.networkConnectionLost))) }
+    func drop(_ error: Error = URLError(.networkConnectionLost)) { deliver(.failure(error)) }
 
     private func deliver(_ result: Result<String, Error>) {
         lock.lock()
@@ -155,17 +167,20 @@ final class FakeSocket: TranscriptionSocket, @unchecked Sendable {
 final class FakeAudio: AudioSource, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: AsyncStream<Data>.Continuation?
-    private var stopsStorage = 0
+    private var startsStorage = 0, stopsStorage = 0
     var startError: Error?
-    var onStop: (() -> Void)?
+    var onStart: (() -> Void)?, onStop: (() -> Void)?
 
+    var starts: Int { lock.withLock { startsStorage } }
     var stops: Int { lock.lock(); defer { lock.unlock() }; return stopsStorage }
 
     func start() throws -> AsyncStream<Data> {
+        onStart?()
         if let startError { throw startError }
         let (stream, continuation) = AsyncStream<Data>.makeStream()
         lock.lock()
         self.continuation = continuation
+        startsStorage += 1
         lock.unlock()
         return stream
     }
