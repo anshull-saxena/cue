@@ -83,13 +83,17 @@ public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Se
 enum TranscriptionProtocol {
     static let eventPrefix = "conversation.item.input_audio_transcription."
 
-    /// Automatic language detection, client-side commits (no server turn detection). `simplified` drops
-    /// the optional hints after the server rejected them once.
-    static func sessionUpdate(model: String, prompt: String?, simplified: Bool) -> String {
+    /// The service detects the language, helped by the languages to expect. Client-side commits (no server turn
+    /// detection). `simplified` drops the optional hints after the server rejected them once.
+    static func sessionUpdate(model: String, prompt: String?, languages: [String], keywords: [String], simplified: Bool) -> String {
         var transcription: [String: Any] = ["model": model]
         if !simplified {
             transcription["delay"] = "low"
             if let prompt, !prompt.isEmpty { transcription["prompt"] = prompt }
+            if !languages.isEmpty { transcription["languages"] = languages }
+            // One keyword that breaks the rules of the service would cost all the hints.
+            let allowed = keywords.filter { !$0.isEmpty && $0.rangeOfCharacter(from: notInKeywords) == nil }
+            if !allowed.isEmpty { transcription["keywords"] = allowed }
         }
         let input: [String: Any] = [
             "format": ["type": "audio/pcm", "rate": 24_000] as [String: Any],
@@ -98,6 +102,8 @@ enum TranscriptionProtocol {
         ]
         return json(["type": "session.update", "session": ["type": "transcription", "audio": ["input": input]] as [String: Any]])
     }
+
+    private static let notInKeywords = CharacterSet(charactersIn: "<>").union(.newlines)
 
     static func append(_ pcm: Data) -> String {
         json(["type": "input_audio_buffer.append", "audio": pcm.base64EncodedString()])

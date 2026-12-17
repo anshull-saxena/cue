@@ -18,8 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Speech and text in any language, detected automatically. The model decides what words mean, including stopping the current task.
 - **Continue** goes on with a paused task from the current screen without repeating input. **Add to Task** corrects a running one. Task, microphone and session end separately.
 - The capsule tells **Done** from **No Action**, **Not Verified** and **Question**, and names how you took over.
-- Hands-free turns on when a session starts, and macOS asks for microphone access the first time. Without it the session still starts and typing works. Muting lasts for that session.
-- With hands-free off, hold Right Command to talk; letting go ends the sentence. Pressing it twice turns hands-free on or off.
+- Hold Right Command to talk; letting go ends the sentence. The microphone is closed otherwise, and the capsule says how to talk while no task runs. macOS asks for microphone access the first time.
+- Hands-free is off when a session starts. Pressing the talk key twice, the microphone button or **Talk** in the menu bar turns it on or off.
+- Transcription gets the languages and keyboards set up on the Mac and the names of open apps as hints, so app names are recognized better.
 - The capsule shows **Listening** while you speak and **Transcribing** while your words are turned into text.
 - The talk key is a setting. Right Command stays the default; `defaults write io.github.withalignai.skysteer talkKey rightOption` picks another modifier key.
 - The model can look at a part of the screen in full resolution, list running apps, move the pointer, and hold and release the mouse button.
@@ -41,7 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The README is shorter: a real-time recording, three numbers, the speed table and a short start guide. The first task, voice and controls and known limits moved to `docs/setup.md`, and cost, privacy and safety details to `docs/privacy-and-safety.md`.
 - SkySteer asks fewer questions. It acts on the most likely meaning, and asks only when what to send or type is missing or a wrong guess could not be taken back. Talk that is not meant for it gets no question and does not change a running task.
 - A task has no limit on requests any more. It goes on until it is done, needs you, cannot go on, or you stop it. It used to fail after 30.
-- The floating HUD is now a compact frosted-glass pill with the animated Viki cloud avatar, reactive four-bar voice waveform (and marquee dots while thinking or working), microphone mute/unmute, type, and end-session controls, and a clean floating status bubble below the pill.
+- The floating HUD is now a compact frosted-glass pill with the animated Viki cloud avatar, reactive four-bar voice waveform (and marquee dots while thinking or working), hands-free, type, and end-session controls, and a clean floating status bubble below the pill.
 - Hands-free waits for 0.7 seconds of quiet before it ends a sentence, up from 0.3, so a short pause no longer cuts a sentence in two.
 - Opening the task field or turning on hands-free connects to OpenAI again if the connection was lost, as holding the talk key already did, so the first action after Send does not wait for it. Trace logs record when and why a connection closed as `socket_closed`.
 - Sound without words, such as music or a cough, no longer pauses a running task. It goes on from a new picture. Words that were heard and then lost still pause it.

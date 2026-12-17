@@ -48,7 +48,7 @@ import SkySteerCore
         let backend = FakeBackend(grants: .executeAndTalk)
         let model = await connectedModel(backend)
         await model.startExecute()
-        XCTAssertTrue(model.talking)
+        await model.toggleTalk()
         let run = backend.runs[0]
         for (number, reason) in [Rejection.takeoverEscape, .takeoverKey, .takeoverClick, .takeoverDrag, .takeoverScroll, .cancelledByUser].enumerated() {
             model.receive(LabEvent(.instruction, run: number * 2 + 1, note: "Submit the form"), generation: model.generation)
@@ -77,7 +77,7 @@ import SkySteerCore
         let backend = FakeBackend(grants: .executeAndTalk)
         let model = await connectedModel(backend)
         await model.startExecute()
-        XCTAssertTrue(model.talking)
+        await model.toggleTalk()
         model.receive(LabEvent(.stopped, run: 1, reason: .listeningLost), generation: model.generation)
         XCTAssertFalse(model.talking)
         XCTAssertEqual(model.hud.phase, .failed)
@@ -89,7 +89,7 @@ import SkySteerCore
         let model = AppModel(backend: backend)
         await model.verifyModel()
         await model.startExecute()
-        XCTAssertTrue(model.talking)
+        await model.toggleTalk()
         model.receive(LabEvent(.stopped, run: 1, reason: .superseded), generation: model.generation)
         XCTAssertTrue(model.talking)
     }

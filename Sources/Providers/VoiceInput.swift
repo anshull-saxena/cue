@@ -44,6 +44,10 @@ public struct VoiceOptions: Sendable {
     public var endpoint = OpenAITranscriptionSocket.endpoint
     /// Optional transcription prompt; omitted by default so language detection stays unbiased.
     public var prompt: String? = nil
+    /// Languages to expect, as ISO 639-1 codes. Empty leaves them out.
+    public var languages: [String] = []
+    /// Names that may be said. Asked for each time a connection opens, off the main thread. Never log them.
+    public var keywords: @Sendable () -> [String] = { [] }
     /// Quiet that ends a sentence in continuous mode. Long enough to pause for a moment within one.
     public var pauseAfter: TimeInterval = 0.7
     public var threshold = 0.012
@@ -77,10 +81,9 @@ public final class VoiceInput: Sendable {
     private let controller: VoiceController
 
     /// The microphone and OpenAI transcription, driving any target.
-    public convenience init(target: any SpeechTarget, apiKey: String,
+    public convenience init(target: any SpeechTarget, apiKey: String, options: VoiceOptions = .init(),
                             onStatus: @escaping @Sendable (VoiceStatus) -> Void,
                             onLevel: @escaping @Sendable (Double) -> Void = { _ in }) {
-        let options = VoiceOptions()
         self.init(target: target, options: options, audio: Microphone(),
                   connect: { try OpenAITranscriptionSocket(apiKey: apiKey, endpoint: options.endpoint) },
                   onStatus: onStatus, onLevel: onLevel)
@@ -309,7 +312,8 @@ actor VoiceEngine {
                 await self?.tick()
             }
         })
-        enqueue(TranscriptionProtocol.sessionUpdate(model: options.model, prompt: options.prompt, simplified: false))
+        enqueue(TranscriptionProtocol.sessionUpdate(model: options.model, prompt: options.prompt, languages: options.languages,
+                                                    keywords: options.keywords(), simplified: false))
         if continuous { setStatus(.listening) }
     }
 
@@ -632,7 +636,7 @@ actor VoiceEngine {
         if !ready, !simplified {
             // Optional hints were refused: drop them once and try again.
             simplified = true
-            enqueue(TranscriptionProtocol.sessionUpdate(model: options.model, prompt: nil, simplified: true))
+            enqueue(TranscriptionProtocol.sessionUpdate(model: options.model, prompt: nil, languages: [], keywords: [], simplified: true))
             return
         }
         if code == "input_audio_buffer_commit_empty" {

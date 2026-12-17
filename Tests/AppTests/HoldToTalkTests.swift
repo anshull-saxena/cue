@@ -281,12 +281,9 @@ import SkySteerCore
 
     func testTheCapsuleTellsHoldingFromHandsFree() async {
         let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend), key = backend.callbacks[0].onTalkKey
-        XCTAssertTrue(model.talking && !model.holding, "starts unmuted by default")
-        XCTAssertEqual(backend.runs[0].voiceStarts, 1)
+        XCTAssertFalse(model.talking || model.holding, "the microphone is off until the user asks")
+        XCTAssertEqual(backend.runs[0].voiceStarts, 0)
         XCTAssertNil(model.talkHint)
-        key(.toggleHandsFree)
-        await drainMain()
-        XCTAssertFalse(model.talking || model.holding)
         key(.voice(.speaking))
         await drainMain()
         XCTAssertTrue(model.holding && model.isBusy && !model.talking)
@@ -306,7 +303,7 @@ import SkySteerCore
         key(.toggleHandsFree)
         await drainMain()
         XCTAssertFalse(model.talking)
-        XCTAssertEqual([backend.runs[0].voiceStarts, backend.runs[0].voiceStops], [2, 2])
+        XCTAssertEqual([backend.runs[0].voiceStarts, backend.runs[0].voiceStops], [1, 1])
     }
 
     /// The user's key is remembered, and a running session follows a change without ending.
@@ -363,15 +360,96 @@ import SkySteerCore
 
     func testAHoldWithoutPermissionAsksOnceAndSaysWhatToDo() async {
         for granted in [true, false] {
-            let backend = FakeBackend(grants: .execute), model = await executing(backend)
-            backend.grants[.microphone] = granted
-            let before = backend.permissionCalls.count
+            let backend = FakeBackend(grants: granted ? .executeAndTalk : .execute), model = await executing(backend)
             backend.callbacks[0].onTalkKey(.needsMicrophone)
             await drainMain()
-            XCTAssertEqual(backend.permissionCalls.dropFirst(before).filter { $0.0 == .microphone }.map(\.1), [true])
+            XCTAssertEqual(backend.permissionCalls.filter { $0.0 == .microphone }.map(\.1), [true])
             XCTAssertTrue(model.notice?.hasPrefix("Microphone access is \(granted ? "on" : "off")") == true)
             XCTAssertFalse(model.talking)
         }
+    }
+
+    func testOnlyARefusedMicrophoneCountsAsRefused() async {
+        let backend = FakeBackend(grants: .execute), model = await executing(backend)
+        await model.refreshPermissions()
+        XCTAssertEqual(model.permissions[.microphone], false)
+        XCTAssertFalse(model.wasRefused(.microphone), "never asked for, so the capsule still says how to talk")
+        backend.callbacks[0].onTalkKey(.needsMicrophone)
+        await drainMain()
+        XCTAssertTrue(model.wasRefused(.microphone))
+        backend.callbacks[0].onTalkKey(.voice(.speaking))
+        await drainMain()
+        XCTAssertFalse(model.wasRefused(.microphone), "allowed in System Settings since")
+    }
+
+    func testAMicrophoneRefusedBeforeThisLaunchOrTakenAwaySinceIsKnownWithoutAsking() async {
+        let backend = FakeBackend(grants: .execute), model = await executing(backend)
+        backend.refusedBySystem = [.microphone]
+        await model.refreshPermissions()
+        XCTAssertTrue(model.wasRefused(.microphone), "the capsule must not say to hold a key that cannot work")
+        XCTAssertEqual(backend.permissionCalls.filter { $0.0 == .microphone }.map(\.1), [false], "looked, never asked")
+        (backend.refusedBySystem, backend.grants[.microphone]) = ([], true)
+        await model.refreshPermissions()
+        XCTAssertFalse(model.wasRefused(.microphone))
+    }
+
+    func testAHoldThatHasTheMicrophoneEndsTheOpenQuestion() async {
+        let (backend, model) = await asking()
+        backend.callbacks[0].onTalkKey(.voice(.speaking))
+        await drainMain()
+        XCTAssertTrue(model.holding)
+        XCTAssertFalse(model.talkPending, "allowed in System Settings while macOS still showed the question")
+        backend.callbacks[0].onTalkKey(.voice(.listening))
+        await drainMain()
+        backend.releasePermission()
+        await drainMain()
+        XCTAssertNil(model.notice, "no late advice about a microphone that already worked")
+    }
+
+    /// A model whose first hold made macOS ask for the microphone.
+    private func asking() async -> (FakeBackend, AppModel) {
+        let backend = FakeBackend(grants: .executeAndTalk), model = await executing(backend)
+        backend.holdPermission = .microphone
+        backend.callbacks[0].onTalkKey(.needsMicrophone)
+        while !backend.isHoldingPermission { await Task.yield() }
+        XCTAssertTrue(model.talkPending && model.isBusy)
+        return (backend, model)
+    }
+
+    func testASecondHoldWhileMacOSAsksStartsNoSecondQuestion() async {
+        let (backend, model) = await asking()
+        backend.callbacks[0].onTalkKey(.needsMicrophone)
+        await drainMain()
+        XCTAssertEqual(backend.permissionCalls.filter { $0.0 == .microphone }.count, 1)
+        XCTAssertTrue(model.talkPending)
+        backend.releasePermission()
+        await drainMain()
+        XCTAssertFalse(model.talkPending || model.isBusy)
+        XCTAssertEqual(model.notice, "Microphone access is on. Hold Right Command and speak.")
+    }
+
+    func testHandsFreeTurnedOnWhileMacOSAsksGetsNoLateNotice() async {
+        let (backend, model) = await asking()
+        await model.toggleTalk()
+        XCTAssertFalse(model.talkPending, "the first press takes the question back, as the button says")
+        // Only the question of the hold is still held.
+        backend.holdPermission = nil
+        await model.toggleTalk()
+        XCTAssertTrue(model.talking)
+        backend.releasePermission()
+        await drainMain()
+        XCTAssertTrue(model.talking)
+        XCTAssertNil(model.notice)
+    }
+
+    func testEndingTheSessionWhileMacOSAsksLeavesNothingBehind() async {
+        let (backend, model) = await asking()
+        model.endSession()
+        XCTAssertFalse(model.talkPending || model.isBusy)
+        backend.releasePermission()
+        await drainMain()
+        XCTAssertNil(model.notice)
+        XCTAssertFalse(model.talkPending || model.talking)
     }
 
     func testTheKeyOfAnOldSessionChangesNothing() async {
@@ -432,8 +510,6 @@ import SkySteerCore
         }
         model = await connectedModel(backend)
         await model.startExecute()
-        // These tests exercise push-to-talk after an answer, so mute the default hands-free microphone first.
-        await model.toggleTalk()
         desktop.model = model
     }
 

@@ -63,18 +63,26 @@ import SkySteerCore
             XCTAssertTrue(backend.liveRequests.isEmpty)
         }
         let asked = await press()
-        XCTAssertEqual(asked, [.microphone], "starts unmuted by default, asking for the microphone once")
+        XCTAssertEqual(asked, [], "the microphone is asked for when the user first talks")
         XCTAssertTrue(model.hasLive)
-        XCTAssertFalse(model.talking)
-        XCTAssertTrue(model.notice?.contains("Microphone") == true)
-
-        model.endSession()
-        backend.grants[.microphone] = true
-        let askedOnceAllowed = await press()
-        XCTAssertEqual(askedOnceAllowed, [])
-        XCTAssertTrue(model.hasLive)
-        XCTAssertTrue(model.talking, "starts unmuted once the microphone is allowed")
         XCTAssertNil(model.notice, "a session that has started has nothing to explain")
+    }
+
+    /// Being allowed to use the microphone is no reason to open it.
+    func testASessionStartsWithTheMicrophoneClosed() async {
+        let backend = FakeBackend(grants: .executeAndTalk)
+        let model = await connectedModel(backend)
+        for start in 0..<2 {
+            let started = await model.startExecute()
+            XCTAssertTrue(started)
+            XCTAssertFalse(model.talking || model.talkPending || model.holding || model.isBusy)
+            XCTAssertEqual(backend.runs[start].voiceStarts, 0)
+            // Hands-free of one session is not carried over to the next.
+            await model.toggleTalk()
+            XCTAssertTrue(model.talking)
+            model.endSession()
+        }
+        XCTAssertFalse(backend.permissionCalls.contains { $0 == (.microphone, true) })
     }
 
     func testAPermissionTakenAwayEndsExecuteForGood() async {
@@ -138,12 +146,11 @@ import SkySteerCore
         let model = await connectedModel(backend)
         XCTAssertEqual(backend.primedModels, [model.draft.model])
         await model.startExecute()
-        XCTAssertTrue(model.talking)
         model.primeForTask()
-        XCTAssertEqual(backend.primedModels, Array(repeating: model.draft.model, count: 3))
-        XCTAssertEqual(backend.runs[0].connects, 2, "for hands-free on start and for typing")
         await model.toggleTalk()
-        XCTAssertFalse(model.talking)
+        XCTAssertEqual(backend.primedModels, Array(repeating: model.draft.model, count: 3))
+        XCTAssertEqual(backend.runs[0].connects, 2, "for typing and for hands-free")
+        await model.toggleTalk()
         model.draft.model = "another-model"
         model.primeForTask()
         model.endSession()

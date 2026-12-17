@@ -44,7 +44,7 @@ final class VoiceInputTests: XCTestCase {
 
     private var submits: [RecordingTarget.Call] { target.calls.filter { if case .submit = $0 { return true } else { return false } } }
 
-    func testSessionUpdateOmitsLanguageAndUsesClientCommits() async throws {
+    func testSessionUpdateOmitsHintsByDefaultAndUsesClientCommits() async throws {
         let voice = makeVoice()
         try await voice.start(continuous: true)
         await waitUntil { !self.socket.sent.isEmpty }
@@ -61,11 +61,47 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertNil(transcription?["languages"])
         XCTAssertNil(transcription?["language"])
         XCTAssertNil(transcription?["prompt"])
+        XCTAssertNil(transcription?["keywords"])
         XCTAssertEqual(transcription?["delay"] as? String, "low")
         XCTAssertTrue(input?["turn_detection"] is NSNull)
         XCTAssertEqual((input?["format"] as? [String: Any])?["rate"] as? Int, 24_000)
         XCTAssertEqual(statuses.all, [.listening])
         await voice.abort()
+    }
+
+    func testLanguagesAndKeywordsGoWithTheSessionUntilTheServerRefusesThem() async throws {
+        let voice = makeVoice {
+            $0.languages = ["en", "zh"]
+            $0.keywords = { ["Notes", "a<b", "two\nlines", "", "微信"] }
+        }
+        try await voice.start(continuous: true)
+        await waitUntil { self.socket.sent.count == 1 }
+        XCTAssertEqual(try transcription(socket.sent[0])["languages"] as? [String], ["en", "zh"])
+        XCTAssertEqual(try transcription(socket.sent[0])["keywords"] as? [String], ["Notes", "微信"])
+        // Said before the service has accepted anything.
+        speak()
+        pause()
+        await waitUntil { self.statuses.all.last == .transcribing }
+        XCTAssertEqual(socket.sent.count, 1, "the sound waits")
+        socket.push(Server.error("invalid_value"))
+        await waitUntil { self.socket.sent.count == 2 }
+        XCTAssertEqual(try transcription(socket.sent[1]).keys.sorted(), ["model"])
+        XCTAssertFalse(socket.closed)
+
+        socket.push(Server.updated)
+        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
+        XCTAssertTrue(socket.sentTypes.dropFirst(2).dropLast().contains("input_audio_buffer.append"))
+        socket.push(Server.committed("i1"))
+        socket.push(Server.completed("i1", "Open Notes."))
+        await waitUntil { self.submits.count == 1 }
+        XCTAssertTrue(events.all.contains(.final("Open Notes.", accepted: true)))
+        await voice.abort()
+    }
+
+    private func transcription(_ raw: String) throws -> [String: Any] {
+        let update = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        let input = ((update?["session"] as? [String: Any])?["audio"] as? [String: Any])?["input"] as? [String: Any]
+        return try XCTUnwrap(input?["transcription"] as? [String: Any])
     }
 
     /// A pause inside a sentence, a partial that stands still, the commit: none of it is handed on before the final.

@@ -43,7 +43,7 @@ The four open-source agents all ran `gpt-6.1-terra`. Only Skydive was faster, an
 
 ## What it can do
 
-- **Talk or type.** Just speak: hands-free is on from the start. Or mute it and hold **Right Command** to talk. English, Chinese, Spanish or a mix.
+- **Talk or type.** Hold **Right Command**, speak, and let go. Or press it twice for hands-free. English, Chinese, Spanish or a mix.
 - **Work in the apps you already use.** It goes through the screen, the mouse and the keyboard, so an app needs no plug-in or integration.
 - **Read and answer.** Ask it to summarize a page: it scrolls through, takes notes, and shows the answer next to what it is about.
 - **Change course.** Say or type a correction while it works. Press **Esc** and it lets go at once.
@@ -52,7 +52,7 @@ The four open-source agents all ran `gpt-6.1-terra`. Only Skydive was faster, an
 
 1. [Download SkySteer](https://github.com/withalignai/skysteer/releases/latest), open the disk image and drag SkySteer to Applications.
 2. Open it. In the setup window, allow **Screen Recording**, **Accessibility** and **Input Monitoring**, then paste an OpenAI API key that has access to `gpt-6.1-terra` and choose **Check Model**.
-3. Choose **Start Now**, allow the microphone and say what you want, or choose the keyboard button and type it.
+3. Choose **Start Now**, then hold **Right Command**, say what you want and let go. The first time, macOS asks for the microphone: allow it and hold the key again. Or choose the keyboard button and type it.
 
 For a first try, put a blank TextEdit document in front and send `Type hello in the document.` [Setup and troubleshooting](docs/setup.md) covers the first task, voice and controls, permissions and known limits.
 

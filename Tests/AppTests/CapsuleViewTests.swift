@@ -25,7 +25,6 @@ import XCTest
         let backend = FakeBackend(grants: .execute)
         let model = await connectedModel(backend)
         await model.startExecute()
-        model.dismissNotice()
         let first = try draw(model, "1-ready")
         let typing = try draw(model, "2-typing", typing: "Click File in the menu bar.")
         try draw(model, "2b-typing-empty", typing: "")
@@ -39,7 +38,7 @@ import XCTest
         XCTAssertGreaterThan(typing.width, 300, "typing composer has comfortable room for text")
         model.endSession()
         let off = try draw(model, "5-off")
-        XCTAssertEqual(off.height, first.height, "idle pill stays a single row")
+        XCTAssertLessThan(off.height, first.height, "without a session there is no hint about talking")
         model.forgetKey()
         try draw(model, "6-off-needs-setup")
     }
@@ -49,7 +48,6 @@ import XCTest
         let backend = FakeBackend(grants: .executeAndTalk)
         let model = await connectedModel(backend)
         await model.startExecute()
-        XCTAssertTrue(model.talking, "Execute starts unmuted by default")
         model.submitTask("Export this report as a PDF.")
         let states: [(String, LabEvent)] = [
             ("running", LabEvent(.instruction, run: 1, note: "Export this report as a PDF.")),

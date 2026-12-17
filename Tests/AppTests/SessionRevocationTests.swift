@@ -25,6 +25,7 @@ import SkySteerCore
     func testForgetKeyEndsTheSessionAndTheMicrophone() async {
         let backend = FakeBackend(grants: all)
         let model = await executing(backend)
+        await model.toggleTalk()
         XCTAssertTrue(model.talking)
         model.forgetKey()
         // Synchronous: nothing can slip in before the next turn of the main queue.
@@ -92,7 +93,7 @@ import SkySteerCore
         let backend = FakeBackend(grants: all)
         let model = await executing(backend)
         XCTAssertEqual(backend.liveRequests.map(\.config.executeSpeed), [.standard])
-        XCTAssertTrue(model.talking)
+        await model.toggleTalk()
         model.submitTask("Open Notes.")
         let callbacks = backend.callbacks[0]
         let checks = backend.visionCalls, primed = backend.primedModels.count

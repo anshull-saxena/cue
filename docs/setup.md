@@ -10,7 +10,7 @@ You need your own OpenAI API key with billing and access to an image-capable mod
 
 1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording**, **Accessibility** and **Input Monitoring**, before pasting your key. macOS may ask to quit and reopen SkySteer, which clears a pasted key that has not been checked yet.
 2. Paste your key, choose **Check Model**, and wait for **Connected**.
-3. Read the lines above **Start Now** and choose **Start Now**. The floating capsule then shows a keyboard, a microphone and an ✕ button, and hands-free turns on. The first time, macOS asks for microphone access. Without it the session still starts and you can type. Move the mouse or press a key once, so SkySteer knows it can notice you.
+3. Read the lines above **Start Now** and choose **Start Now**. The floating capsule then shows a keyboard, a microphone and an ✕ button, and says how to talk. The microphone stays closed until you do. Move the mouse or press a key once, so SkySteer knows it can notice you.
 4. Bring a blank TextEdit document to the front on your main display and choose the keyboard button, **Type a task**, on the capsule.
 5. Enter `Type hello in the document.` and press **Send**.
 
@@ -24,11 +24,11 @@ The three commands are in the [README](../README.md#build-from-source). Building
 
 ## Voice and controls
 
-**To speak a task**, just say it. Every session starts with **hands-free** on: the microphone stays open and a short pause ends a sentence. The first time, allow microphone access. To mute it, choose the microphone button in the capsule, press **Right Command** twice, or choose **Stop Talking** in the menu bar. The same button or double press, or **Talk** in the menu bar, turns it on again. Muting lasts for that session.
+**To speak a task**, hold **Right Command**, speak, and let go. The microphone is open only while you hold the key, and letting go ends the sentence. The first time, macOS asks for microphone access: allow it, then hold the key again. A tap does nothing, and Right Command still works in shortcuts, which drop what you were saying.
 
-While hands-free is off, you can hold **Right Command**, speak, and let go. Letting go ends the sentence. A tap does nothing, and Right Command still works in shortcuts, which drop what you were saying. While hands-free is on, the microphone already hears you, so holding the key does nothing more.
+For **hands-free**, press Right Command twice, or choose the microphone button in the capsule or **Talk** in the menu bar. The microphone then stays open and a short pause ends a sentence, so holding the key does nothing more. The same button or double press, or **Stop Talking** in the menu bar, turns it off. Every session starts with hands-free off.
 
-The capsule shows **Listening** while you speak and **Transcribing** while your words are turned into text. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete. When no words were heard, the task goes on by itself from a new picture.
+The capsule shows **Listening** while you speak and **Transcribing** while your words are turned into text. Speech is streamed to OpenAI Realtime transcription, which detects the language, so you can speak or type in English, Chinese, Spanish or a mix. The languages and keyboards set up on your Mac and the names of open apps go with it as hints, so app names are easier to get right. The interface is in English. A running task stops its input as soon as you start speaking. SkySteer plans and acts only once your sentence is complete. When no words were heard, the task goes on by itself from a new picture.
 
 If another app already uses Right Command, choose **Change** next to **Talk Key** in **Settings…** and press the key you want: the right Command, Option, Control or Shift, or the left Option or Control. It works at once and is remembered.
 
@@ -38,10 +38,10 @@ The task, the microphone and the session end separately:
 | --- | --- |
 | Take over | Press **Esc**. Input stops at once and the task pauses with what it has done. Clicking, dragging, scrolling, typing in another app and moving the mouse do not pause it. **Esc** also drops a sentence you are still saying. |
 | Go on after taking over | **Continue**. SkySteer looks at the screen as it is now and does not repeat what it already sent. |
-| Add to or correct a task | The keyboard button, now **Add to task**, pauses it while you type. Or say it. |
+| Add to or correct a task | The keyboard button, now **Add to task**, pauses it while you type. Or hold **Right Command** and say it. |
 | Stop a task by button | **Stop** in the menu bar. The task is over, the microphone and session stay. |
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
-| Turn hands-free off | The microphone button, Right Command twice or **Stop Talking** in the menu bar. It stays off until you turn it on or start a new session. |
+| Turn hands-free off | The microphone button, Right Command twice or **Stop Talking** in the menu bar. It stays off until you turn it on again. |
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, set [**Execute speed**](setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
@@ -51,13 +51,13 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 
 ## Known limits
 
-- **Hands-free hears everyone.** With hands-free on, speech that is not meant for SkySteer, such as music with lyrics, a video or someone else talking, can be taken as an instruction. Mute it and hold the talk key instead when there are other voices around.
+- **Hands-free hears everyone.** With hands-free on, speech that is not meant for SkySteer, such as music with lyrics, a video or someone else talking, can be taken as an instruction. Turn it off and hold the talk key instead when there are other voices around.
 - **A keychain prompt after each rebuild.** A build signed without an Apple team identity, as with `CODESIGN_IDENTITY=-`, counts as a new app to the keychain. Once you have saved a key, macOS asks for your login keychain password at the first launch after a rebuild, and SkySteer shows no window until you answer. **Always Allow** stops the prompt for that build.
 - **Voice needs a second model.** Speech uses `gpt-live-transcribe`, which **Check Model** does not test. Your OpenAI key needs access to it as well as to the task model. Typed tasks work without it.
 
 ## Everyday controls
 
-- **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. During a session, reopening SkySteer jumps straight to the task field when no task is running and hands-free is off, so mute the microphone first.
+- **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen SkySteer from Finder or Spotlight. During a session, reopening SkySteer jumps straight to the task field when no task is running and hands-free is off.
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Now** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and controls](#voice-and-controls) for what each control ends and what it keeps.

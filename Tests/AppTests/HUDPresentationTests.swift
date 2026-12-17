@@ -10,6 +10,7 @@ final class HUDPresentationTests: XCTestCase {
         talking: Bool = false,
         holding: Bool = false,
         talkPending: Bool = false,
+        microphoneRefused: Bool = false,
         voiceActivity: AppModel.VoiceActivity = .idle,
         isRecording: Bool = false,
         notice: String? = nil,
@@ -28,6 +29,7 @@ final class HUDPresentationTests: XCTestCase {
             talking: talking,
             holding: holding,
             talkPending: talkPending,
+            microphoneRefused: microphoneRefused,
             voiceActivity: voiceActivity,
             isRecording: isRecording,
             notice: notice,
@@ -86,9 +88,18 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertNil(answeredOpen.bubble)
     }
 
-    func testIdleBubbleHidesUnlessNoticeTalkHintOrHover() {
+    func testIdleBubbleSaysHowToTalkUnlessSomethingElseMatters() {
         let idle = makePresentation()
-        XCTAssertNil(idle.bubble)
+        XCTAssertEqual(idle.bubble, .hint("Hold Right Command to talk"))
+        XCTAssertEqual(makePresentation(talkKeyName: "Left Option").bubble, .hint("Hold Left Option to talk"))
+        XCTAssertNil(makePresentation(talkPending: true).bubble, "macOS is asking about the microphone")
+        XCTAssertNil(makePresentation(microphoneRefused: true).bubble, "holding the key would do nothing")
+        var done = HUDState()
+        done.apply(LabEvent(.finished, run: 1, note: "Saved"))
+        XCTAssertEqual(makePresentation(hud: done, doneDismissed: true).bubble, .hint("Hold Right Command to talk"))
+        XCTAssertNil(makePresentation(hud: done, microphoneRefused: true, doneDismissed: true).bubble)
+        XCTAssertNil(makePresentation(typing: true).bubble)
+        XCTAssertNil(makePresentation(mode: .idle).bubble)
         XCTAssertEqual(idle.activity, .voiceBars(listening: false, holding: false))
 
         let off = makePresentation(mode: .idle)
@@ -101,10 +112,10 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertEqual(withTalkHint.bubble, .status(label: "No words heard", detail: "No words heard. Try again.", tone: .warning, action: nil))
 
         let hovered = makePresentation(hovered: .microphone)
-        XCTAssertEqual(hovered.bubble, .hint("Unmute microphone"))
+        XCTAssertEqual(hovered.bubble, .hint("Turn on hands-free"))
 
         let hoveredWhileTalking = makePresentation(talking: true, hovered: .microphone)
-        XCTAssertEqual(hoveredWhileTalking.bubble, .hint("Mute microphone"))
+        XCTAssertEqual(hoveredWhileTalking.bubble, .hint("Turn off hands-free"))
 
         let typing = makePresentation(notice: "Microphone access is off.", typing: true, hovered: .type)
         XCTAssertNil(typing.bubble, "composer replaces the status bubble while typing")
@@ -147,9 +158,10 @@ final class HUDPresentationTests: XCTestCase {
         let backend = FakeBackend(grants: .executeAndTalk)
         let model = await connectedModel(backend)
         await model.startExecute()
-        XCTAssertTrue(model.talking, "Execute starts unmuted by default")
+        model.receiveAudioLevel(0.25, generation: model.generation)
+        XCTAssertEqual(model.audioLevel, 0, "the microphone is closed at the start")
 
-        // Active while unmuted right after start.
+        await model.toggleTalk()
         model.receiveAudioLevel(0.25, generation: model.generation)
         XCTAssertEqual(model.audioLevel, 0.25, accuracy: 0.0001)
 
@@ -159,7 +171,7 @@ final class HUDPresentationTests: XCTestCase {
         model.receiveAudioLevel(0.1, generation: model.generation - 1)
         XCTAssertEqual(model.audioLevel, 1.0, accuracy: 0.0001)
 
-        // Muting resets audioLevel to 0 and ignores further audio levels.
+        // Turning hands-free off resets audioLevel to 0 and ignores further audio levels.
         await model.toggleTalk()
         XCTAssertEqual(model.audioLevel, 0)
         model.receiveAudioLevel(0.25, generation: model.generation)
@@ -173,13 +185,14 @@ final class HUDPresentationTests: XCTestCase {
             let shown = makePresentation(hud: hud)
             XCTAssertEqual(shown.bubble, .status(label: "Done", detail: nil, tone: .success, action: nil))
             let dismissed = makePresentation(hud: hud, doneDismissed: true)
-            XCTAssertNil(dismissed.bubble)
+            XCTAssertEqual(dismissed.bubble, .hint("Hold Right Command to talk"))
+            XCTAssertEqual(makePresentation(hud: hud, talking: true, doneDismissed: true).bubble, nil)
         }
 
         var detailed = HUDState()
         detailed.apply(LabEvent(.finished, run: 2, note: "Saved Report.pdf."))
         XCTAssertEqual(makePresentation(hud: detailed).bubble, .status(label: "Done", detail: "Saved Report.pdf.", tone: .success, action: nil))
-        XCTAssertNil(makePresentation(hud: detailed, doneDismissed: true).bubble)
+        XCTAssertEqual(makePresentation(hud: detailed, doneDismissed: true).bubble, .hint("Hold Right Command to talk"))
     }
 
     @MainActor
@@ -257,6 +270,7 @@ final class HUDPresentationTests: XCTestCase {
         let model = await connectedModel(backend)
         await model.startExecute()
         let run = try XCTUnwrap(backend.runs.last)
+        await model.toggleTalk()
         let status = try XCTUnwrap(run.statuses.last)
         let key = try XCTUnwrap(backend.callbacks.last).onTalkKey
 
@@ -280,7 +294,7 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertEqual(model.voiceActivity, .idle)
         XCTAssertEqual(model.hud.phase, .unverified)
 
-        // Muting mid-speech clears voiceActivity.
+        // Turning hands-free off mid-speech clears voiceActivity.
         status(.speaking)
         await drainMain()
         XCTAssertEqual(model.voiceActivity, .speaking)

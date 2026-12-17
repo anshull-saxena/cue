@@ -64,6 +64,7 @@ struct HUDPresentation: Equatable {
         talking: Bool,
         holding: Bool,
         talkPending: Bool,
+        microphoneRefused: Bool,
         voiceActivity: AppModel.VoiceActivity = .idle,
         isRecording: Bool,
         notice: String?,
@@ -122,6 +123,7 @@ struct HUDPresentation: Equatable {
                 talking: talking,
                 holding: holding,
                 talkPending: talkPending,
+                microphoneRefused: microphoneRefused,
                 activeVoice: activeVoice,
                 notice: notice,
                 talkHint: talkHint,
@@ -156,9 +158,9 @@ struct HUDPresentation: Equatable {
         switch control {
         case .microphone:
             if holding { return "Listening while holding \(talkKeyName)" }
-            if talking { return "Mute microphone" }
+            if talking { return "Turn off hands-free" }
             if talkPending { return "Cancel microphone request" }
-            return "Unmute microphone"
+            return "Turn on hands-free"
         case .type:
             if hud.phase == .asking { return "Answer question" }
             if hud.isActive || hud.phase == .paused { return "Add to task" }
@@ -175,6 +177,7 @@ struct HUDPresentation: Equatable {
         talking: Bool,
         holding: Bool,
         talkPending: Bool,
+        microphoneRefused: Bool,
         activeVoice: AppModel.VoiceActivity,
         notice: String?,
         talkHint: String?,
@@ -187,6 +190,10 @@ struct HUDPresentation: Equatable {
         if starting {
             return .status(label: "Starting", detail: "Connecting Execute session…", tone: .accent, action: nil)
         }
+
+        // The microphone is closed and nothing runs, so the capsule says how to speak, unless macOS would not allow it.
+        let canHold = isLive && !talking && !holding && !talkPending && !microphoneRefused
+        let howToTalk: HUDBubbleContent? = canHold ? .hint("Hold \(talkKeyName) to talk") : nil
 
         let extraNotice = notice.flatMap { value in
             value == hud.detail ? nil : value
@@ -276,7 +283,7 @@ struct HUDPresentation: Equatable {
                 if let talkHint {
                     return .status(label: "No words heard", detail: talkHint, tone: .warning, action: nil)
                 }
-                return nil
+                return howToTalk
             }
             let doneDetail = hud.detail.flatMap { value -> String? in
                 let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -315,7 +322,7 @@ struct HUDPresentation: Equatable {
             if talking || holding {
                 return .status(label: "Listening", detail: holding ? "Holding \(talkKeyName)…" : nil, tone: holding ? .warning : .accent, action: nil)
             }
-            return nil
+            return howToTalk
         }
     }
 }
