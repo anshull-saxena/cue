@@ -41,7 +41,7 @@ The task, the microphone and the session end separately:
 | Add to or correct a task | The keyboard button, now **Add to task**, pauses it while you type. Or hold **Right Command** and say it. |
 | Stop a task by button | **Stop** in the menu bar. The task is over, the microphone and session stay. |
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
-| Turn hands-free off | The microphone button, Right Command twice or **Stop Talking** in the menu bar. The microphone closes at once; a sentence you were saying is still carried out. It stays off until you turn it on again. |
+| Turn hands-free off | The microphone button, Right Command twice or **Stop Talking** in the menu bar. The microphone closes at once; a sentence you were saying is still carried out, except words begun in about the last half second, which OpenAI has not yet recognized as speech. It stays off until you turn it on again. |
 | Turn Execute off | **End Session**. |
 | Try faster replies | In **Settings…**, set [**Execute speed**](setup.md#execute-speed) to **Quick**. It skips reasoning and may make more mistakes. |
 
