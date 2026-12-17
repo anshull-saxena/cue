@@ -14,7 +14,7 @@ Once you have a private channel, share reproduction steps, the commit SHA, your 
 
 ## Release Status
 
-Open VoiceCursor is pre-release and built from source on `main`. No release binaries or notarized downloads are published yet.
+Open VoiceCursor is pre-release. Each [GitHub Release](https://github.com/withalignai/open-voicecursor/releases) has a disk image signed with a Developer ID and notarized by Apple, with its SHA-256 in the release notes. You can also build from source on `main`.
 
 ## Threat Model and Known Limits
 
