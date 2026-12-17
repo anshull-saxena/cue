@@ -215,7 +215,7 @@ extension VikiCloudView {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Open VoiceCursor"
+        image.accessibilityDescription = "Open Voice Cursor"
         return image
     }
 }
