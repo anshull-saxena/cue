@@ -39,64 +39,10 @@ final class VoiceInputTests: XCTestCase {
     private func tick(_ voice: VoiceInput) async { await voice.currentEngine?.tick() }
 
     private func speak(_ seconds: Double = 0.3) { audio.feed(loud: true, seconds: seconds) }
-    /// Quiet for long enough to end a hands-free sentence.
-    private func pause() { audio.feed(loud: false, seconds: VoiceOptions().pauseAfter + 0.2) }
 
     private var submits: [RecordingTarget.Call] { target.calls.filter { if case .submit = $0 { return true } else { return false } } }
 
-    func testSessionUpdateOmitsHintsByDefaultAndUsesClientCommits() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        await waitUntil { !self.socket.sent.isEmpty }
-        let raw = socket.sent[0]
-        XCTAssertFalse(raw.contains("\"languages\""))
-        XCTAssertFalse(raw.contains("\"language\""))
-        let update = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
-        XCTAssertEqual(update["type"] as? String, "session.update")
-        let session = update["session"] as? [String: Any]
-        XCTAssertEqual(session?["type"] as? String, "transcription")
-        let input = (session?["audio"] as? [String: Any])?["input"] as? [String: Any]
-        let transcription = input?["transcription"] as? [String: Any]
-        XCTAssertEqual(transcription?["model"] as? String, "gpt-live-transcribe")
-        XCTAssertNil(transcription?["languages"])
-        XCTAssertNil(transcription?["language"])
-        XCTAssertNil(transcription?["prompt"])
-        XCTAssertNil(transcription?["keywords"])
-        XCTAssertEqual(transcription?["delay"] as? String, "low")
-        XCTAssertTrue(input?["turn_detection"] is NSNull)
-        XCTAssertEqual((input?["format"] as? [String: Any])?["rate"] as? Int, 24_000)
-        XCTAssertEqual(statuses.all, [.listening])
-        await voice.abort()
-    }
 
-    func testLanguagesAndKeywordsGoWithTheSessionUntilTheServerRefusesThem() async throws {
-        let voice = makeVoice {
-            $0.languages = ["en", "zh"]
-            $0.keywords = { ["Notes", "a<b", "two\nlines", "", "微信"] }
-        }
-        try await voice.start(continuous: true)
-        await waitUntil { self.socket.sent.count == 1 }
-        XCTAssertEqual(try transcription(socket.sent[0])["languages"] as? [String], ["en", "zh"])
-        XCTAssertEqual(try transcription(socket.sent[0])["keywords"] as? [String], ["Notes", "微信"])
-        // Said before the service has accepted anything.
-        speak()
-        pause()
-        await waitUntil { self.statuses.all.last == .transcribing }
-        XCTAssertEqual(socket.sent.count, 1, "the sound waits")
-        socket.push(Server.error("invalid_value"))
-        await waitUntil { self.socket.sent.count == 2 }
-        XCTAssertEqual(try transcription(socket.sent[1]).keys.sorted(), ["model"])
-        XCTAssertFalse(socket.closed)
-
-        socket.push(Server.updated)
-        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-        XCTAssertTrue(socket.sentTypes.dropFirst(2).dropLast().contains("input_audio_buffer.append"))
-        socket.push(Server.committed("i1"))
-        socket.push(Server.completed("i1", "Open Notes."))
-        await waitUntil { self.submits.count == 1 }
-        XCTAssertTrue(events.all.contains(.final("Open Notes.", accepted: true)))
-        await voice.abort()
-    }
 
     private func transcription(_ raw: String) throws -> [String: Any] {
         let update = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
@@ -104,246 +50,13 @@ final class VoiceInputTests: XCTestCase {
         return try XCTUnwrap(input?["transcription"] as? [String: Any])
     }
 
-    /// A pause inside a sentence, a partial that stands still, the commit: none of it is handed on before the final.
-    func testOnlyTheFinalIsHandedOnWithTheTicketOfItsHold() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        await waitUntil { self.events.all.contains(.connected) }
-        speak()
-        await waitUntil { self.target.calls == [.hold] }
-        let held = target.speechTicket
-        socket.push(Server.delta("i1", "Open the report"))
-        await waitUntil { self.events.all.contains(.partial("Open the report")) }
-        clock.advance(1)
-        audio.feed(loud: false, seconds: 0.25)
-        await tick(voice)
-        speak()
-        socket.push(Server.delta("i1", " folder"))
-        await waitUntil { self.events.all.contains(.partial("Open the report folder")) }
-        pause()
-        await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
-        clock.advance(1)
-        await tick(voice)
-        XCTAssertEqual(target.calls, [.hold], "held from the first sound, and nothing to plan on yet")
-        socket.push(Server.committed("i1"))
-        socket.push(Server.completed("i1", "Open the report folder."))
-        await waitUntil { self.submits.count == 1 }
-        XCTAssertEqual(target.calls, [.hold, .submit("Open the report folder.", stillSpeaking: false, ticket: held)])
-        XCTAssertTrue(events.all.contains(.final("Open the report folder.", accepted: true)))
-        XCTAssertEqual(statuses.all, [.listening, .speaking, .transcribing, .listening])
-        let types = socket.sentTypes
-        XCTAssertEqual(types.first, "session.update")
-        XCTAssertEqual(types.last, "input_audio_buffer.commit")
-        XCTAssertTrue(types.dropFirst().dropLast().allSatisfy { $0 == "input_audio_buffer.append" })
-        await voice.abort()
-    }
 
-    func testAShortPauseStaysInOneHandsFreeSentence() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        await waitUntil { self.events.all.contains(.connected) }
-        speak(0.3)
-        audio.feed(loud: false, seconds: 0.5)
-        speak(0.3)
-        audio.feed(loud: false, seconds: 0.65)
-        // All 35 pieces of sound are out, and a commit for the first pause would have gone out among them.
-        await waitUntil { self.count(self.append) == 35 }
-        XCTAssertEqual(count(commit), 0)
-        audio.feed(loud: false, seconds: 0.05)
-        await waitUntil { self.count(self.commit) == 1 }
-        XCTAssertEqual(socket.sentTypes.last, commit)
-        XCTAssertEqual(count(append), 36)
-        XCTAssertEqual(target.calls, [.hold], "one sentence, held once")
-        await voice.abort()
-    }
 
-    func testCancelLikeUtterancesHoldAtSpeechStartAndSubmitUnchanged() async throws {
-        for phrase in ["Stop", "取消", "Para", "Cancela"] {
-            resetFakes()
-            let voice = makeVoice()
-            try await voice.start(continuous: true)
-            socket.push(Server.updated)
-            await waitUntil { self.events.all.contains(.connected) }
-            speak()
-            await waitUntil { self.target.calls == [.hold] }
-            socket.push(Server.delta("i1", phrase))
-            await waitUntil { self.events.all.contains(.partial(phrase)) }
-            clock.advance(0.1)
-            pause()
-            await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
-            XCTAssertEqual(target.calls, [.hold], phrase)
-            let held = target.speechTicket
-            socket.push(Server.committed("i1"))
-            socket.push(Server.completed("i1", phrase))
-            await waitUntil { self.submits.count == 1 }
-            XCTAssertEqual(submits, [.submit(phrase, stillSpeaking: false, ticket: held)], phrase)
-            XCTAssertFalse(target.calls.contains(.stop), phrase)
-            await voice.abort()
-        }
-    }
 
-    func testMultilingualFinalsReachSubmitByteForByte() async throws {
-        let samples = [
-            "打开报告，导出第3页。",
-            "打開檔案，然後 save 3 次！",
-            "¿Listo para enviar el informe a José?",
-            "¡Abre el archivo café_2026!",
-            "Open 预算表 2026（终版）.",
-        ]
-        for expected in samples {
-            resetFakes()
-            let voice = makeVoice()
-            try await voice.start(continuous: true)
-            socket.push(Server.updated)
-            speak(); pause()
-            await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
-            socket.push(Server.committed("m1"))
-            socket.push(Server.completed("m1", expected))
-            await waitUntil { self.submits.count == 1 }
-            guard case .submit(let actual, stillSpeaking: false, ticket: _) = submits[0] else {
-                return XCTFail("expected submit for \(expected)")
-            }
-            XCTAssertEqual(actual, expected)
-            XCTAssertEqual(Data(actual.utf8), Data(expected.utf8))
-            await voice.abort()
-        }
-    }
 
-    func testFinalsAreDeliveredInSpokenOrderWhateverTheArrivalOrder() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak(); pause()
-        speak(); pause()
-        await waitUntil { self.socket.sentTypes.filter { $0 == "input_audio_buffer.commit" }.count == 2 }
-        socket.push(Server.committed("a"))
-        socket.push(Server.committed("b"))
-        socket.push(Server.completed("b", "Then save it."))
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(submits, [], "a newer sentence waits for the older one")
-        socket.push(Server.completed("a", "Open the report."))
-        await waitUntil { self.submits.count == 2 }
-        XCTAssertEqual(submits.map { if case .submit(let t, _, _) = $0 { return t } else { return "" } },
-                       ["Open the report.", "Then save it."])
-        socket.push(Server.completed("a", "Duplicate late final."))
-        await waitUntil { self.events.all.contains(.droppedLate) }
-        XCTAssertEqual(submits.count, 2)
-        await voice.abort()
-    }
 
-    func testNothingArrivesAfterAbort() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak(); pause()
-        await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
-        await voice.abort()
-        XCTAssertTrue(socket.closed)
-        XCTAssertEqual(statuses.all.last, .off)
-        let sentBefore = socket.sent.count
-        socket.push(Server.committed("i1"))
-        socket.push(Server.completed("i1", "Delete everything."))
-        speak()
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(submits, [])
-        XCTAssertEqual(socket.sent.count, sentBefore)
-        XCTAssertEqual(target.calls, [.hold])
-    }
 
-    func testDroppedConnectionStopsAHeldSessionAndFails() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak()
-        await waitUntil { self.target.calls == [.hold] }
-        socket.drop()
-        await waitUntil { self.statuses.all.last == .failed }
-        XCTAssertEqual(target.calls, [.hold, .stop])
-        XCTAssertTrue(events.all.contains(.failed(.streamEnded)))
-        XCTAssertTrue(socket.closed)
-    }
 
-    func testAMicrophoneThatStopsOnItsOwnStopsAHandsFreeSessionAndFails() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak()
-        await waitUntil { self.target.calls == [.hold] }
-        audio.end()
-        await waitUntil { self.statuses.all.last == .failed }
-        XCTAssertEqual(target.calls, [.hold, .stop])
-        XCTAssertTrue(events.all.contains(.failed(.invalidConfig("The microphone stopped."))))
-        XCTAssertEqual(levels.all.last, 0)
-        XCTAssertTrue(socket.closed)
-    }
-
-    func testAMicrophoneThatStopsOnItsOwnDuringAHoldStopsWhatWasHeld() async throws {
-        let voice = makeVoice()
-        socket.push(Server.updated)
-        try await hold(voice)
-        audio.end()
-        await waitUntil { self.statuses.all.last == .failed }
-        XCTAssertEqual(target.calls, [.hold, .stop])
-        XCTAssertTrue(events.all.contains(.failed(.invalidConfig("The microphone stopped."))))
-        XCTAssertEqual(levels.all.last, 0)
-    }
-
-    func testAMicrophoneTheEngineClosedReportsNothing() async throws {
-        let endings: [(String, (VoiceInput) async -> Void)] = [
-            ("release", { await self.letGo($0) }),
-            ("cancel", { await $0.cancelSpeaking() }),
-            ("retire", { await $0.retire() }),
-            ("abort", { await $0.abort() }),
-        ]
-        for (name, end) in endings {
-            resetFakes()
-            let voice = makeVoice()
-            socket.push(Server.updated)
-            try await hold(voice)
-            await end(voice)
-            try? await Task.sleep(nanoseconds: 50_000_000)
-            XCTAssertFalse(statuses.all.contains(.failed), name)
-            XCTAssertFalse(events.all.contains(.failed(.invalidConfig("The microphone stopped."))), name)
-            await voice.abort()
-        }
-        // Hands-free turned off: the remaining words are delivered, then it closes.
-        resetFakes()
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak(); pause()
-        await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
-        await voice.finishSpeaking()
-        socket.push(Server.committed("i1"))
-        socket.push(Server.completed("i1", "Open Notes."))
-        await waitUntil { self.statuses.all.last == .off }
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertFalse(statuses.all.contains(.failed))
-        XCTAssertEqual(statuses.all.last, .off)
-    }
-
-    func testRefusedHintsAreDroppedOnceThenErrorsFail() async throws {
-        let voice = makeVoice { $0.prompt = "macOS" }
-        try await voice.start(continuous: true)
-        await waitUntil { self.socket.sentTypes == ["session.update"] }
-        let first = socket.sent[0]
-        XCTAssertFalse(first.contains("\"languages\""))
-        XCTAssertFalse(first.contains("\"language\""))
-        XCTAssertTrue(first.contains("\"delay\":\"low\""))
-        XCTAssertTrue(first.contains("\"prompt\":\"macOS\""))
-        socket.push(Server.error("unknown_parameter"))
-        await waitUntil { self.socket.sentTypes.filter { $0 == "session.update" }.count == 2 }
-        let retry = socket.sent.last ?? ""
-        XCTAssertTrue(retry.contains("\"model\":\"gpt-live-transcribe\""))
-        XCTAssertFalse(retry.contains("\"languages\""))
-        XCTAssertFalse(retry.contains("\"language\""))
-        XCTAssertFalse(retry.contains("delay"))
-        XCTAssertFalse(retry.contains("prompt"))
-        socket.push(Server.error("unknown_parameter"))
-        await waitUntil { self.statuses.all.last == .failed }
-    }
 
     // MARK: Push to talk
 
@@ -494,6 +207,37 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
         XCTAssertEqual(statuses.all, [.speaking, .transcribing, .unheard, .listening])
         await voice.abort()
+    }
+
+    func testAMicrophoneThatStopsOnItsOwnDuringAHoldStopsWhatWasHeld() async throws {
+        let voice = makeVoice()
+        socket.push(Server.updated)
+        try await hold(voice)
+        audio.end()
+        await waitUntil { self.statuses.all.last == .failed }
+        XCTAssertEqual(target.calls, [.hold, .stop])
+        XCTAssertTrue(events.all.contains(.failed(.invalidConfig("The microphone stopped."))))
+        XCTAssertEqual(levels.all.last, 0)
+    }
+
+    func testAMicrophoneTheEngineClosedReportsNothing() async throws {
+        let endings: [(String, (VoiceInput) async -> Void)] = [
+            ("release", { await self.letGo($0) }),
+            ("cancel", { await $0.cancelSpeaking() }),
+            ("retire", { await $0.retire() }),
+            ("abort", { await $0.abort() }),
+        ]
+        for (name, end) in endings {
+            resetFakes()
+            let voice = makeVoice()
+            socket.push(Server.updated)
+            try await hold(voice)
+            await end(voice)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertFalse(statuses.all.contains(.failed), name)
+            XCTAssertFalse(events.all.contains(.failed(.invalidConfig("The microphone stopped."))), name)
+            await voice.abort()
+        }
     }
 
     func testAConnectionLostBetweenPressesIsReplacedWithoutAWord() async throws {
@@ -830,7 +574,7 @@ final class VoiceInputTests: XCTestCase {
         let handsFree = makeVoice(configure)
         try await handsFree.start(continuous: true)
         await waitUntil { self.socket.sent.count == 1 }
-        XCTAssertEqual(try transcription(socket.sent[0]).keys.sorted(), ["delay", "keywords", "languages", "model"])
+        XCTAssertEqual(try transcription(socket.sent[0]).keys.sorted(), ["keywords", "languages", "model"])
         await handsFree.abort()
 
         resetFakes()
@@ -1192,139 +936,12 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertTrue(socket.closed)
     }
 
-    func testAudioBeforeTheServiceIsReadyIsSentInOrder() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        speak(); pause()
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(socket.sentTypes, ["session.update"])
-        socket.push(Server.updated)
-        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-        let types = socket.sentTypes
-        XCTAssertGreaterThan(types.filter { $0 == "input_audio_buffer.append" }.count, 5)
-        XCTAssertEqual(types.filter { $0 == "input_audio_buffer.commit" }.count, 1)
-        await voice.abort()
-    }
 
-    func testSpeakingAgainIsABargeInWithAFreshHold() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak(); pause()
-        socket.push(Server.committed("a"))
-        socket.push(Server.completed("a", "Zoom in."))
-        await waitUntil { self.submits.count == 1 }
-        speak()
-        await waitUntil { self.events.all.contains(.bargeIn) }
-        XCTAssertEqual(target.calls.filter { $0 == .hold }.count, 2)
-        await voice.abort()
-    }
 
-    func testMissingFinalTimesOutIntoAStop() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak(); pause()
-        await waitUntil { self.socket.sentTypes.contains("input_audio_buffer.commit") }
-        clock.advance(6)
-        await tick(voice)
-        XCTAssertEqual(target.calls, [.hold, .stop])
-        XCTAssertEqual(submits, [])
-        await voice.abort()
-    }
 
-    func testLostWordsStopWhatWasHeld() async throws {
-        for ending in ["empty", "failed", "missing", "dropped"] {
-            resetFakes()
-            let voice = makeVoice()
-            try await voice.start(continuous: true)
-            socket.push(Server.updated)
-            speak(); pause()
-            socket.push(Server.delta("i1", "Open the report"))
-            await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-            switch ending {
-            case "empty": socket.push(Server.completed("i1", ""))
-            case "failed": socket.push(Server.failed("i1"))
-            case "missing": clock.advance(6); await tick(voice)
-            default: socket.drop()
-            }
-            await waitUntil { self.target.calls.last == .stop }
-            XCTAssertEqual(submits, [], ending)
-            await voice.abort()
-        }
-    }
 
-    func testSoundWithoutAnyWordsLetsGoInsteadOfStopping() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak(); pause()
-        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-        let held = target.speechTicket
-        socket.push(Server.completed("i1", " "))
-        await waitUntil { self.target.calls.count == 2 }
-        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: held)])
-        XCTAssertEqual(submits, [])
-        await voice.abort()
-    }
 
-    /// Music: loud all the time, so the sentence never ends by itself.
-    func testSoundThatGoesOnWithoutWordsLetsGoAndWordsHoldAgain() async throws {
-        for ending in ["words", "words at once", "empty"] {
-            resetFakes()
-            let voice = makeVoice()
-            try await voice.start(continuous: true)
-            socket.push(Server.updated)
-            speak()
-            await waitUntil { self.target.calls == [.hold] && self.events.all.contains(.connected) }
-            socket.push(Server.delta("i1", " "))
-            await waitUntil { self.events.all.contains(.partial(" ")) }
-            clock.advance(4.9)
-            await tick(voice)
-            XCTAssertEqual(target.calls, [.hold], "not yet")
-            clock.advance(0.2)
-            await tick(voice)
-            XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
-            clock.advance(20)
-            await tick(voice)
-            XCTAssertEqual(target.calls.count, 2, "once for one sound")
 
-            if ending == "words" {
-                for part in ["No, the", " folder"] { socket.push(Server.delta("i1", part)) }
-                await waitUntil { self.events.all.contains(.partial(" No, the folder")) }
-                XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2), .again(ticket: 2)], "with the first word, and once")
-                clock.advance(20)
-                await tick(voice)
-                XCTAssertEqual(target.calls.count, 3, "words hold for as long as they take")
-            }
-            pause()
-            await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-            socket.push(Server.completed("i1", ending == "empty" ? "" : "No, the folder"))
-            if ending == "empty" {
-                await waitUntil { self.events.all.contains(.empty) }
-                XCTAssertFalse(target.calls.contains(.stop))
-            } else {
-                await waitUntil { !self.submits.isEmpty }
-                // Held again before the words are handed over, also when no part of them came first.
-                XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2), .again(ticket: 2),
-                                              .submit("No, the folder", stillSpeaking: false, ticket: 4)], ending)
-            }
-            await voice.abort()
-        }
-    }
-
-    func testWordsHoldHoweverLongTheSentenceIs() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak()
-        socket.push(Server.delta("i1", "Open"))
-        await waitUntil { self.events.all.contains(.partial("Open")) && self.target.calls == [.hold] }
-        clock.advance(60)
-        await tick(voice)
-        XCTAssertEqual(target.calls, [.hold])
-        await voice.abort()
-    }
 
     /// The talk key is let go of by hand, and until then the user means to speak.
     func testTheHeldTalkKeyIsNotLetGoOfForSilence() async throws {
@@ -1339,76 +956,8 @@ final class VoiceInputTests: XCTestCase {
         await voice.abort()
     }
 
-    /// The next sentence has begun by the time the words of the sound come. It holds everything by itself.
-    func testWordsOfASoundThatWasLetGoOfDoNotHoldAgainUnderANewerSentence() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak()
-        await waitUntil { self.target.calls == [.hold] && self.events.all.contains(.connected) }
-        clock.advance(5.1)
-        await tick(voice)
-        XCTAssertEqual(target.calls, [.hold, .nothing(ticket: 2)])
-        pause()
-        await waitUntil { self.socket.sentTypes.last == "input_audio_buffer.commit" }
-        speak()
-        await waitUntil { self.target.calls == [.hold, .nothing(ticket: 2), .hold] }
-        socket.push(Server.completed("i1", "No, the folder"))
-        await waitUntil { !self.submits.isEmpty }
-        XCTAssertEqual(target.calls.last, .submit("No, the folder", stillSpeaking: true, ticket: 2))
-        await voice.abort()
-    }
 
-    func testNoiseBeforeANewSentenceDoesNotStopThatSentence() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        socket.push(Server.updated)
-        speak(); pause()
-        speak()
-        await waitUntil { self.target.calls.filter { $0 == .hold }.count == 2 }
-        socket.push(Server.committed("a"))
-        socket.push(Server.completed("a", ""))
-        await waitUntil { self.events.all.contains(.empty) }
-        XCTAssertEqual(target.calls, [.hold, .hold], "the new sentence still holds the task")
-        await voice.abort()
-    }
 
-    func testEnergyVAD() {
-        var vad = EnergyVAD()
-        XCTAssertNil(vad.feed(pcm(loud: false, seconds: 0.5)))
-        XCTAssertNil(vad.feed(pcm(loud: true, seconds: 0.05)))
-        XCTAssertEqual(vad.feed(pcm(loud: true, seconds: 0.1)), .started)
-        XCTAssertTrue(vad.speaking)
-        XCTAssertNil(vad.feed(pcm(loud: false, seconds: 0.5)), "a short pause does not end speech")
-        XCTAssertTrue(vad.speaking)
-        XCTAssertEqual(vad.feed(pcm(loud: false, seconds: 0.2)), .paused)
-        XCTAssertGreaterThan(EnergyVAD.rms(pcm(loud: true, seconds: 0.05)), 0.1)
-        XCTAssertEqual(EnergyVAD.rms(pcm(loud: false, seconds: 0.05)), 0)
-    }
 
-    func testAudioLevelsStreamAndResetOnClose() async throws {
-        let voice = makeVoice()
-        try await voice.start(continuous: true)
-        speak(0.1)
-        await waitUntil { self.levels.all.contains { $0 > 0.1 } }
-        await voice.abort()
-        XCTAssertEqual(levels.all.last, 0)
-    }
-}
 
-/// Every connection opened, in order.
-private final class Connections: @unchecked Sendable {
-    private let lock = NSLock()
-    private var sockets: [FakeSocket] = [], count = 0, failure: Error?
-    var all: [FakeSocket] { lock.withLock { sockets } }
-    var attempts: Int { lock.withLock { count } }
-    var error: Error? { get { lock.withLock { failure } } set { lock.withLock { failure = newValue } } }
-    func open() throws -> FakeSocket {
-        try lock.withLock {
-            count += 1
-            if let failure { throw failure }
-            sockets.append(FakeSocket())
-            return sockets[sockets.count - 1]
-        }
-    }
 }

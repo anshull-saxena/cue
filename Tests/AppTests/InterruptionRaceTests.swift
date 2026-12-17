@@ -113,30 +113,175 @@ import SkySteerCore
         XCTAssertFalse(brain.isTaskOpen)
     }
 
-    func testClosingTheMicrophoneInTheMiddleOfASentencePausesWhatItMayHaveChanged() async throws {
+    /// Turning hands-free off in the middle of a sentence ends the sentence there. Its words still reach the task it
+    /// held, and nothing the service hears after counts.
+    func testTurningHandsFreeOffInTheMiddleOfASentenceDeliversWhatWasSaid() async throws {
+        let socket = ScriptedSocket()
         let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { target, _, status in
-            VoiceInput(target: target, audio: SilentMicrophone(), connect: { ScriptedSocket() }, onStatus: status)
+            VoiceInput(target: target, audio: SilentMicrophone(), connect: { socket }, onStatus: status)
         }
-        model.script = [["wait 3000", "click 100 60"], ["wait 200", "click 100 60"], ["done"]]
+        model.script = [["wait 3000", "click 100 60"], ["click 20 20"], ["done"]]
         try await run.startVoice(apiKey: "k") { _ in }
+        socket.push(#"{"type":"session.updated"}"#)
         run.submit("Open Notes")
         await until { self.events.kinds.contains(.command) }
-        XCTAssertNotNil(bridge.holdForSpeech())
+        socket.push(#"{"type":"input_audio_buffer.speech_started","item_id":"i1"}"#)
+        await until { self.brain.gate.isSpeaking }
         deliver()
         run.stopVoice()
-        await until { !self.brain.isTaskOpen }
-        XCTAssertEqual(events.all.last?.reason, .speechLost)
-        XCTAssertTrue(sink.actions.isEmpty)
+        let ticket = brain.gate.ticket
+        socket.push(#"{"type":"input_audio_buffer.speech_started","item_id":"i2"}"#)
+        socket.push(#"{"type":"input_audio_buffer.committed","item_id":"i1"}"#)
+        socket.push(#"{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"The other one"}"#)
+        await until {
+            deliver()
+            return events.kinds.contains(.finished)
+        }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 20, y: 20), count: 1)])
+        XCTAssertTrue(model.lastInput.contains("New words from the user: The other one"))
+        XCTAssertFalse(events.kinds.contains(.stopped))
+        XCTAssertEqual(brain.gate.ticket, ticket + 1, "the words, and no new sentence after turning off")
+        await run.shutdown()
+    }
 
-        // Typed words that have replaced the open sentence are not stopped by closing the microphone.
+    // MARK: Turning hands-free off
+
+    private final class Inputs: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var input: VoiceInput?
+        var last: VoiceInput? { lock.withLock { input } }
+        func add(_ next: VoiceInput) -> VoiceInput { lock.withLock { input = next }; return next }
+    }
+
+    private enum Say {
+        static let updated = #"{"type":"session.updated"}"#
+        static func started(_ id: String) -> String { #"{"type":"input_audio_buffer.speech_started","item_id":"\#(id)"}"# }
+        static func committed(_ id: String) -> String { #"{"type":"input_audio_buffer.committed","item_id":"\#(id)"}"# }
+        static func completed(_ id: String, _ text: String) -> String {
+            #"{"type":"conversation.item.input_audio_transcription.completed","item_id":"\#(id)","transcript":"\#(text)"}"#
+        }
+    }
+
+    /// Hands-free over `socket`, with a sentence begun. Later inputs connect with `next`.
+    private func handsFreeSaying(_ socket: ScriptedSocket, inputs: Inputs, finalTimeout: TimeInterval = 5,
+                                 next: @escaping @Sendable () throws -> any TranscriptionSocket = { throw URLError(.notConnectedToInternet) })
+        async throws -> LiveBrainRun {
+        var options = VoiceOptions()
+        options.finalTimeout = finalTimeout
+        var made = 0
+        let run = LiveBrainRun(brain: brain, bridge: bridge, screen: LiveScreen(onFailure: {}), takeover: nil) { [options] target, _, status in
+            made += 1
+            let first = made == 1
+            let input = VoiceInput(target: target, options: options, audio: SilentMicrophone(),
+                                   connect: first ? { socket } : next, onStatus: status)
+            return first ? inputs.add(input) : input
+        }
         try await run.startVoice(apiKey: "k") { _ in }
-        XCTAssertNotNil(bridge.holdForSpeech())
-        run.submit("Open Mail")
-        await until { self.model.calls == 2 && self.events.kinds.filter { $0 == .command }.count == 2 }
-        run.stopVoice()
+        socket.push(Say.updated)
+        socket.push(Say.started("i1"))
+        await until { self.brain.gate.isSpeaking }
         deliver()
-        await until { self.events.kinds.contains(.finished) }
-        XCTAssertEqual(sink.actions.count, 1)
+        return run
+    }
+
+    /// Turned off, with the commit for the open sentence sent and the closing over as far as it goes by itself.
+    private func turnOff(_ run: LiveBrainRun, _ socket: ScriptedSocket) async {
+        run.stopVoice()
+        await until { socket.sentTypes.contains("input_audio_buffer.commit") }
+        await pause(100)
+    }
+
+    /// The sentence said as hands-free is turned off still arrives after the microphone is closed, and only then is
+    /// the input released, whether it had words, none, or no transcript at all.
+    func testTurningHandsFreeOffKeepsItsInputUntilTheLastSentenceIsIn() async throws {
+        for ending in ["words", "empty", "none"] {
+            start()
+            model.script = [["done"]]
+            let socket = ScriptedSocket(), inputs = Inputs()
+            let run = try await handsFreeSaying(socket, inputs: inputs, finalTimeout: 0.3)
+            await turnOff(run, socket)
+            XCTAssertNotNil(inputs.last, ending)
+            switch ending {
+            case "words":
+                socket.push(Say.committed("i1"))
+                socket.push(Say.completed("i1", "Open Notes"))
+                await until {
+                    deliver()
+                    return model.calls == 1
+                }
+                XCTAssertTrue(model.lastInput.contains("Open Notes"), ending)
+            case "empty":
+                socket.push(Say.committed("i1"))
+                socket.push(Say.completed("i1", ""))
+            default: break
+            }
+            await until { !self.brain.gate.isSpeaking }
+            await until { socket.closed }
+            await until { inputs.last == nil }
+            deliver()
+            await run.shutdown()
+        }
+    }
+
+    func testTheEndOfTheSessionAbortsAHandsFreeInputThatIsStillFinishing() async throws {
+        let socket = ScriptedSocket(), inputs = Inputs()
+        let run = try await handsFreeSaying(socket, inputs: inputs)
+        await turnOff(run, socket)
+        XCTAssertFalse(socket.closed)
+        let started = Date()
+        await run.shutdown()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2, "it does not wait for the transcript")
+        XCTAssertTrue(socket.closed)
+        XCTAssertFalse(brain.gate.isSpeaking)
+        await until { inputs.last == nil }
+        socket.push(Say.committed("i1"))
+        socket.push(Say.completed("i1", "Delete everything"))
+        await pause()
+        deliver()
+        XCTAssertEqual(model.calls, 0)
+    }
+
+    /// A new hands-free input opens only once the last one is over, so its failure cannot cost the last sentence.
+    func testANewHandsFreeThatFailsToStartDoesNotLoseTheSentenceOfTheOneBefore() async throws {
+        model.script = [["done"]]
+        let socket = ScriptedSocket(), inputs = Inputs()
+        let run = try await handsFreeSaying(socket, inputs: inputs)
+        await turnOff(run, socket)
+        let again = Task { try await run.startVoice(apiKey: "k") { _ in } }
+        await pause(100)
+        socket.push(Say.committed("i1"))
+        socket.push(Say.completed("i1", "Open Notes"))
+        await until {
+            deliver()
+            return model.calls == 1
+        }
+        XCTAssertTrue(model.lastInput.contains("Open Notes"))
+        do {
+            try await again.value
+            XCTFail("the new one cannot connect")
+        } catch {}
+        await run.shutdown()
+    }
+
+    /// Typed words replace a sentence still on its way. Its transcript, arriving after hands-free is off, is refused by
+    /// its ticket and leaves the typed task alone.
+    func testTypedWordsAreNotTouchedByTheLateSentenceOfHandsFreeTurnedOff() async throws {
+        model.script = [["wait 300", "click 100 60"], ["done"]]
+        let socket = ScriptedSocket(), inputs = Inputs()
+        let run = try await handsFreeSaying(socket, inputs: inputs)
+        run.submit("Open Mail")
+        await until { self.events.kinds.contains(.command) }
+        run.stopVoice()
+        socket.push(Say.committed("i1"))
+        socket.push(Say.completed("i1", "Delete everything"))
+        await until { socket.closed }
+        await until {
+            deliver()
+            return events.kinds.contains(.finished)
+        }
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
+        XCTAssertFalse(model.lastInput.contains("Delete everything"))
+        XCTAssertFalse(events.kinds.contains(.stopped))
         await run.shutdown()
     }
 
@@ -296,7 +441,7 @@ import SkySteerCore
             let old = brain.gate.ticket
             // The voice engine holds again with the first word, or with the whole sentence when no part came before it.
             sound = try XCTUnwrap(bridge.holdAgain(ticket: sound))
-            XCTAssertTrue(brain.gate.isSpeaking && bridge.awaitsHandsFree)
+            XCTAssertTrue(brain.gate.isSpeaking)
             XCTAssertEqual(sink.actions.last, .dragUp(CGPoint(x: 20, y: 20)), "before the main thread hears of it")
             XCTAssertThrowsError(try brain.gate.post(.move(.zero), run: old, sink: sink))
             if piecewise {
@@ -315,7 +460,7 @@ import SkySteerCore
     }
 
     func testWordsInASoundFromBeforeAStopOrTypedWordsHoldNothing() async throws {
-        for newer in ["escape", "stop", "typed", "closed", "microphone off"] {
+        for newer in ["escape", "stop", "typed", "closed", "session ended"] {
             start()
             let sound = try XCTUnwrap(bridge.holdForSpeech())
             bridge.heardNothing(ticket: sound)

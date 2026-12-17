@@ -15,7 +15,7 @@ public extension TranscriptionSocket {
     func ping(_ pong: @escaping @Sendable (Error?) -> Void) {}
 }
 
-/// OpenAI realtime transcription socket (`gpt-live-transcribe`). The key travels only in the
+/// OpenAI realtime transcription socket. The key travels only in the
 /// `Authorization` header of the handshake; redirects are refused.
 public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Sendable {
     public static let endpoint = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!
@@ -93,23 +93,31 @@ public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Se
 enum TranscriptionProtocol {
     static let eventPrefix = "conversation.item.input_audio_transcription."
 
-    /// The service detects the language, helped by the languages to expect. Client-side commits (no server turn
-    /// detection). `simplified` drops the optional hints after the server rejected them once.
-    static func sessionUpdate(model: String, prompt: String?, languages: [String], keywords: [String], simplified: Bool) -> String {
+    /// The service detects the language, helped by the languages to expect. `serverTurns: false` is push to talk: no turn
+    /// detection, the client commits each sentence. `serverTurns: true` is hands-free: the service hears where a sentence
+    /// starts and ends from what is said, and commits it by itself. `simplified` drops the optional hints after the server
+    /// rejected them once.
+    static func sessionUpdate(model: String, serverTurns: Bool, prompt: String?, languages: [String], keywords: [String],
+                              simplified: Bool) -> String {
         var transcription: [String: Any] = ["model": model]
         if !simplified {
-            transcription["delay"] = "low"
+            // Only the live model, which has no turn detection, knows `delay`; the other refuses it.
+            if !serverTurns { transcription["delay"] = "low" }
             if let prompt, !prompt.isEmpty { transcription["prompt"] = prompt }
             if !languages.isEmpty { transcription["languages"] = languages }
             // One keyword that breaks the rules of the service would cost all the hints.
             let allowed = keywords.filter { !$0.isEmpty && $0.rangeOfCharacter(from: notInKeywords) == nil }
             if !allowed.isEmpty { transcription["keywords"] = allowed }
         }
-        let input: [String: Any] = [
+        var input: [String: Any] = [
             "format": ["type": "audio/pcm", "rate": 24_000] as [String: Any],
             "transcription": transcription,
             "turn_detection": NSNull(),
         ]
+        if serverTurns {
+            input["turn_detection"] = ["type": "semantic_vad", "eagerness": "high"]
+            input["noise_reduction"] = ["type": "near_field"]
+        }
         return json(["type": "session.update", "session": ["type": "transcription", "audio": ["input": input]] as [String: Any]])
     }
 

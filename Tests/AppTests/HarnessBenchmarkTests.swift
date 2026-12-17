@@ -9,7 +9,7 @@ import SkySteerCore
 /// shows. Counts requests, time and input that landed in the wrong place. Set SKYSTEER_BENCH to the number of rounds for
 /// medians and every moment; the delays are simulated, so the times compare versions of SkySteer and say nothing about a real model.
 @MainActor final class HarnessBenchmarkTests: XCTestCase {
-    nonisolated static let firstLineMs = 600.0, lineMs = 30.0, partialMs = 150.0, finalMs = 350.0
+    nonisolated static let firstLineMs = 600.0, lineMs = 30.0, startMs = 450.0, turnEndMs = 700.0, finalMs = 350.0
 
     private struct Outcome { var requests = 0, cancelled = 0, wrong = 0, inputs = 0, finished = false, first: Double?, total = 0.0 }
 
@@ -133,13 +133,15 @@ import SkySteerCore
             switch part {
             case .words(let text, let ms):
                 if text.contains("folder") { world.expect(folder: true) }
-                service.hear(text, afterMs: min(ms, Self.partialMs))
+                service.hear(text, afterMs: min(ms, Self.startMs))
                 try await feed(ms, loud: true)
                 spokenUntil = nowMs()
             case .quiet(let ms): try await feed(ms, loud: false)
             }
         }
-        try await feed(VoiceOptions().pauseAfter * 1000 + 100, loud: false)
+        // The service hears by itself that the sentence is over, some time into the quiet after it.
+        try await feed(Self.turnEndMs, loud: false)
+        service.end()
         let result = lost ? try await nothing(brain, world, model, spokenUntil) : await finish(brain, world, model, events, from: spokenUntil)
         await voice.abort()
         brain.shutdown()
@@ -167,7 +169,9 @@ import SkySteerCore
         let lost = try await speech("the end of the sentence is lost", [.words("Open the report", ms: 900)], lost: true)
         XCTAssertTrue(lost.allSatisfy { $0.inputs == 0 && $0.requests == 0 })
         let interjection = try await speech("correction while the model thinks", [.words("No, the folder", ms: 700)], duringTask: true)
-        XCTAssertTrue(interjection.allSatisfy { $0.finished && $0.wrong == 0 && $0.cancelled == 1 })
+        // The service hears that speech has started some 0.45 s after it does, and the model's first line comes 0.2 s
+        // after the correction begins: that one action still lands. Nothing after it does.
+        XCTAssertTrue(interjection.allSatisfy { $0.finished && $0.wrong == 1 && $0.inputs == 2 && $0.cancelled == 1 })
     }
 }
 
@@ -325,7 +329,8 @@ private final class Audio: AudioSource, @unchecked Sendable {
     }
 }
 
-/// Partial words soon after they are said, the final some time after the commit. One sentence only.
+/// Hears that speech has started soon after it does, and the end of the sentence when told. The words come only once the
+/// sentence is over, as from the service. One sentence only.
 private final class Transcriber: TranscriptionSocket, @unchecked Sendable {
     private let stream: AsyncThrowingStream<String, Error>, input: AsyncThrowingStream<String, Error>.Continuation
     private let lock = NSLock(), lost: Bool
@@ -340,15 +345,19 @@ private final class Transcriber: TranscriptionSocket, @unchecked Sendable {
         DispatchQueue.global().asyncAfter(deadline: .now() + ms / 1000) { input.yield(message) }
     }
     func hear(_ words: String, afterMs ms: Double) {
-        lock.withLock { text += words }
-        later(ms, #"{"type":"conversation.item.input_audio_transcription.delta","item_id":"a","delta":"\#(words)"}"#)
+        let first = lock.withLock { () -> Bool in
+            defer { text += words }
+            return text.isEmpty
+        }
+        if first { later(ms, #"{"type":"input_audio_buffer.speech_started","item_id":"a"}"#) }
     }
-    func send(_ message: String) async throws {
-        guard message.contains("input_audio_buffer.commit") else { return }
+    func end() {
+        later(0, #"{"type":"input_audio_buffer.speech_stopped","item_id":"a"}"#)
         later(10, #"{"type":"input_audio_buffer.committed","item_id":"a"}"#)
         let words = lock.withLock { lost ? "" : text }
         later(HarnessBenchmarkTests.finalMs, #"{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"\#(words)"}"#)
     }
+    func send(_ message: String) async throws {}
     func receive() async throws -> String {
         for try await message in stream { return message }
         throw URLError(.cancelled)
