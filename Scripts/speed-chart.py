@@ -18,7 +18,7 @@ MAX_MS = ceil(max(row["medianMs"] or 0 for row in ROWS) / 1000) * 1000
 # Each agent keeps its hue across modes and themes.
 COLORS = {
     "Skydive (OpenAI)": ("#b6a6f7", "#6746af"),
-    "Open VoiceCursor": ("#5dd6bd", "#007360"),
+    "Open Voice Cursor": ("#5dd6bd", "#007360"),
     "NanoSkydive": ("#80b5f6", "#2566b2"),
     "Freefall": ("#ebb470", "#995410"),
     "OpenSky": ("#ed94a9", "#ae395a"),

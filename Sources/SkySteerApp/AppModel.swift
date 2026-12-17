@@ -76,7 +76,7 @@ import SkySteerCore
     /// A session that still works is ended first, so its start is never pressed twice by accident.
     var canStart: Bool { vision == .passed && !starting && !canTakeTask }
     var hasRequiredAccess: Bool { Permission.required.allSatisfy { permissions[$0] == true } }
-    /// The user is busy with Open VoiceCursor, by task or by voice, so nothing may take the keyboard.
+    /// The user is busy with Open Voice Cursor, by task or by voice, so nothing may take the keyboard.
     var isBusy: Bool { hud.isActive || talking || talkPending || holding }
     /// Also a paused task can be dropped for good.
     var canStop: Bool { hud.isActive || hud.phase == .paused }
@@ -256,7 +256,7 @@ import SkySteerCore
     nonisolated static let captureNotice = "Screen capture stopped. Choose Start Now to go on."
 
     static func executeNeeds(_ permission: Permission) -> String {
-        "Execute needs \(permission.title). Allow Open VoiceCursor in System Settings > Privacy & Security, then choose Start Now again."
+        "Execute needs \(permission.title). Allow Open Voice Cursor in System Settings > Privacy & Security, then choose Start Now again."
     }
 
     /// The user is about to type or say a task.

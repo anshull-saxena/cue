@@ -1,8 +1,8 @@
-# Working on Open VoiceCursor
+# Working on Open Voice Cursor
 
 ## When someone asks you to install
 
-Work from the checkout they provided. Do not switch branches or overwrite an existing app. Confirm that the checkout contains the current menu-bar app before packaging. Read `Scripts/try.sh` for the compatibility check. If the sources are missing or another Open VoiceCursor is running, stop and tell the user.
+Work from the checkout they provided. Do not switch branches or overwrite an existing app. Confirm that the checkout contains the current menu-bar app before packaging. Read `Scripts/try.sh` for the compatibility check. If the sources are missing or another Open Voice Cursor is running, stop and tell the user.
 
 Run these from the repository root on macOS 14 or later with Swift 5.10 or newer (built and tested with 6.3 and 6.4).
 
@@ -13,11 +13,11 @@ unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI
 CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli --out "$PWD/dist/try"
 ```
 
-Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/Open VoiceCursor.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first task](docs/setup.md#first-task) controls the Mac for real. `Scripts/try.sh` launches the app and is for a person at the keyboard.
+Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/Open Voice Cursor.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first task](docs/setup.md#first-task) controls the Mac for real. `Scripts/try.sh` launches the app and is for a person at the keyboard.
 
 ## When changing code
 
-Open VoiceCursor keeps a single native macOS app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product; `Scripts/package.sh` keeps `--skip-cli` compatibility.
+Open Voice Cursor keeps a single native macOS app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product; `Scripts/package.sh` keeps `--skip-cli` compatibility.
 
 - `Sources/SkySteerApp` owns setup, the menu bar, the start and end of Execute, the capsule, and task history UI.
 - `Sources/LiveBrain` owns the OpenAI Responses request, its WebSocket and HTTPS fallback, connection warm-up, action-line parser, action ledger, screen and target checks, and input gate. Inspect the assembled request and streamed output when changing model behavior.

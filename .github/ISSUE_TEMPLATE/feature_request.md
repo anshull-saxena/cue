@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest a capability or improvement for Open VoiceCursor
+about: Suggest a capability or improvement for Open Voice Cursor
 title: "feat(<scope>): "
 labels: enhancement
 assignees: ""
@@ -12,7 +12,7 @@ What problem are you trying to solve, or what workflow is blocked?
 
 ## Proposed Solution
 
-Describe how this should work in Open VoiceCursor.
+Describe how this should work in Open Voice Cursor.
 
 ## Safety and Privacy Considerations
 

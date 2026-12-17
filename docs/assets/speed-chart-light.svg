@@ -36,7 +36,7 @@
 <circle cx="724" cy="151" r="5" fill="#6746af"/>
 <circle cx="737" cy="151" r="5" fill="#6746af"/>
 <path d="M26 171.5L814 171.5" stroke="#d9e0e8"/>
-<text x="26" y="208" font-size="24" fill="#15202c" font-weight="600">Open VoiceCursor Quick</text>
+<text x="26" y="208" font-size="24" fill="#15202c" font-weight="600">Open Voice Cursor Quick</text>
 <text x="26" y="234" font-size="19" fill="#007360" font-weight="600">Fastest open source</text>
 <text x="574" y="208" font-size="25" fill="#007360" font-weight="600" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, monospace">912 ms</text>
 <rect x="254" y="222" width="320.00" height="10" fill="#e6ecf2"/>
@@ -59,7 +59,7 @@
 <circle cx="724" cy="227" r="5" fill="#007360"/>
 <circle cx="737" cy="227" r="5" fill="#007360"/>
 <path d="M26 247.5L814 247.5" stroke="#d9e0e8"/>
-<text x="26" y="284" font-size="24" fill="#15202c" font-weight="600">Open VoiceCursor Standard</text>
+<text x="26" y="284" font-size="24" fill="#15202c" font-weight="600">Open Voice Cursor Standard</text>
 <text x="26" y="310" font-size="19" fill="#526174">Default</text>
 <text x="574" y="284" font-size="25" fill="#007360" font-weight="600" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, monospace">1,166 ms</text>
 <rect x="254" y="298" width="320.00" height="10" fill="#e6ecf2"/>

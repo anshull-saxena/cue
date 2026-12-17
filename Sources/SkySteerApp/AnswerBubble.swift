@@ -209,7 +209,7 @@ final class BubblePanel: NSPanel {
 }
 
 /// Shows the model's answer next to what it is about, until the user closes it, the next task starts or the session ends.
-/// Open VoiceCursor's own windows are left out of every screenshot, so the model never sees it.
+/// Open Voice Cursor's own windows are left out of every screenshot, so the model never sees it.
 @MainActor final class AnswerBubbleController {
     private let model: AppModel
     private let state: HUDController
@@ -233,7 +233,7 @@ final class BubblePanel: NSPanel {
         panel.isReleasedWhenClosed = false
         panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.setAccessibilityLabel("Open VoiceCursor answer")
+        panel.setAccessibilityLabel("Open Voice Cursor answer")
         let view = AnswerBubbleView(bubble: bubble, copy: { [weak self] in self?.copy() }, close: { [weak self] in self?.close() })
         panel.contentViewController = NSHostingController(rootView: view)
         model.$hud.combineLatest(model.$mode).receive(on: RunLoop.main)

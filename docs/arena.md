@@ -1,6 +1,6 @@
 # Desktop CUA Arena field notes
 
-Open VoiceCursor was called SkySteer when these runs were made, so the tables below use the old name.
+Open Voice Cursor was called SkySteer when these runs were made, so the tables below use the old name.
 
 Desktop CUA Arena is a local web page with three simulated tasks. The Voice Cursor team wrote it and ran every test here, so treat these results as our own measurements, not an independent benchmark. An agent gets one typed instruction, then works the page through the normal mouse and keyboard.
 
