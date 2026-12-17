@@ -320,6 +320,15 @@ extension Step {
         default: return []
         }
     }
+
+    /// The command means a place in the image the model saw, also when it sends no input there.
+    var hasPoint: Bool {
+        switch command {
+        case .inspect(let region): return region != nil
+        case .answer(_, let point): return point != nil
+        default: return !coordinates.isEmpty
+        }
+    }
 }
 
 /// Turns streamed text pieces into complete lines. Works on scalars because "\r\n" is one Swift Character.
