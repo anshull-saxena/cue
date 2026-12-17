@@ -8,6 +8,8 @@ final class HandsFreeTests: XCTestCase {
     private var audio: FakeAudio!
     private var target: RecordingTarget!
     private var clock: ManualClock!
+    /// Time the Mac has slept.
+    private var slept: ManualClock!
     private var statuses: Recorder<VoiceStatus>!
     private var events: Recorder<VoiceEvent>!
     private var levels: Recorder<Double>!
@@ -19,6 +21,7 @@ final class HandsFreeTests: XCTestCase {
         audio = FakeAudio()
         target = RecordingTarget()
         clock = ManualClock()
+        slept = ManualClock()
         statuses = Recorder()
         events = Recorder()
         levels = Recorder()
@@ -32,9 +35,10 @@ final class HandsFreeTests: XCTestCase {
         var options = VoiceOptions()
         (options.tick, options.readyTimeout) = (3600, 3600)
         configure(&options)
-        let (connections, clock, statuses, events, levels) = (self.connections!, self.clock!, self.statuses!, self.events!, self.levels!)
+        let (connections, clock, slept) = (self.connections!, self.clock!, self.slept!)
+        let (statuses, events, levels) = (self.statuses!, self.events!, self.levels!)
         return VoiceInput(target: target, options: options, audio: audio, connect: { try connections.open() },
-                          clock: { clock.now }, asleep: { 0 }, onStatus: { statuses.add($0) }, onEvent: { events.add($0) },
+                          clock: { clock.now }, asleep: { slept.now }, onStatus: { statuses.add($0) }, onEvent: { events.add($0) },
                           onLevel: { levels.add($0) })
     }
 
@@ -447,6 +451,53 @@ final class HandsFreeTests: XCTestCase {
             XCTAssertEqual(statuses.all.last, .listening, replacement)
             await voice.abort()
         }
+    }
+
+    /// A Mac that slept has a spent connection; its loss is no reason to give up, and it keeps the one reconnect.
+    func testALossAfterSleepIsAReplacementAndKeepsTheReconnect() async throws {
+        let voice = try await openReady()
+        slept.advance(600)
+        socket.drop()
+        await waitUntil { self.connections.all.count == 2 }
+        socket.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        socket.drop()
+        await waitUntil { self.connections.all.count == 3 }
+        socket.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        XCTAssertEqual(statuses.all, [.listening])
+        // That was the one reconnect.
+        socket.drop()
+        await waitUntil { self.statuses.all.last == .failed }
+        XCTAssertEqual(connections.all.count, 3)
+    }
+
+    func testAConnectionIsReplacedAfterSleepWithoutALoss() async throws {
+        let voice = try await openReady()
+        slept.advance(600)
+        await tick(voice)
+        XCTAssertEqual(connections.all.count, 2)
+        XCTAssertTrue(connections.all[0].closed)
+        XCTAssertEqual(statuses.all, [.listening])
+        await voice.abort()
+    }
+
+    /// Five minutes since the last reconnect count the time asleep as well.
+    func testTimeAsleepCountsTowardTheNextReconnect() async throws {
+        let voice = try await openReady()
+        socket.drop()
+        await waitUntil { self.connections.all.count == 2 }
+        socket.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        slept.advance(600)
+        await tick(voice)
+        await waitUntil { self.connections.all.count == 3 }
+        socket.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        socket.drop()
+        await waitUntil { self.connections.all.count == 4 }
+        XCTAssertEqual(statuses.all, [.listening])
+        await voice.abort()
     }
 
     func testAReplacementThatDoesNotWorkFails() async throws {

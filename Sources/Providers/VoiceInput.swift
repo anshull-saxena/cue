@@ -325,7 +325,7 @@ actor VoiceEngine {
     private var connection = 0
     /// Hands-free: the last moment of sound, for a connection that takes over between two sentences.
     private var recent: [Data] = [], recentBytes = 0
-    /// Hands-free: when it last connected again by itself after a connection was lost.
+    /// Hands-free: when it last connected again by itself after a connection was lost, counting the time asleep.
     private var reconnectedAt: TimeInterval?
     /// What waits for the service to be ready, in order.
     private var backlog: [String] = []
@@ -585,7 +585,8 @@ actor VoiceEngine {
     /// that ends a connection may have cost words.
     private func mayConnectAgain(after error: ProviderError) -> Bool {
         guard continuous, ready, !isEnding, utterances.isEmpty, !error.staysUntilFixed else { return false }
-        return reconnectedAt.map { clock() - $0 >= options.reconnectMost } ?? true
+        if isSpent { return true }
+        return reconnectedAt.map { clock() + asleep() - $0 >= options.reconnectMost } ?? true
     }
 
     /// Between two sentences a new connection takes over, and the old one is closed. The new one first gets the last
@@ -773,8 +774,9 @@ actor VoiceEngine {
         guard !isOver, id == nil || id == connection else { return }
         let mapped = ProviderError.from(error)
         let lost = mapped == .cancelled || mapped == .network ? ProviderError.streamEnded : mapped
+        // A connection the Mac slept through, or one about to expire, is replaced anyway; that is no reconnect.
         if mayConnectAgain(after: lost) {
-            reconnectedAt = clock()
+            if !isSpent { reconnectedAt = clock() + asleep() }
             return replaceConnection()
         }
         fail(lost)
