@@ -1,3 +1,4 @@
+import Providers
 import SkySteerCore
 import XCTest
 @testable import SkySteerApp
@@ -322,5 +323,44 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertEqual(model.voiceActivity, .speaking)
         model.endSession()
         XCTAssertEqual(model.voiceActivity, .idle)
+    }
+
+    @MainActor
+    func testSoundWithoutWordsLeavesTheCardInTheApp() async throws {
+        let backend = FakeBackend(grants: .executeAndTalk)
+        let model = await connectedModel(backend)
+        await model.startExecute()
+        let run = try XCTUnwrap(backend.runs.last)
+        let key = try XCTUnwrap(backend.callbacks.last).onTalkKey
+        model.receive(LabEvent(.failed, run: 1, reason: .maxTurns), generation: model.generation)
+        XCTAssertTrue(model.canContinue)
+
+        // A hold of the talk key that hears no words.
+        key(.voice(.speaking))
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .listening)
+        key(.voice(.unheard))
+        key(.voice(.listening))
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
+        XCTAssertEqual(model.hud.detail, Rejection.maxTurns.userText)
+        XCTAssertTrue(model.canContinue)
+
+        // Hands-free hears noise, then waits again.
+        await model.toggleTalk()
+        let status = try XCTUnwrap(run.statuses.last)
+        status(.listening)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
+        for next in [VoiceStatus.speaking, .transcribing, .unheard, .listening] { status(next) }
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
+        XCTAssertTrue(model.canContinue)
+        status(.speaking)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .listening)
+        status(.listening)
+        await drainMain()
+        XCTAssertEqual(model.hud.phase, .failed)
     }
 }

@@ -464,7 +464,8 @@ import SkySteerCore
         case .listening:
             handsFreeVoice = .idle
             syncVoiceActivity()
-            hud.voice(listening: true)
+            // It follows sound without words too, so a card that sound covered comes back.
+            hud.voiceWaiting()
         case .speaking:
             handsFreeVoice = .speaking
             syncVoiceActivity()

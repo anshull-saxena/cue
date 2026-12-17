@@ -24,6 +24,13 @@ struct HUDState: Equatable {
     private(set) var anchor: CGPoint?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
+    /// A Failed, Done or Stopped card that Listening covers while the microphone hears something.
+    private var covered: Card?
+
+    private struct Card: Equatable {
+        let phase: Phase
+        let detail: String?
+    }
 
     var title: String {
         switch phase {
@@ -61,6 +68,8 @@ struct HUDState: Equatable {
             // Late events from the run the user took over must not wake it up.
             return
         }
+        // Something happened since the microphone covered the card, so the card is out of date.
+        covered = nil
         switch event.kind {
         case .speechStarted:
             set(.listening)
@@ -106,17 +115,27 @@ struct HUDState: Equatable {
         }
     }
 
-    /// Voice status arrives outside the run numbering.
+    /// Voice status arrives outside the run numbering. Listening covers a Failed, Done or Stopped card while the
+    /// microphone hears something; the card comes back when the listening ends with nothing else in between.
     mutating func voice(listening: Bool) {
         // An open task keeps saying what it does, and can be stopped. The microphone button shows who listens.
         guard !isActive || phase == .listening else { return }
         // What the user has to read or answer stays; Talk shows on its own button.
         guard ![.paused, .asking, .unverified, .noAction, .answered].contains(phase) else { return }
         if listening {
+            guard phase != .listening else { return }
+            let card = [.failed, .done, .stopped].contains(phase) ? Card(phase: phase, detail: detail) : nil
             set(.listening)
+            covered = card
         } else if phase == .listening {
-            set(.ready)
+            let card = covered
+            set(card?.phase ?? .ready, card?.detail)
         }
+    }
+
+    /// Hands-free is on and hears nothing: a card that speech covered comes back, and only Ready says Listening.
+    mutating func voiceWaiting() {
+        voice(listening: phase == .ready || (phase == .listening && covered == nil))
     }
 
     mutating func stoppedByUser() {
@@ -131,6 +150,7 @@ struct HUDState: Equatable {
         self.phase = phase
         self.detail = detail
         anchor = nil
+        covered = nil
     }
 }
 
