@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import CoreGraphics
 import SkySteerCore
 import XCTest
@@ -53,6 +54,32 @@ final class MacTests: XCTestCase {
         var count = 0
         event.keyboardGetUnicodeString(maxStringLength: 20, actualStringLength: &count, unicodeString: &output)
         XCTAssertEqual(String(decoding: output.prefix(count), as: UTF16.self), text)
+    }
+
+    func testNewKeysPostTheirVirtualKeyAndTheFlagsAKeyboardSets() throws {
+        let sink = EventSink()
+        func built(_ text: String) throws -> [CGEvent] { try sink.build(.key(XCTUnwrap(KeyChord(text)))) }
+        for name in KeyChord.namedKeys.sorted() {
+            XCTAssertEqual(try built(name).map(\.type), [.keyDown, .keyUp], "every named key can be pressed: \(name)")
+        }
+        let expected: [(String, Int, CGEventFlags)] = [
+            ("cmd+,", kVK_ANSI_Comma, .maskCommand), ("cmd+-", kVK_ANSI_Minus, .maskCommand),
+            ("cmd++", kVK_ANSI_Equal, [.maskCommand, .maskShift]), ("ctrl+`", kVK_ANSI_Grave, .maskControl),
+            ("\\", kVK_ANSI_Backslash, []), ("quote", kVK_ANSI_Quote, []), ("cmd+]", kVK_ANSI_RightBracket, .maskCommand),
+            ("f2", kVK_F2, .maskSecondaryFn), ("shift+f5", kVK_F5, [.maskShift, .maskSecondaryFn]), ("f12", kVK_F12, .maskSecondaryFn),
+            ("forwarddelete", kVK_ForwardDelete, .maskSecondaryFn), ("numpad1", kVK_ANSI_Keypad1, .maskNumericPad),
+            ("numpad8", kVK_ANSI_Keypad8, .maskNumericPad), ("numpadenter", kVK_ANSI_KeypadEnter, .maskNumericPad),
+            ("numpaddecimal", kVK_ANSI_KeypadDecimal, .maskNumericPad),
+        ]
+        for (text, code, flags) in expected {
+            for event in try built(text) {
+                XCTAssertEqual(event.getIntegerValueField(.keyboardEventKeycode), Int64(code), text)
+                XCTAssertEqual(event.flags, flags, text)
+            }
+        }
+        for text in ["delete", "a", "left", "cmd+return"] {
+            XCTAssertFalse(try built(text).contains { $0.flags.contains(.maskSecondaryFn) || $0.flags.contains(.maskNumericPad) }, text)
+        }
     }
 
     func testOnlyEscapeTakesOverAndNotWhenHeldOrOurOwn() throws {

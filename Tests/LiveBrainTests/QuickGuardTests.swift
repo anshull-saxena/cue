@@ -129,10 +129,31 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(try Step(line: "open_app 备忘录").command, .openApp("备忘录"))
     }
 
+    func testKeyLinesNameTheNewKeysByCharacterOrName() throws {
+        let cases = ["key cmd+,": "cmd+comma", "key cmd + comma": "cmd+comma", "key cmd++": "cmd+plus", "key cmd+.": "cmd+period",
+                     "key cmd+shift+.": "cmd+shift+period", "key ;": "semicolon", "key ctrl+backtick": "ctrl+grave",
+                     "key F5.": "f5", "key forward_delete": "forwarddelete", "key numpad1": "numpad1", "key return.": "return"]
+        for (line, chord) in cases {
+            XCTAssertEqual(try Step(line: line).command, .key(try XCTUnwrap(KeyChord(chord))), line)
+        }
+        XCTAssertThrowsError(try Step(line: "key cmd+")) { XCTAssertEqual(($0 as? CommandError)?.code, "unsupported_key") }
+    }
+
+    func testNewKeysStayOnTheStrictSideOfTheFocusChecks() throws {
+        func chord(_ text: String) throws -> KeyChord { try XCTUnwrap(KeyChord(text)) }
+        for text in ["f5", "f2", "numpadenter", "cmd+comma", "cmd+forwarddelete"] {
+            XCTAssertFalse(LiveKeys.keepsFocus(try chord(text)), text)
+        }
+        for text in ["comma", "f5", "numpad1", "forwarddelete", "cmd+forwarddelete", "cmd+numpadenter", "shift+f11"] {
+            XCTAssertTrue(LiveKeys.edits(.key(try chord(text))), text)
+        }
+    }
+
     func testRejectsBadLines() {
         XCTAssertThrowsError(try Step(line: "jump 1 2"))
         XCTAssertThrowsError(try Step(line: "click 1 2 3 4"))
         XCTAssertThrowsError(try Step(line: "key cmd+f13"))
+        XCTAssertThrowsError(try Step(line: "key numpad10"))
         XCTAssertThrowsError(try Step(line: "click one two"))
     }
 
