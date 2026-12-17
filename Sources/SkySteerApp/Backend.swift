@@ -98,6 +98,9 @@ struct LiveCallbacks {
     var talkKey: TalkKey { get set }
     /// Whether sessions are recorded for review. Kept between launches, off until the user turns it on.
     var recordsSessions: Bool { get set }
+    /// The model and the effort's raw value last chosen in setup. Kept between launches; the key never goes here.
+    var savedModel: String? { get set }
+    var savedEffort: String? { get set }
     func check(_ permission: Permission, request: Bool) async -> Bool
     /// Known to be refused without asking. Only the microphone can say so; the others cannot tell it from never asked.
     func isRefused(_ permission: Permission) -> Bool
@@ -140,6 +143,16 @@ enum WarmUp {
     var recordsSessions: Bool {
         get { UserDefaults.standard.bool(forKey: "recordSessions") }
         set { UserDefaults.standard.set(newValue, forKey: "recordSessions") }
+    }
+
+    var savedModel: String? {
+        get { UserDefaults.standard.string(forKey: "model") }
+        set { UserDefaults.standard.set(newValue, forKey: "model") }
+    }
+
+    var savedEffort: String? {
+        get { UserDefaults.standard.string(forKey: "effort") }
+        set { UserDefaults.standard.set(newValue, forKey: "effort") }
     }
 
     func check(_ permission: Permission, request: Bool) async -> Bool {

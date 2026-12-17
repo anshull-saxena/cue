@@ -1,8 +1,8 @@
 import Foundation
 import Providers
 
-/// OpenAI settings from Connect a Model. A key that passed Check Model is also kept in the Keychain; the rest lives in
-/// memory for this launch only.
+/// OpenAI settings from Connect a Model. A key that passed Check Model is also kept in the Keychain; the model and effort
+/// are kept between launches in the app's defaults.
 struct ProviderDraft: Equatable {
     static let host = "api.openai.com"
     static let environmentName = "OPENAI_API_KEY"
@@ -31,6 +31,15 @@ struct ProviderDraft: Equatable {
         let config = ProviderConfig(model: name, apiKey: apiKey, effort: effort)
         guard config.supportsEffort else { return .failure(.unsupportedEffort) }
         return .success(config)
+    }
+}
+
+extension ProviderDraft {
+    /// The model and effort kept from an earlier launch. Nothing kept, or nothing this model takes, starts as a new setup.
+    init(model: String?, effort: String?) {
+        self.init()
+        if let model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self.model = model }
+        if let kept = effort.flatMap(ReasoningEffort.init(rawValue:)), efforts.contains(kept) { self.effort = kept }
     }
 }
 

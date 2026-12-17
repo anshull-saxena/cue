@@ -210,6 +210,54 @@ import SkySteerCore
         XCTAssertEqual(backend.liveRequests.last?.config.effort, .xhigh)
     }
 
+    func testTheModelAndEffortChosenAtTheLastLaunchStartTheNextSession() async {
+        let backend = FakeBackend(grants: all)
+        backend.savedModel = OpenAIModel.astra.id
+        backend.savedEffort = "medium"
+        let model = AppModel(backend: backend)
+        XCTAssertEqual([model.draft.model, model.draft.effort.rawValue], ["gpt-6.3-astra", "medium"])
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(model.vision, .unchecked)
+        XCTAssertEqual(backend.visionCalls, 0, "restoring checks nothing and pays for nothing")
+        XCTAssertTrue(backend.primedModels.isEmpty)
+
+        model.draft.key = "test-key"
+        await model.verifyModel()
+        await model.startExecute()
+        XCTAssertEqual(backend.liveRequests.last?.config.model, "gpt-6.3-astra")
+        XCTAssertEqual(backend.liveRequests.last?.config.effort, .medium)
+    }
+
+    func testAChoiceInSetupIsKeptForTheNextLaunch() {
+        let backend = FakeBackend()
+        let model = AppModel(backend: backend)
+        XCTAssertNil(backend.savedModel, "launching alone writes nothing")
+        model.draft.model = OpenAIModel.sol.id
+        model.draft.effort = .high
+        XCTAssertEqual([backend.savedModel, backend.savedEffort], ["gpt-6.2-sol", "high"])
+        model.draft.model = "my-model"
+        XCTAssertEqual([backend.savedModel, backend.savedEffort], ["my-model", "low"], "another model starts at low again")
+        model.draft.key = "test-key"
+        XCTAssertEqual(AppModel(backend: backend).draft, ProviderDraft(model: "my-model", effort: "low"))
+    }
+
+    func testAKeptEffortTheModelDoesNotTakeStartsAtLow() {
+        let cases: [(String?, String?, String, ReasoningEffort)] = [
+            (OpenAIModel.sol.id, "none", "gpt-6.2-sol", .low),
+            ("custom-model", "max", "custom-model", .low),
+            (nil, "fastest", "gpt-6.1-terra", .low),
+            ("  ", "high", "gpt-6.1-terra", .high),
+            (nil, nil, "gpt-6.1-terra", .low),
+        ]
+        for (kept, effort, expectedModel, expectedEffort) in cases {
+            let backend = FakeBackend()
+            (backend.savedModel, backend.savedEffort) = (kept, effort)
+            let draft = AppModel(backend: backend).draft
+            XCTAssertEqual(draft.model, expectedModel, "\(String(describing: kept)) \(String(describing: effort))")
+            XCTAssertEqual(draft.effort, expectedEffort, "\(String(describing: kept)) \(String(describing: effort))")
+        }
+    }
+
     func testFailedRecheckEndsExecute() async {
         let backend = FakeBackend(grants: all)
         let model = await executing(backend)
