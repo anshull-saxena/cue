@@ -637,6 +637,24 @@ final class VoiceInputTests: XCTestCase {
         }
     }
 
+    /// The handshake gives no body, so a 429 cannot tell a used-up quota from a busy moment, nor a 400 say what was wrong.
+    func testARefusedHandshakeIsNotTriedAgainBeforeTheNextPress() async throws {
+        for error in [ProviderError.rateLimited(retryAfter: nil), .badRequest(status: 400)] {
+            for whileConnecting in [false, true] {
+                resetFakes()
+                let voice = await makeKeptVoice(fails: whileConnecting ? error : nil)
+                if !whileConnecting { socket.drop(error) }
+                await settle()
+                XCTAssertEqual(connections.attempts, 1, "\(error)")
+                XCTAssertTrue(statuses.all.isEmpty)
+                connections.error = nil
+                try await voice.start(continuous: false)
+                XCTAssertEqual(connections.attempts, 2, "a press tries again")
+                await voice.abort()
+            }
+        }
+    }
+
     /// The cancel of a tap waits in line while the microphone opens. The sound that comes first does not make it a hold.
     func testATapWhoseMicrophoneIsSlowToOpenSendsNothing() async throws {
         for lost in [false, true] {

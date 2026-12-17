@@ -259,10 +259,12 @@ actor VoiceController {
 }
 
 private extension ProviderError {
-    /// Connecting again does not help before the user has changed something.
+    /// Connecting again ahead of a press does not help: the user has to change something, or the service refused the
+    /// handshake, which says no more than its status. The next press still tries and tells the user.
     var staysUntilFixed: Bool {
         switch self {
-        case .missingKey, .invalidConfig, .unauthorized, .forbidden, .modelNotFound, .quotaExceeded: return true
+        case .missingKey, .invalidConfig, .unauthorized, .forbidden, .modelNotFound, .quotaExceeded, .rateLimited, .badRequest:
+            return true
         default: return false
         }
     }
