@@ -160,7 +160,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         return run
     }
 
-    /// Opens no microphone and no connection before the key is held.
+    /// Connects to the transcription service at once, but opens no microphone before the key is held.
     func listenToTalkKey(apiKey: String, log: LiveRunLog?, mayListen: @escaping @Sendable () -> Bool,
                          notify: @escaping @Sendable (TalkKeyEvent) -> Void) {
         let speech = HeldSpeech(bridge: bridge, log: log)

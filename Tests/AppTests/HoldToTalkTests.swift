@@ -26,6 +26,8 @@ import SkySteerCore
             VoiceInput(target: target, audio: desk.microphone(), connect: { try desk.connect() }, onStatus: status)
         }
         run.listenToTalkKey(apiKey: "k", log: log, mayListen: { allowed.isOn }, notify: { keys.add($0) })
+        // The connection of the talk key is the first.
+        await until { self.desk.sockets.count == 1 }
     }
 
     override func tearDown() async throws {
@@ -51,7 +53,7 @@ import SkySteerCore
 
     func testHoldingStartsATaskOnlyOnceTheWordsAreBack() async throws {
         model.script = [["click 20 20"], ["done"]]
-        XCTAssertEqual([desk.sockets.count, desk.open], [0, 0], "a session opens neither connection nor microphone")
+        XCTAssertEqual([desk.sockets.count, desk.open], [1, 0], "a session opens a connection but no microphone")
         await say()
         await until { self.desk.commits == 1 && self.desk.open == 0 }
         XCTAssertEqual(model.calls, 0)
@@ -125,13 +127,13 @@ import SkySteerCore
             model.script = [["wait 3000", "click 100 60"], ["click 20 20"], ["done"]]
             await startTask()
             let stuck = DispatchSemaphore(value: 0)
-            desk.setStuck(stuck, connectFails: fails)
+            desk.setStuck(stuck, microphoneFails: fails)
             let ticket = brain.gate.ticket
             bridge.talk(.pressed)
             XCTAssertTrue(brain.gate.isSpeaking, "before the call returns")
             XCTAssertEqual(brain.gate.ticket, ticket + 1)
             XCTAssertEqual(desk.open, 0)
-            desk.setStuck(nil, connectFails: fails)
+            desk.setStuck(nil, microphoneFails: fails)
             stuck.signal()
             bridge.talk(.tapped)
             await until { self.events.kinds.contains(.finished) }
@@ -214,14 +216,14 @@ import SkySteerCore
     func testHandsFreeOnceMoreAfterAFailureKeepsAHeldSentence() async throws {
         let failed = Flag(false)
         try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }
-        desk.sockets[0].drop()
+        desk.sockets[1].drop()
         await until { failed.isOn }
         model.script = [["wait 3000"], ["done"]]
         await startTask()
         await say()
         await until { self.desk.commits == 1 && self.brain.isAwaitingSpeech }
         try await run.startVoice(apiKey: "k") { _ in }
-        desk.final("a", "No, the folder", on: 1)
+        desk.final("a", "No, the folder", on: 2)
         await until { self.model.calls == 2 }
         XCTAssertTrue(model.lastInput.contains("New words from the user: No, the folder"))
         XCTAssertFalse(events.kinds.contains(.stopped))
@@ -231,7 +233,7 @@ import SkySteerCore
     func testHandsFreeThatFailedGivesTheKeyBack() async throws {
         let failed = Flag(false)
         try await run.startVoice(apiKey: "k") { if $0 == .failed { failed.isOn = true } }
-        desk.sockets[0].drop()
+        desk.sockets[1].drop()
         await until { failed.isOn }
         bridge.talk(.pressed)
         await until { self.desk.open == 1 }
@@ -257,6 +259,7 @@ import SkySteerCore
         await until { self.desk.open == 1 }
         await run.shutdown()
         XCTAssertEqual(desk.open, 0)
+        XCTAssertTrue(desk.sockets.allSatisfy(\.isClosed))
         bridge.talk(.pressed)
         try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(desk.open, 0)
@@ -493,12 +496,14 @@ private final class Desk: @unchecked Sendable {
 
     func microphone() -> any AudioSource { DeskMicrophone(desk: self) }
     private var stuck: DispatchSemaphore?, fails = false
-    /// The next connection waits, and then may not open.
-    func setStuck(_ semaphore: DispatchSemaphore?, connectFails: Bool) { lock.withLock { (stuck, fails) = (semaphore, connectFails) } }
-    func connect() throws -> any TranscriptionSocket {
+    /// The next microphone waits, and then may not open.
+    func setStuck(_ semaphore: DispatchSemaphore?, microphoneFails: Bool) { lock.withLock { (stuck, fails) = (semaphore, microphoneFails) } }
+    func waitForMicrophone() throws {
         let (stuck, fails) = lock.withLock { (self.stuck, self.fails) }
         stuck?.wait()
-        if fails { throw ProviderError.network }
+        if fails { throw ProviderError.invalidConfig("No microphone.") }
+    }
+    func connect() throws -> any TranscriptionSocket {
         let socket = DeskSocket()
         socket.push(#"{"type":"session.updated"}"#)
         lock.withLock { made.append(socket) }
@@ -524,6 +529,7 @@ private final class DeskMicrophone: AudioSource, @unchecked Sendable {
     private let desk: Desk
     init(desk: Desk) { self.desk = desk }
     func start() throws -> AsyncStream<Data> {
+        try desk.waitForMicrophone()
         let (stream, input) = AsyncStream<Data>.makeStream()
         desk.set(ObjectIdentifier(self), input)
         return stream

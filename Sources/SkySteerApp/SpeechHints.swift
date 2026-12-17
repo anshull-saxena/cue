@@ -3,11 +3,11 @@ import Carbon.HIToolbox
 import Providers
 
 /// What this Mac says about the user's speech: the languages they use and the names of the apps that are open. It goes
-/// to the transcription service with the audio and is never written to a file.
+/// to the transcription service when a connection opens and is never written to a file.
 enum SpeechHints {
     static let maxLanguages = 5, maxKeywords = 50
 
-    /// The languages are read now, as macOS answers about keyboards only on the main thread; the apps with each connection.
+    /// The languages are read now, as macOS answers about keyboards only on the main thread; the apps with each connection and hold.
     @MainActor static func options() -> VoiceOptions {
         var options = VoiceOptions()
         options.languages = languages(preferred: Locale.preferredLanguages, keyboards: keyboardLanguages())

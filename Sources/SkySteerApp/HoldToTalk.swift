@@ -14,7 +14,8 @@ enum TalkKeyEvent: Sendable {
     case failed(Error)
 }
 
-/// Speaks for the talk key: the microphone is open only while it is held. Input is held on the thread of the monitor;
+/// Speaks for the talk key: the microphone is open only while it is held, the transcription connection is kept ready from
+/// the start, without sound. Input is held on the thread of the monitor;
 /// the microphone opens off the main thread, so also while that is busy.
 final class HoldToTalk: @unchecked Sendable {
     private let input: VoiceInput
@@ -35,6 +36,7 @@ final class HoldToTalk: @unchecked Sendable {
         let stream = queue.stream
         worker = Task.detached { [weak self] in
             var isOpen = false
+            await input.keepReady()
             for await work in stream {
                 switch work {
                 case .gesture(let gesture, let at, let ticket):

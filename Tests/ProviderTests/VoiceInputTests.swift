@@ -430,7 +430,7 @@ final class VoiceInputTests: XCTestCase {
             let sockets = [FakeSocket(), FakeSocket()], opened = Recorder<Int>()
             var options = VoiceOptions()
             options.tick = 3600
-            if idle { options.idleLimit = 0 }
+            if idle { options.silenceLimit = 0 }
             let (clock, statuses) = (self.clock!, self.statuses!)
             let voice = VoiceInput(target: target, options: options, audio: audio,
                                    connect: { opened.add(1); return sockets[opened.all.count - 1] },
@@ -451,6 +451,154 @@ final class VoiceInputTests: XCTestCase {
             XCTAssertEqual(target.calls.last, .stop, "while the key is down words may be lost")
             await voice.abort()
         }
+    }
+
+    // MARK: A connection kept ready
+
+    /// The checks are driven by hand, apart from the first.
+    private func makeKeptVoice(_ sockets: [FakeSocket], opened: Recorder<Int>,
+                               _ configure: (inout VoiceOptions) -> Void = { _ in }) async -> VoiceInput {
+        var options = VoiceOptions()
+        (options.tick, options.readyTimeout, options.checkEvery, options.reopenAfter) = (3600, 5, 3600, 0)
+        configure(&options)
+        let (clock, statuses) = (self.clock!, self.statuses!)
+        let voice = VoiceInput(target: target, options: options, audio: audio,
+                               connect: { opened.add(1); return sockets[opened.all.count - 1] },
+                               clock: { clock.now }, onStatus: { statuses.add($0) })
+        socket = sockets[0]
+        await voice.keepReady()
+        await waitUntil { sockets[0].sentTypes == ["session.update"] }
+        return voice
+    }
+
+    func testAKeptConnectionIsOpenBeforeTheFirstPressWithoutAMicrophone() async throws {
+        let opened = Recorder<Int>(), voice = await makeKeptVoice([socket], opened: opened)
+        audio.startError = ProviderError.invalidConfig("The microphone is not to be opened.")
+        socket.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        await tick(voice)
+        await voice.checkConnection()
+        XCTAssertEqual(socket.sentTypes, ["session.update"])
+        XCTAssertTrue(target.calls.isEmpty && statuses.all.isEmpty, "nobody asked for it yet")
+
+        audio.startError = nil
+        try await hold(voice)
+        await letGo(voice)
+        socket.push(Server.committed("p1"))
+        socket.push(Server.completed("p1", "Open Notes."))
+        await waitUntil { self.submits.count == 1 }
+        XCTAssertEqual(opened.all.count, 1)
+        XCTAssertEqual(statuses.all, [.speaking, .transcribing, .listening])
+        await voice.abort()
+        XCTAssertTrue(socket.closed)
+        await voice.checkConnection()
+        XCTAssertEqual(opened.all.count, 1, "nothing is opened after the end")
+    }
+
+    /// It had nearly used up the time to connect when the key went down.
+    func testAPressWhileTheKeptConnectionOpensKeepsItsSoundAndItsTime() async throws {
+        let opened = Recorder<Int>(), voice = await makeKeptVoice([socket], opened: opened)
+        clock.advance(4.9)
+        try await voice.start(continuous: false)
+        clock.advance(0.4)
+        speak(0.4)
+        await waitUntil { self.statuses.all == [.speaking] }
+        await tick(voice)
+        XCTAssertEqual(socket.sentTypes, ["session.update"])
+        socket.push(Server.updated)
+        await waitUntil { self.count(self.append) == 8 }
+        XCTAssertEqual(opened.all.count, 1)
+        clock.advance(5)
+        await tick(voice)
+        XCTAssertFalse(statuses.all.contains(.failed))
+        await voice.abort()
+    }
+
+    func testALostKeptConnectionIsReplacedButNotAllTheTime() async throws {
+        for bounded in [false, true] {
+            resetFakes()
+            let sockets = [FakeSocket(), FakeSocket(), FakeSocket()], opened = Recorder<Int>()
+            let voice = await makeKeptVoice(sockets, opened: opened) { if bounded { $0.reopenAfter = 3600 } }
+            sockets[0].push(Server.updated)
+            sockets[0].drop()
+            await waitUntil { sockets[0].closed }
+            await voice.checkConnection()
+            XCTAssertEqual(opened.all.count, bounded ? 1 : 2)
+            XCTAssertTrue(target.calls.isEmpty)
+            XCTAssertFalse(statuses.all.contains(.failed))
+            // With or without a new one, a press works.
+            socket = sockets[1]
+            socket.push(Server.updated)
+            try await hold(voice)
+            XCTAssertEqual(opened.all.count, 2)
+            sockets[0].push(Server.completed("old", "Delete it."))
+            await letGo(voice)
+            socket.push(Server.committed("p1"))
+            socket.push(Server.completed("p1", "Open Notes."))
+            await waitUntil { self.submits.count == 1 }
+            XCTAssertEqual(submits, [.submit("Open Notes.", stillSpeaking: false, ticket: 2)])
+            await voice.abort()
+        }
+    }
+
+    func testASilentOrExpiringConnectionIsReplacedOnlyBetweenSentences() async throws {
+        for expires in [false, true] {
+            resetFakes()
+            let sockets = [FakeSocket(), FakeSocket()], opened = Recorder<Int>()
+            let voice = await makeKeptVoice(sockets, opened: opened) { if !expires { $0.silenceLimit = 0.3 } }
+            sockets[0].push(Server.updated)
+            try await hold(voice)
+            if expires {
+                sockets[0].push(#"{"type":"session.updated","session":{"expires_at":\#(Int(Date().timeIntervalSince1970) + 60)}}"#)
+            }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            await voice.checkConnection()
+            XCTAssertFalse(sockets[0].closed, "the key is down")
+            await voice.cancelSpeaking()
+            await voice.checkConnection()
+            XCTAssertTrue(sockets[0].closed)
+            XCTAssertEqual(opened.all.count, 2)
+            XCTAssertFalse(statuses.all.contains(.failed))
+            await voice.abort()
+        }
+    }
+
+    func testAnAnsweredPingKeepsASilentConnection() async throws {
+        let opened = Recorder<Int>(), voice = await makeKeptVoice([socket], opened: opened) { ($0.pingEvery, $0.silenceLimit) = (0, 0.5) }
+        socket.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        for _ in 0..<8 {
+            await voice.checkConnection()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertEqual(socket.pings, 8)
+        XCTAssertFalse(socket.closed)
+        XCTAssertEqual(opened.all.count, 1)
+        await voice.abort()
+    }
+
+    func testChangedAppNamesGoOutBeforeTheSoundOfAHoldAndMayBeRefused() async throws {
+        let names = Recorder<String>(), opened = Recorder<Int>()
+        names.add("Notes")
+        let voice = await makeKeptVoice([socket], opened: opened) { $0.keywords = { names.all } }
+        socket.push(Server.updated)
+        await waitUntil { await voice.currentEngine?.ready == true }
+        names.add("Slack")
+        try await voice.start(continuous: false)
+        await voice.cancelSpeaking()
+        XCTAssertEqual(count("session.update"), 1, "a tap sends nothing")
+        try await hold(voice)
+        XCTAssertEqual(socket.sentTypes.prefix(3), ["session.update", "session.update", append])
+        XCTAssertEqual(try transcription(socket.sent[1])["keywords"] as? [String], ["Notes", "Slack"])
+        socket.push(#"{"type":"error","error":{"code":"invalid_value","param":"session.audio.input.transcription.keywords"}}"#)
+        await letGo(voice)
+        socket.push(Server.committed("p1"))
+        socket.push(Server.completed("p1", "Open Slack."))
+        await waitUntil { self.submits.count == 1 }
+        try await hold(voice)
+        XCTAssertEqual(count("session.update"), 2, "unchanged names are not sent again")
+        XCTAssertFalse(socket.closed)
+        await voice.abort()
     }
 
     func testATimedOutHoldGivesItsConnectionUp() async throws {

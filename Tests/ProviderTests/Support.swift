@@ -97,7 +97,13 @@ final class FakeSocket: TranscriptionSocket, @unchecked Sendable {
     private var waiters: [CheckedContinuation<String, Error>] = []
     private var sentStorage: [String] = []
     private var closedStorage = false
+    private var pingsStorage = 0
 
+    var pings: Int { lock.withLock { pingsStorage } }
+    func ping(_ pong: @escaping @Sendable () -> Void) {
+        lock.withLock { pingsStorage += 1 }
+        pong()
+    }
     var sent: [String] { lock.lock(); defer { lock.unlock() }; return sentStorage }
     var closed: Bool { lock.lock(); defer { lock.unlock() }; return closedStorage }
     var sentTypes: [String] { sent.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["type"] as? String } }

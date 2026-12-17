@@ -4,7 +4,14 @@ import Foundation
 public protocol TranscriptionSocket: Sendable {
     func send(_ text: String) async throws
     func receive() async throws -> String
+    /// Calls `pong` when the other side answers. Never, if the connection is gone.
+    func ping(_ pong: @escaping @Sendable () -> Void)
     func close()
+}
+
+public extension TranscriptionSocket {
+    /// Without pings a connection that stays silent counts as gone.
+    func ping(_ pong: @escaping @Sendable () -> Void) {}
 }
 
 /// OpenAI realtime transcription socket (`gpt-live-transcribe`). The key travels only in the
@@ -65,6 +72,10 @@ public final class OpenAITranscriptionSocket: TranscriptionSocket, @unchecked Se
         }
     }
 
+    public func ping(_ pong: @escaping @Sendable () -> Void) {
+        task.sendPing { if $0 == nil { pong() } }
+    }
+
     public func close() {
         task.cancel(with: .normalClosure, reason: nil)
         session.invalidateAndCancel()
@@ -120,11 +131,14 @@ enum TranscriptionProtocol {
         struct Failure: Decodable {
             let code: String?
             let type: String?
+            let param: String?
         }
+        struct Session: Decodable { let expires_at: TimeInterval? }
         let type: String
         let item_id: String?
         let delta: String?
         let transcript: String?
         let error: Failure?
+        let session: Session?
     }
 }
