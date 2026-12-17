@@ -545,8 +545,10 @@ actor VoiceEngine {
         drain()
     }
 
+    /// Sound up to here belongs to this sentence, so a new connection never gets it again.
     private func endTurn(at i: Int) {
         (utterances[i].committed, utterances[i].committedAt) = (true, clock())
+        (recent, recentBytes) = ([], 0)
     }
 
     /// An item that did not start as a sentence here is sound after the microphone was closed, or after a commit of its
@@ -587,7 +589,8 @@ actor VoiceEngine {
     }
 
     /// Between two sentences a new connection takes over, and the old one is closed. The new one first gets the last
-    /// moment of sound, in case a sentence was beginning, then everything after; the microphone stays as it is.
+    /// moment of sound since the last sentence ended, in case a sentence was beginning, then everything after; the
+    /// microphone stays as it is.
     private func replaceConnection() {
         tasks.forEach { $0.cancel() }
         tasks = []

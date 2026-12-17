@@ -50,6 +50,8 @@ final class HandsFreeTests: XCTestCase {
     private func speak(_ seconds: Double = 0.3) { audio.feed(loud: true, seconds: seconds) }
     private func count(_ type: String, _ socket: FakeSocket? = nil) -> Int { (socket ?? self.socket).sentTypes.filter { $0 == type }.count }
     private let append = "input_audio_buffer.append", commit = "input_audio_buffer.commit"
+    private func appends(_ socket: FakeSocket) -> [String] { socket.sent.filter { $0.contains(append) } }
+    private func sound(loud: Bool) -> String { TranscriptionProtocol.append(pcm(loud: loud, seconds: 0.05)) }
     private var submits: [RecordingTarget.Call] { target.calls.filter { if case .submit = $0 { return true } else { return false } } }
 
     /// One sentence, from its start to its transcript.
@@ -369,8 +371,8 @@ final class HandsFreeTests: XCTestCase {
         XCTAssertEqual((try input(new.sent[0])["transcription"] as? [String: Any])?["keywords"] as? [String], ["Notes"])
         speak(0.5)
         new.push(Server.updated)
-        // The last second of sound goes again, in case a sentence was beginning, then everything after it.
-        await waitUntil { self.count(self.append, new) == 30 }
+        // Only sound from after the last sentence goes again, then everything after it.
+        await waitUntil { self.count(self.append, new) == 10 }
         old.push(Server.speechStarted("late"))
         new.push(Server.speechStarted("i2"))
         await waitUntil { self.target.calls.filter { $0 == .hold }.count == 2 }
@@ -410,6 +412,41 @@ final class HandsFreeTests: XCTestCase {
         await waitUntil { self.connections.all.count == 3 }
         XCTAssertEqual(statuses.all, [.listening])
         await voice.abort()
+    }
+
+    /// A short command just delivered is still within the last second of sound. A new connection never gets it again.
+    func testANewConnectionGetsOnlySoundFromAfterTheLastSentence() async throws {
+        for replacement in ["expiry", "drop"] {
+            resetFakes()
+            let voice = try await openReady()
+            socket.push(Server.speechStarted("i1"))
+            await waitUntil { self.target.calls == [.hold] }
+            speak(0.4)
+            await waitUntil { self.count(self.append) == 8 }
+            socket.push(Server.speechStopped("i1"))
+            await waitUntil { self.statuses.all.last == .transcribing }
+            socket.push(Server.committed("i1"))
+            socket.push(Server.completed("i1", "Stop"))
+            await waitUntil { self.submits.count == 1 }
+            audio.feed(loud: false, seconds: 0.2)
+            await waitUntil { self.count(self.append) == 12 }
+            if replacement == "expiry" {
+                clock.advance(3300)
+                await tick(voice)
+            } else {
+                socket.drop()
+            }
+            await waitUntil { self.connections.all.count == 2 }
+            let new = socket
+            speak(0.1)
+            new.push(Server.updated)
+            await waitUntil { self.count(self.append, new) == 6 }
+            XCTAssertEqual(appends(new), Array(repeating: sound(loud: false), count: 4) + Array(repeating: sound(loud: true), count: 2),
+                           "\(replacement): what came after the sentence, then what is newer")
+            XCTAssertEqual(submits.count, 1, replacement)
+            XCTAssertEqual(statuses.all.last, .listening, replacement)
+            await voice.abort()
+        }
     }
 
     func testAReplacementThatDoesNotWorkFails() async throws {
