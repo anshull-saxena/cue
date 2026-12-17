@@ -247,15 +247,26 @@ private final class HandClock: @unchecked Sendable {
 final class ScriptedSocket: TranscriptionSocket, @unchecked Sendable {
     private let stream: AsyncThrowingStream<String, Error>
     private let input: AsyncThrowingStream<String, Error>.Continuation
+    private let lock = NSLock()
+    private var types: [String] = [], isClosed = false
     init() { (stream, input) = AsyncThrowingStream<String, Error>.makeStream() }
+    /// The type of every client event sent, in order.
+    var sentTypes: [String] { lock.withLock { types } }
+    var closed: Bool { lock.withLock { isClosed } }
     func push(_ text: String) { input.yield(text) }
     func drop() { input.finish(throwing: URLError(.networkConnectionLost)) }
-    func send(_ text: String) async throws {}
+    func send(_ text: String) async throws {
+        let type = (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])?["type"] as? String
+        lock.withLock { types.append(type ?? "") }
+    }
     func receive() async throws -> String {
         for try await text in stream { return text }
         throw URLError(.cancelled)
     }
-    func close() { input.finish() }
+    func close() {
+        lock.withLock { isClosed = true }
+        input.finish()
+    }
 }
 
 private final class ScriptedAudio: AudioSource, @unchecked Sendable {

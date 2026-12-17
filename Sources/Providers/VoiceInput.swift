@@ -130,6 +130,10 @@ public final class VoiceInput: Sendable {
     /// Closes at once. Anything that arrives afterwards is discarded.
     public func abort() async { await controller.abort() }
 
+    /// Returns once every connection of this input is over: its last sentences delivered or given up, and closed.
+    /// Hands-free after `finishSpeaking` takes at most `finalTimeout` after the service is ready.
+    public func untilOver() async { await controller.untilOver() }
+
     var currentEngine: VoiceEngine? { get async { await controller.engine } }
     /// Before the last connection opened ahead of a press, or the next one.
     var reconnectPause: TimeInterval { get async { await controller.pause } }
@@ -234,6 +238,7 @@ actor VoiceController {
     }
 
     func finish() async { await engine?.finish() }
+    func untilOver() async { for other in ending + [engine].compactMap({ $0 }) { await other.untilOver() } }
     func cancelSpeaking() async { await engine?.cancelTalking() }
 
     func retire() async {
@@ -352,6 +357,8 @@ actor VoiceEngine {
     /// Push to talk: when the key was let go, until the last piece of sound is in.
     private var releasedAt: TimeInterval?
     private(set) var status: VoiceStatus = .off
+    /// Those waiting for the end of the connection.
+    private var overWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(target: any SpeechTarget, options: VoiceOptions, audio: any AudioSource,
          connect: @escaping @Sendable () throws -> any TranscriptionSocket, continuous: Bool,
@@ -748,6 +755,14 @@ actor VoiceEngine {
         (withheld, releasedAt) = (nil, nil)
         utterances = []
         onOver(self, error)
+        let waiters = overWaiters
+        overWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    func untilOver() async {
+        guard !isOver else { return }
+        await withCheckedContinuation { overWaiters.append($0) }
     }
 
     /// `id` names the connection that was lost; nil is the one in use.

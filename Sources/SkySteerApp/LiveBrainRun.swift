@@ -112,7 +112,9 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private var hold: HoldToTalk?
     /// The latest start or close of voice. A start that finds a newer one gives up.
     private var voiceRequest = 0
-    /// Closes every microphone taken away so far, in order.
+    /// Hands-free turned off, with sentences still on their way. Kept until it is over, so they arrive.
+    private var finishing: [VoiceInput] = []
+    /// Closes every microphone taken away so far, in order, and waits for what they still deliver.
     private var closing: Task<Void, Never>?
     private var closed = false
     /// Typed words that are still waiting for the keyboard to be back with the user's app.
@@ -256,18 +258,26 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     /// delivered as usual, so the task it changes does not wait for it in vain; nothing said afterwards is heard.
     func stopVoice() { closeVoice(finishing: true) }
 
-    /// `finishing: false`: nothing said counts from here on, and the microphone closes right after.
+    /// `finishing: false`: nothing said counts from here on, and every microphone closes right after, also one that
+    /// is still delivering.
     private func closeVoice(finishing: Bool = false) {
         let request = voiceRequest, hold = hold
         voiceRequest += 1
-        if !finishing { bridge.setHearing(false) }
+        if !finishing {
+            bridge.setHearing(false)
+            for input in self.finishing { Task { await input.abort() } }
+        }
         guard let input = voice else { return hold?.handsFreeEnded(request) ?? () }
         voice = nil
+        if finishing { self.finishing.append(input) }
         let earlier = closing
         closing = Task {
             await earlier?.value
             if finishing { await input.finishSpeaking() } else { await input.abort() }
+            // The key may have the microphone back before the last transcript is in.
             hold?.handsFreeEnded(request)
+            await input.untilOver()
+            self.finishing.removeAll { $0 === input }
         }
     }
 
