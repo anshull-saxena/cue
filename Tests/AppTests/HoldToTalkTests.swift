@@ -186,6 +186,30 @@ import SkySteerCore
         }
     }
 
+    /// Hands-free turned off and on quickly: the two hand-overs may run in either order, and the older one, cancelled,
+    /// ends only itself.
+    func testAnOlderHandOverNeverGivesTheKeyBackWhileANewerOneHasIt() async {
+        let desk = Desk(), speech = HeldSpeech(bridge: bridge, log: nil)
+        let input = VoiceInput(target: speech, audio: desk.microphone(), connect: { try desk.connect() }, onStatus: { _ in })
+        let hold = HoldToTalk(input: input, speech: speech, mayListen: { true }, log: nil, notify: { _ in })
+        await until { desk.sockets.count == 1 }
+        await hold.handOver(to: 2)
+        await hold.handOver(to: 1)
+        hold.handsFreeEnded(1)
+        hold.take(.pressed)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual([desk.sockets.count, desk.mostOpen], [1, 0], "hands-free still has the microphone")
+        XCTAssertTrue(desk.sockets[0].isClosed)
+        hold.take(.released)
+        hold.handsFreeEnded(2)
+        await until { desk.sockets.count == 2 }
+        hold.take(.pressed)
+        await until { desk.open == 1 }
+        hold.take(.tapped)
+        await until { desk.open == 0 }
+        await hold.close()
+    }
+
     func testWithoutMicrophoneAccessThereIsNoConnectionBeforeAHoldThatHasIt() async {
         await run.shutdown()
         let desk = Desk(), allowed = Flag(false)

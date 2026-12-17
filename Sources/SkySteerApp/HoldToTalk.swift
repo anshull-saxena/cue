@@ -66,7 +66,8 @@ final class HoldToTalk: @unchecked Sendable {
     /// From here on the key opens nothing. Returns once the microphone it had is closed, in order with every press
     /// before. A sentence let go of is still delivered.
     func handOver(to request: Int) async {
-        lock.withLock { handsFree = request }
+        // Hand-overs may run in either order, and an older request never replaces a newer one.
+        lock.withLock { if handsFree.map({ request > $0 }) ?? true { handsFree = request } }
         await withCheckedContinuation { done in
             if case .enqueued = queue.continuation.yield(.handOver(done)) { return }
             done.resume()
