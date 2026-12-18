@@ -1,12 +1,12 @@
 # Setup, Permissions, and Troubleshooting
 
-This guide covers the first task, voice and controls, known limits, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. What is sent to OpenAI and what a task may do by itself is in [Privacy, cost and safety](privacy-and-safety.md).
+This guide covers the first task, using a local model, voice and controls, known limits, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. What is sent to your chosen provider and what a task may do by itself is in [Privacy, cost and safety](privacy-and-safety.md).
 
 ## First task
 
-You need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`. Under **Connect OpenAI** in the setup window you can pick GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra, or choose **Other…** and type another model. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
+You need your own OpenAI API key with billing and access to an image-capable model, or an OpenAI-compatible local model server on this Mac (see [Use a local model](#use-a-local-model)). For OpenAI, the default is `gpt-6.1-terra`. Under **Connect a Model** in the setup window you can pick GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra, or choose **Other…** and type another model. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
 
-**Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
+**Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to your chosen model provider.
 
 1. Under **Allow Mac Access**, choose **Allow** for **Screen Recording** and **Accessibility**, before pasting your key. macOS may ask to quit and reopen Open Voice Cursor, which clears a pasted key that has not been checked yet.
 2. Paste your key, choose **Check Model**, and wait for **Connected**.
@@ -43,7 +43,7 @@ The task, the microphone and the session end separately:
 | Stop a task by voice or text | Say or type it in your own words. Input pauses as soon as you start speaking. Ending the task takes a reply from the model, which tells stopping the work from pressing a Cancel button. Use **Esc** or **Stop** when it must not depend on that. |
 | Turn hands-free off | The microphone button, Right Command twice or **Stop Talking** in the menu bar. The microphone closes at once; a sentence you were saying is still carried out, except words begun in about the last half second, which OpenAI has not yet recognized as speech. It stays off until you turn it on again. |
 | Turn Execute off | **End Session**. |
-| Try faster replies | With GPT-6.1 Terra, set [**Effort**](setup.md#reasoning-effort) under **Connect OpenAI** in **Settings…** to `none`. It skips reasoning and may make more mistakes. |
+| Try faster replies | With GPT-6.1 Terra, set [**Effort**](setup.md#reasoning-effort) under **Connect a Model** in **Settings…** to `none`. It skips reasoning and may make more mistakes. |
 
 Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. Open Voice Cursor takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends.
 
@@ -62,9 +62,35 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Now** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and controls](#voice-and-controls) for what each control ends and what it keeps.
 
+## Use a local model
+
+**Experimental.** Typed instructions only; voice is off with a local model even if an OpenAI key is saved. Tested with `mlx-vlm` 0.8.5 serving `mlx-community/Qwen3-VL-4B-Instruct-4bit` on a 24 GB Apple M5, where it passes a 10-target click test in 22 s but fails tasks that need planning several steps.
+
+Open Voice Cursor can talk to a local server on this Mac that speaks the OpenAI-compatible streaming Chat Completions API (`POST http://127.0.0.1:<port>/v1/chat/completions`), such as `mlx-vlm`, LM Studio, Ollama, or llama.cpp. Screenshots and instructions are sent directly to the local server you chose on this Mac; Open Voice Cursor never reads an OpenAI key or connects to OpenAI while **Local model** is selected. Because the local server is outside Open Voice Cursor, what that server logs or forwards is controlled by how you configure it.
+
+1. Start an OpenAI-compatible Chat Completions server on `127.0.0.1` with a vision-capable model loaded, for example:
+
+```sh
+python -m mlx_vlm.server --model <model> --host 127.0.0.1 --port 8080
+```
+
+2. Open **Settings…**, expand **Connect a Model**, and select **Local model**.
+3. Enter the server **port** (default `8080`) and the exact **model** name your server expects. No API key is needed or sent.
+4. Choose **Check Model** (this sends a synthetic test image to your local server with a 300-second timeout and automatically finds whether the model answers in image pixels or 0–1000 coordinates), then choose **Start Now**.
+
+With **Local model**, tasks are typing-only, send only the current screenshot, run one command per turn (`click`, `key`, `type`, `wait`, `done`, `finish`, `ask_user`, `cancel_current_task`), skip warm-up requests, and stop after 40 turns.
+
+For scripted runs, set these defaults before launch (**Check Model** is still needed after each launch):
+
+```sh
+defaults write io.github.withalignai.skysteer provider local
+defaults write io.github.withalignai.skysteer localPort -int 8080
+defaults write io.github.withalignai.skysteer localModel my-vision-model
+```
+
 ## Reasoning effort
 
-Set **Effort** under **Connect OpenAI** in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`, and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
+Set **Effort** under **Connect a Model** (with **OpenAI** selected) in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`, and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
 
 | Model | Efforts |
 | --- | --- |
@@ -120,7 +146,7 @@ Turning Screen Recording or Accessibility off ends Execute. Turning it on again 
 
 `Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch Open Voice Cursor another way and it inherits that variable, Open Voice Cursor can use it when the key field is empty. **Forget Key** ends the session, clears the pasted key and removes it from the Keychain, where Open Voice Cursor saves a key once it passes **Check Model**. To remove an inherited key, quit and reopen the app without that variable.
 
-- **Check Model fails:** Verify OpenAI billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app. If your account does not have access to the default model, open **Connect OpenAI** in **Settings…** and enter another image-capable OpenAI model.
+- **Check Model fails:** For OpenAI, verify billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app; if your account does not have access to the default model, open **Connect a Model** in **Settings…** and enter another image-capable OpenAI model. For a local model, make sure the server is running on `127.0.0.1` at the configured port with the named vision model loaded.
 - **macOS blocks a copied app:** Build from a checkout you trust on your own Mac instead of copying an unsigned or ad-hoc bundle from elsewhere. Keep Gatekeeper enabled.
 
 ## Task History and diagnostics

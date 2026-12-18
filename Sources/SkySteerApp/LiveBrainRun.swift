@@ -107,6 +107,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private let screen: LiveScreen
     private let takeover: Takeover?
     private let makeVoice: MakeVoice
+    private let supportsVoice: Bool
     /// Hands-free.
     private var voice: VoiceInput?
     private var hold: HoldToTalk?
@@ -125,7 +126,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     static func make(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(),
                      talkKey: TalkKeySetting = TalkKeySetting(), capsule: LiveCapsule? = nil,
                      callbacks: LiveCallbacks) async throws -> LiveBrainRun {
-        guard let key = config.apiKey, !key.isEmpty else { throw Rejection.unavailable }
+        let key = config.apiKey ?? ""
+        if config.provider.requiresKey, key.isEmpty { throw Rejection.unavailable }
         let gate = LiveGate()
         let screen = Self.screen(closing: gate, onFailure: callbacks.onCaptureStopped)
         do { try await screen.start() } catch {
@@ -134,9 +136,15 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
         let sink = EventSink(), log = try? LiveRunLog()
         let recorder = SessionRecorder(toggle: recording, trace: log?.path, build: BuildInfo.revision, model: config.model)
+        let connect: (@Sendable () throws -> any ResponsesChannel)?
+        if config.provider.usesWebSocket {
+            connect = { try ResponsesSocket(apiKey: key) }
+        } else {
+            connect = nil
+        }
         let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(capsule: capsule),
                               sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
-                              connect: { try ResponsesSocket(apiKey: key) }, recorder: recorder)
+                              connect: connect, recorder: recorder)
         let box = WeakBrain(brain)
         let bridge = LiveBridge(gate: brain.gate) { work in
             DispatchQueue.main.async { MainActor.assumeIsolated { if let brain = box.brain { work(brain) } } }
@@ -148,12 +156,23 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             throw error
         }
         brain.start()
-        WarmUp.run(config) { brain.prime() }
+        if config.provider.supportsWarmUp {
+            WarmUp.run(config) { brain.prime() }
+        }
         let onLevel = callbacks.onAudioLevel
-        let run = LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover) { target, key, status in
+        let run = LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover,
+                               supportsVoice: config.provider.supportsVoice) { target, key, status in
             VoiceInput(target: target, apiKey: key, options: SpeechHints.options(), onStatus: status, onLevel: onLevel)
         }
-        run.listenToTalkKey(apiKey: key, log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
+        if config.provider.supportsVoice {
+            run.listenToTalkKey(apiKey: key, log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
+        } else {
+            // Local mode never opens OpenAI transcription; notify only on a real hold release or double tap.
+            let notify = callbacks.onTalkKey
+            bridge.setTalk { gesture in
+                if gesture == .released || gesture == .doubleTapped { notify(.unavailable) }
+            }
+        }
         return run
     }
 
@@ -181,9 +200,9 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     /// Tests pass a voice without a microphone or network.
-    init(brain: LiveBrain, bridge: LiveBridge, screen: LiveScreen, takeover: Takeover?,
+    init(brain: LiveBrain, bridge: LiveBridge, screen: LiveScreen, takeover: Takeover?, supportsVoice: Bool = true,
          makeVoice: @escaping MakeVoice = { VoiceInput(target: $0, apiKey: $1, onStatus: $2) }) {
-        (self.brain, self.bridge, self.screen, self.takeover) = (brain, bridge, screen, takeover)
+        (self.brain, self.bridge, self.screen, self.takeover, self.supportsVoice) = (brain, bridge, screen, takeover, supportsVoice)
         self.makeVoice = makeVoice
     }
 
@@ -224,6 +243,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
+        guard supportsVoice else { throw ProviderError.invalidConfig("Voice is not available with a local model.") }
         stopVoice()
         let request = voiceRequest, hold = hold
         // Every older microphone is closed before the new one opens, and before anything said counts again.

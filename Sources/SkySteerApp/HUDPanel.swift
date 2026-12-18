@@ -261,6 +261,7 @@ struct HUDView: View {
             holding: model.holding,
             talkPending: model.talkPending,
             microphoneRefused: model.wasRefused(.microphone),
+            voiceAvailable: model.supportsVoice,
             voiceActivity: model.voiceActivity,
             isRecording: model.isRecording,
             notice: model.notice,
@@ -388,6 +389,7 @@ struct HUDView: View {
             talking: model.talking,
             holding: model.holding,
             talkPending: model.talkPending,
+            voiceAvailable: model.supportsVoice,
             talkKeyName: model.talkKey.name
         )
         let tint: Color? = viewModel.microphoneHolding
@@ -395,7 +397,7 @@ struct HUDView: View {
             : viewModel.microphoneActive ? Color(nsColor: .systemBlue) : nil
         return HUDCircleButton(
             label: label,
-            hint: viewModel.microphoneActive ? nil : "Or hold \(model.talkKey.name) to talk.",
+            hint: !model.supportsVoice ? AppModel.localVoiceNotice : viewModel.microphoneActive ? nil : "Or hold \(model.talkKey.name) to talk.",
             tintFill: tint,
             onHover: { setHover(.microphone, $0) },
             action: { Task { await model.toggleTalk() } }

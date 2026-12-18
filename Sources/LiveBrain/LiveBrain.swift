@@ -126,9 +126,17 @@ public struct Sent: Sendable {
         (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
             = (options, key, frames, desktop, gate, log, onEvent)
         self.recorder = recorder
-        socket = connect.map { LiveSocket(log: log, connect: $0) }
+        socket = options.provider.usesWebSocket ? connect.map { LiveSocket(log: log, connect: $0) } : nil
+        let provider = options.provider
+        let defaultSession = LiveAPI.session(for: provider)
         self.reader = reader ?? { request, log, first, line in
-            try await LiveAPI.read(request, log: log, onFirst: first, onLine: line)
+            switch provider.wireFormat {
+            case .responses:
+                try await LiveAPI.read(request, log: log, session: defaultSession, onFirst: first, onLine: line)
+            case .chatCompletions:
+                try await LiveAPI.readChat(request, localAddress: provider.destinationAddress, log: log,
+                                           session: defaultSession, onFirst: first, onLine: line)
+            }
         }
         executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
         executor.checkUser = { [weak self] in
@@ -373,7 +381,10 @@ public struct Sent: Sendable {
     }
 
     /// Takes the slow first-request cost with a synthetic image. Runs no command and sends no screen.
-    public func prime() { Self.prime(options: options, key: key, log: log) }
+    public func prime() {
+        guard options.provider.supportsWarmUp else { return }
+        Self.prime(options: options, key: key, log: log)
+    }
 
     /// The same request whatever effort the session uses: `low`, which every offered model takes.
     nonisolated static func primeRequest(options: LiveOptions, key: String) throws -> URLRequest {
@@ -385,10 +396,97 @@ public struct Sent: Sendable {
     }
 
     public nonisolated static func prime(options: LiveOptions, key: String, log: LiveRunLog? = nil) {
+        guard options.provider.supportsWarmUp else { return }
         guard let request = try? primeRequest(options: options, key: key) else { return }
         Task.detached {
             let first = await LiveAPI.prime(request)
             log?.write("prime_done", first.map { ["first_output_ms": ($0 * 10).rounded() / 10] } ?? [:])
+        }
+    }
+
+    /// Runs Check Model for a Chat Completions provider using the same request builder, SSE reader, `<think>` filter,
+    /// line parser, and `VisionMarker` hit test as a real turn. Sends one request with the 0–1000 prompt, evaluates
+    /// the returned click as both image pixels and 0–1000 coordinates, and returns the unique matching unit.
+    @discardableResult
+    public nonisolated static func checkVision(config: ProviderConfig, marker: VisionMarker = .randomUnambiguous(),
+                                               session: URLSession? = nil) async throws -> CoordinateSpace {
+        try config.validate()
+        try Task.checkCancellation()
+        var options = LiveOptions(config: config)
+        options.coordinates = .thousandths
+        let profile = options.profile
+        let jpeg = try ImageEncoder.jpeg(marker.frame())
+        let size = CGSize(width: marker.width, height: marker.height)
+        let frame = LiveFrame(id: 1, jpeg: jpeg, geometry: LiveGeometry(display: CGRect(origin: .zero, size: size), pixels: size),
+                              capturedAt: nowMs())
+        let history: [[String: Any]] = [["role": "user", "content": "Instruction: \(VisionMarker.task)"]]
+        let body = LiveAPI.chatBody(options: options, history: history, frame: frame)
+        let request = try LiveAPI.chatRequest(options: options, body: body)
+        final class LineCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var lines: [String] = []
+            func add(_ line: String) { lock.withLock { lines.append(line) } }
+            var all: [String] { lock.withLock { lines } }
+        }
+        let collector = LineCollector()
+        let readTask = Task {
+            try await LiveAPI.readChat(request, localAddress: config.provider.destinationAddress, log: nil,
+                                       session: session ?? LiveAPI.session(for: config.provider),
+                                       onFirst: {}, onLine: { collector.add($0) })
+        }
+        let timeout = config.provider.requestTimeout
+        let watchdog = Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(timeout, 0.01) * 1_000_000_000))
+            if !Task.isCancelled { readTask.cancel() }
+        }
+        defer { watchdog.cancel(); readTask.cancel() }
+        do {
+            try await withTaskCancellationHandler {
+                try await readTask.value
+            } onCancel: {
+                watchdog.cancel()
+                readTask.cancel()
+            }
+        } catch ProviderError.cancelled where !Task.isCancelled {
+            throw ProviderError.timeout
+        } catch is CancellationError where !Task.isCancelled {
+            throw ProviderError.timeout
+        }
+        let lines = collector.all
+        guard !lines.isEmpty else {
+            throw ProviderError.visionCheckFailed("the reply was empty")
+        }
+        var firstStep: Step?
+        for line in lines {
+            do {
+                firstStep = try Step(line: line)
+                break
+            } catch let error as CommandError where error.code == CommandError.notACommand {
+                continue
+            } catch {
+                throw ProviderError.visionCheckFailed("the reply was not a valid command")
+            }
+        }
+        guard let step = firstStep else {
+            throw ProviderError.visionCheckFailed("the reply was not a valid command")
+        }
+        guard profile.allowedCommands.contains(step.name),
+              case .click(let x, let y, .left) = step.command else {
+            throw ProviderError.visionCheckFailed("the reply was not a single click")
+        }
+        let rawPoint = CGPoint(x: x, y: y)
+        let asPixels = marker.accepts(rawPoint)
+        let asThousandths = CoordinateSpace.thousandths.pointToPixels(rawPoint, imageSize: size)
+            .map { marker.accepts($0) } ?? false
+        switch (asPixels, asThousandths) {
+        case (true, false):
+            return .pixels
+        case (false, true):
+            return .thousandths
+        case (false, false):
+            throw ProviderError.visionCheckFailed("the click missed the marker")
+        case (true, true):
+            throw ProviderError.visionCheckFailed("the coordinate unit could not be determined")
         }
     }
 
@@ -498,7 +596,7 @@ public struct Sent: Sendable {
             }
             if let ending = result.ending, pending.isEmpty, !stopRequested {
                 // Someone who asks for a hard task wants it tried another way before it is given up.
-                if case .stuck = ending, !verifying, !mustHold, pushbacks < Self.maxPushbacks {
+                if case .stuck = ending, options.profile.pushesBackOnStuck, !verifying, !mustHold, pushbacks < Self.maxPushbacks {
                     pushBack()
                     continue
                 }
@@ -658,11 +756,12 @@ public struct Sent: Sendable {
     private func turn(_ frame: LiveFrame) async throws -> (ending: Ending?, cancelled: Bool, pacing: Pacing) {
         var options = self.options
         options.effort = effort
+        let profile = options.profile
         var request = LiveRequest(options: options, history: history, frame: frame, chain: chain)
         chain = nil
         let front = desktop.frontApp(), focus = desktop.focusedElement()
         if let app = front?.bundleID { request.focus = " In front: \(app)." + (focus.map { " Keyboard focus: \($0.role)." } ?? "") }
-        if let region = closeUp {
+        if profile.maxImages > 1, let region = closeUp {
             do {
                 request.detail = try frame.detail(x: region.minX, y: region.minY, width: region.width, height: region.height)
                 taskLog?.write("looked_closer")
@@ -670,7 +769,7 @@ public struct Sent: Sendable {
         }
         closeUp = nil
         request.notes = ledger.notesBlock
-        request.earlier = earlierScreens.see(frame, app: front?.bundleID)
+        request.earlier = profile.maxImages > 1 ? earlierScreens.see(frame, app: front?.bundleID) : []
         // A scroll that moved nothing is how the model learns that it reached the end.
         if let old = scrolledFrom, !old.signature.isEmpty, !frame.signature.isEmpty, !frame.differsMaterially(from: old) {
             request.focus += " The screen did not change after your last scroll: you may be at the end of it."
@@ -683,6 +782,7 @@ public struct Sent: Sendable {
         let log = taskLog?.scoped(["request": turnCount]), read = reader
         requestLog = log
         let socket = socketFailed ? nil : socket, key = key, box = ReplyBox(), sending = request
+        let bufferUntilStreamEnds = profile.bufferUntilStreamEnds
         streaming = true
         let turn = turnCount, run = self.run, started = nowMs()
         let received = recorder?.isRecording(taskCount) == true ? ReceivedReply() : nil
@@ -691,10 +791,19 @@ public struct Sent: Sendable {
         let readerTask = Task.detached { [weak self] in
             let failure: Error?
             do {
+                final class BufferedLines: @unchecked Sendable {
+                    var items: [(String, Double)] = []
+                }
+                let buffered = BufferedLines()
                 let first: @Sendable () -> Void = { continuation.yield(.first(nowMs())) }
                 let line: (String) -> Void = {
+                    let at = nowMs()
                     received?.add($0)
-                    continuation.yield(.line($0, nowMs()))
+                    if bufferUntilStreamEnds {
+                        buffered.items.append(($0, at))
+                    } else {
+                        continuation.yield(.line($0, at))
+                    }
                 }
                 do {
                     guard let socket else { throw LiveSocket.Unavailable(reason: "") }
@@ -707,7 +816,12 @@ public struct Sent: Sendable {
                     try Task.checkCancellation()
                     try await read(sending.http(key: key), log, first, line)
                 }
-                if !Task.isCancelled { received?.finish() }
+                if !Task.isCancelled {
+                    if bufferUntilStreamEnds {
+                        for (text, at) in buffered.items { continuation.yield(.line(text, at)) }
+                    }
+                    received?.finish()
+                }
                 failure = nil
             } catch {
                 failure = error
@@ -738,7 +852,8 @@ public struct Sent: Sendable {
                 }
                 continue
             }
-            if commands == options.maxCommandsPerTurn { results.append("only \(commands) commands run per turn"); break }
+            let commandLimit = min(options.maxCommandsPerTurn, profile.maxCommandsPerTurn)
+            if commands == commandLimit { results.append("only \(commands) commands run per turn"); break }
             if cutShort {
                 guard (try? Step(line: line))?.command.usesKeyboard == true else {
                     wokeUp = true
@@ -760,7 +875,7 @@ public struct Sent: Sendable {
                 break
             }
             let step: Step
-            do { step = try Step(line: line) } catch let error as CommandError {
+            do { step = try Step(line: line, coordinates: profile.coordinates, imageSize: frame.geometry.pixels) } catch let error as CommandError {
                 // Only the fixed command name and reason code are logged, never the line itself.
                 let known = Step.knownName(in: line)
                 log?.write("line_rejected", ["name": known ?? "other", "reason": error.code, "line": lineCount, "utterance": utterance])
@@ -775,6 +890,16 @@ public struct Sent: Sendable {
                 invalid = error.code
                 refusal = .invalid
                 emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command Open Voice Cursor could not read."))
+                break
+            }
+            if !profile.allowedCommands.contains(step.name) {
+                log?.write("line_rejected", ["name": step.name, "reason": CommandError.unsupportedValue, "line": lineCount, "utterance": utterance])
+                recorder?.record("line_rejected", task: taskCount,
+                                 Self.recordedRejected(request: turn, line: lineCount, text: line, reason: CommandError.unsupportedValue, name: step.name))
+                results.append("\(step.name): not available for this model")
+                invalid = CommandError.unsupportedValue
+                refusal = .invalid
+                emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command that is not available."))
                 break
             }
             // Keys for an app the reply has brought to the front need no new picture. A point is from the picture before it.

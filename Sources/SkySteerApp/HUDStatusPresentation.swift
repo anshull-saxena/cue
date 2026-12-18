@@ -65,6 +65,7 @@ struct HUDPresentation: Equatable {
         holding: Bool,
         talkPending: Bool,
         microphoneRefused: Bool,
+        voiceAvailable: Bool = true,
         voiceActivity: AppModel.VoiceActivity = .idle,
         isRecording: Bool,
         notice: String?,
@@ -124,6 +125,7 @@ struct HUDPresentation: Equatable {
                 holding: holding,
                 talkPending: talkPending,
                 microphoneRefused: microphoneRefused,
+                voiceAvailable: voiceAvailable,
                 activeVoice: activeVoice,
                 notice: notice,
                 talkHint: talkHint,
@@ -153,10 +155,12 @@ struct HUDPresentation: Equatable {
         talking: Bool,
         holding: Bool,
         talkPending: Bool,
+        voiceAvailable: Bool = true,
         talkKeyName: String
     ) -> String {
         switch control {
         case .microphone:
+            if !voiceAvailable { return AppModel.localVoiceNotice }
             if holding { return "Listening while holding \(talkKeyName)" }
             if talking { return "Turn off hands-free" }
             if talkPending { return "Cancel microphone request" }
@@ -178,6 +182,7 @@ struct HUDPresentation: Equatable {
         holding: Bool,
         talkPending: Bool,
         microphoneRefused: Bool,
+        voiceAvailable: Bool,
         activeVoice: AppModel.VoiceActivity,
         notice: String?,
         talkHint: String?,
@@ -192,7 +197,7 @@ struct HUDPresentation: Equatable {
         }
 
         // The microphone is closed and nothing runs, so the capsule says how to speak, unless macOS would not allow it.
-        let canHold = isLive && !talking && !holding && !talkPending && !microphoneRefused
+        let canHold = isLive && voiceAvailable && !talking && !holding && !talkPending && !microphoneRefused
         let howToTalk: HUDBubbleContent? = canHold ? .hint("Hold \(talkKeyName) to talk") : nil
 
         let extraNotice = notice.flatMap { value in
@@ -201,7 +206,7 @@ struct HUDPresentation: Equatable {
 
         if activeVoice == .speaking {
             if let hovered {
-                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
             let detail = holding ? "Holding \(talkKeyName)…" : (hud.phase == .asking ? hud.detail : extraNotice)
             return .status(label: "Listening", detail: detail, tone: holding ? .warning : .accent, action: nil)
@@ -209,7 +214,7 @@ struct HUDPresentation: Equatable {
 
         if activeVoice == .transcribing {
             if let hovered {
-                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
             return .status(label: "Transcribing", detail: extraNotice, tone: .accent, action: nil)
         }
@@ -217,7 +222,7 @@ struct HUDPresentation: Equatable {
         switch hud.phase {
         case .listening:
             if let hovered {
-                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
             let detail = holding ? "Holding \(talkKeyName)…" : extraNotice
             return .status(label: "Listening", detail: detail, tone: holding ? .warning : .accent, action: nil)
@@ -268,13 +273,13 @@ struct HUDPresentation: Equatable {
 
         case .stopped:
             if let hovered {
-                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
             return .status(label: "Stopped", detail: hud.detail ?? extraNotice ?? talkHint, tone: .neutral, action: nil)
 
         case .done:
             if let hovered {
-                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
             if doneDismissed {
                 if let extraNotice {
@@ -294,7 +299,7 @@ struct HUDPresentation: Equatable {
 
         case .answered:
             if let hovered {
-                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
             if !answerOpen {
                 if let extraNotice {
@@ -311,7 +316,7 @@ struct HUDPresentation: Equatable {
                 return nil
             }
             if let hovered {
-                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, talkKeyName: talkKeyName))
+                return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
             if let notice {
                 return .status(label: "Notice", detail: notice, tone: .accent, action: .dismissNotice)

@@ -24,9 +24,19 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
 
     /// One process-wide transport, so checking the model again reuses its open TLS / HTTP/2 connection.
     public static let shared = URLSessionTransport()
+    /// Long-timeout transport for local model servers that may take time to load weights.
+    public static let local = URLSessionTransport(timeout: 300, direct: true)
 
-    public init(timeout: TimeInterval = 60) {
+    public init(timeout: TimeInterval = 60, direct: Bool = false) {
+        session = Self.ephemeralSession(timeout: timeout, direct: direct)
+    }
+
+    /// Ephemeral session with no cache, no cookies, no credential store, and every redirect refused.
+    /// `direct` also ignores the system proxy settings, so a request to a server on this Mac cannot be
+    /// handed to a proxy (a PAC file or a proxy app may not exempt 127.0.0.1).
+    package static func ephemeralSession(timeout: TimeInterval, direct: Bool = false) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
+        if direct { configuration.connectionProxyDictionary = [:] }
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpShouldSetCookies = false
@@ -37,7 +47,7 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         configuration.timeoutIntervalForResource = max(timeout * 4, 120)
         configuration.waitsForConnectivity = false
         configuration.httpMaximumConnectionsPerHost = 4
-        session = URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
     }
 
     deinit { session.finishTasksAndInvalidate() }
@@ -138,7 +148,7 @@ final class StreamBox: @unchecked Sendable {
 
 /// Runs `work` in a task and exposes it as a `ModelStream`. `cancel()` ends the stream at once with
 /// `ProviderError.cancelled` and cancels the underlying URL task; later events are dropped.
-func makeModelStream(_ work: @escaping @Sendable (StreamBox) async throws -> Void) -> ModelStream {
+func makeModelStream(localAddress: String? = nil, _ work: @escaping @Sendable (StreamBox) async throws -> Void) -> ModelStream {
     let (events, continuation) = AsyncThrowingStream<ModelEvent, Error>.makeStream()
     let box = StreamBox(continuation)
     let task = Task {
@@ -146,7 +156,7 @@ func makeModelStream(_ work: @escaping @Sendable (StreamBox) async throws -> Voi
             try await work(box)
             if Task.isCancelled { box.finish(throwing: ProviderError.cancelled) } else { box.finish() }
         } catch {
-            box.finish(throwing: ProviderError.from(error, cancelled: Task.isCancelled))
+            box.finish(throwing: ProviderError.from(error, cancelled: Task.isCancelled, localAddress: localAddress))
         }
     }
     continuation.onTermination = { _ in task.cancel() }

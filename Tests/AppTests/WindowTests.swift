@@ -132,7 +132,7 @@ import SkySteerCore
 
         // Settings is still one menu item away.
         delegate.showConnect()
-        XCTAssertEqual(opened.map(\.title), ["Connect OpenAI"])
+        XCTAssertEqual(opened.map(\.title), ["Connect a Model"])
         XCTAssertEqual(model.generation, generation)
     }
 
@@ -176,7 +176,7 @@ import SkySteerCore
         let (model, delegate, panel) = await liveDelegate(backend)
         model.captureStopped(generation: model.generation)
         reopen(delegate)
-        XCTAssertEqual(opened.map(\.title), ["Connect OpenAI"])
+        XCTAssertEqual(opened.map(\.title), ["Connect a Model"])
         opened[0].close()
 
         await model.startExecute()

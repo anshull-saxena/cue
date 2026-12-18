@@ -17,6 +17,8 @@ import SkySteerCore
     @Published var draft: ProviderDraft { didSet { if draft != oldValue { draftChanged(from: oldValue) } } }
     @Published private(set) var permissions: [Permission: Bool] = [:]
     @Published private(set) var vision: Vision = .unchecked
+    /// Coordinate unit detected by the last passed local Check Model; nil whenever the check is not passed.
+    @Published private(set) var detectedLocalCoordinates: CoordinateSpace?
     @Published private(set) var notice: String?
     /// Hands-free: the microphone stays open. Only ever the user's own choice, so a session starts without it.
     @Published private(set) var talking = false
@@ -45,6 +47,8 @@ import SkySteerCore
     private var attempt = 0
     /// The latest model check. Editing the key or model voids an older one, even if the old text comes back.
     private var visionCheck = 0
+    /// In-flight Check Model task, cancelled when a new check starts or model settings change.
+    private var visionTask: Task<CoordinateSpace, Error>?
     /// The latest press of Talk, on or off. Whatever an older one still delivers is dropped.
     private var talkRequest = 0
     private var live: LiveRun?
@@ -61,24 +65,27 @@ import SkySteerCore
     /// Creating the model never asks for a permission, reads the Keychain or opens a connection; `loadSavedKey` reads it.
     init(backend: Backend) {
         self.backend = backend
-        draft = ProviderDraft(model: backend.savedModel, effort: backend.savedEffort)
+        draft = ProviderDraft(provider: backend.savedProvider, model: backend.savedModel, effort: backend.savedEffort,
+                              localPort: backend.savedLocalPort, localModel: backend.savedLocalModel)
         talkKey = backend.talkKey
         talkKeySetting = TalkKeySetting(backend.talkKey)
         isRecording = backend.recordsSessions
         recording.isOn = isRecording
     }
 
-    /// The key saved after an earlier Check Model, once at launch. A key typed since then wins.
+    /// The OpenAI key saved after an earlier Check Model, once at launch when OpenAI is selected.
+    /// Never touches the Keychain when Local is selected. A key typed since then wins.
     func loadSavedKey() {
-        guard draft.key.isEmpty, let saved = backend.savedKey() else { return }
+        guard draft.provider == .openAI, draft.key.isEmpty, let saved = backend.savedKey() else { return }
         draft.key = saved
     }
 
     var environment: [String: String] { backend.environment }
+    var supportsVoice: Bool { draft.supportsVoice }
     var hasLive: Bool { live != nil }
     var canTakeTask: Bool { hasLive }
     /// A session that still works is ended first, so its start is never pressed twice by accident.
-    var canStart: Bool { vision == .passed && !starting && !canTakeTask }
+    var canStart: Bool { vision == .passed && (draft.provider != .local || detectedLocalCoordinates != nil) && !starting && !canTakeTask }
     var hasRequiredAccess: Bool { Permission.required.allSatisfy { permissions[$0] == true } }
     /// The user is busy with Open Voice Cursor, by task or by voice, so nothing may take the keyboard.
     var isBusy: Bool { hud.isActive || talking || talkPending || holding }
@@ -114,51 +121,95 @@ import SkySteerCore
         backend.openSettings(for: permission)
     }
 
-    /// A session keeps the key, model and effort it started with, so changing any of them ends it at once.
+    /// A session keeps the provider, key, model, port, and effort it started with, so changing any ends it.
     private func draftChanged(from old: ProviderDraft) {
+        if draft.provider != old.provider { backend.savedProvider = draft.provider.rawValue }
         if draft.model != old.model || draft.effort != old.effort {
             (backend.savedModel, backend.savedEffort) = (draft.model, draft.effort.rawValue)
+        }
+        if draft.localPort != old.localPort { backend.savedLocalPort = draft.localPort }
+        if draft.localModel != old.localModel { backend.savedLocalModel = draft.localModel }
+        if draft.provider != old.provider || draft.localPort != old.localPort || draft.localModel != old.localModel {
+            detectedLocalCoordinates = nil
+            backend.savedLocalCoordinates = nil
         }
         visionCheck += 1
         attempt += 1
         // The check does not use the effort, so its result still counts and is not paid for twice. One under way is dropped.
-        let effortOnly = draft.key == old.key && draft.model == old.model
-        if !effortOnly || vision == .checking { vision = .unchecked }
-        guard mode == .live else { return }
-        endSession()
-        notice = (effortOnly ? "The reasoning effort changed" : "The key or model changed") + ", so the session ended. "
-            + (vision == .passed ? "Choose Start Now to go on." : "Press Check Model, then Start Now.")
+        let effortOnly = draft.provider == .openAI && old.provider == .openAI
+            && draft.key == old.key && draft.model == old.model
+        if !effortOnly || vision == .checking {
+            visionTask?.cancel()
+            visionTask = nil
+            vision = .unchecked
+        }
+        if mode == .live {
+            endSession()
+            notice = (effortOnly ? "The reasoning effort changed" : "The model settings changed") + ", so the session ended. "
+                + (vision == .passed ? "Choose Start Now to go on." : "Press Check Model, then Start Now.")
+        }
+        if old.provider != .openAI && draft.provider == .openAI { loadSavedKey() }
     }
 
     /// Changing the effort would throw away a check or a start that is under way, which may have cost money already.
     var canChangeEffort: Bool { vision != .checking && !starting }
 
     func verifyModel() async {
+        visionTask?.cancel()
+        visionTask = nil
         visionCheck += 1
         let check = visionCheck
         let current = generation
         switch draft.config(environment: backend.environment) {
         case .failure(let problem):
+            if draft.provider == .local {
+                detectedLocalCoordinates = nil
+                backend.savedLocalCoordinates = nil
+            }
             vision = .failed(problem.message)
         case .success(let config):
+            if config.provider.isLocal { detectedLocalCoordinates = nil }
             vision = .checking
+            let backend = self.backend
+            let task = Task { try await backend.checkVision(config) }
+            visionTask = task
             let outcome: Vision
+            let detected: CoordinateSpace?
             do {
-                try await backend.checkVision(config)
+                let coordinates = try await withTaskCancellationHandler {
+                    try await task.value
+                } onCancel: {
+                    task.cancel()
+                }
                 outcome = .passed
+                detected = config.provider.isLocal ? coordinates : nil
             } catch {
                 outcome = .failed("\(Self.describe(error)).")
+                detected = nil
             }
             guard check == visionCheck else { return }
+            visionTask = nil
             vision = outcome
             if outcome == .passed {
-                // Only a pasted key that works is kept; one from the launch environment stays there.
-                let typed = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !typed.isEmpty, typed == config.apiKey { backend.saveKey(typed) }
-                if current == generation { backend.prime(config) }
-            } else if mode == .live {
-                endSession()
-                notice = "The model check failed, so Execute ended."
+                if let detected {
+                    detectedLocalCoordinates = detected
+                    backend.savedLocalCoordinates = detected.rawValue
+                }
+                // Only a pasted OpenAI key that works is kept; one from the launch environment stays there.
+                if config.provider.requiresKey {
+                    let typed = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !typed.isEmpty, typed == config.apiKey { backend.saveKey(typed) }
+                }
+                if config.provider.supportsWarmUp, current == generation { backend.prime(config) }
+            } else {
+                if config.provider.isLocal {
+                    detectedLocalCoordinates = nil
+                    backend.savedLocalCoordinates = nil
+                }
+                if mode == .live {
+                    endSession()
+                    notice = "The model check failed, so Execute ended."
+                }
             }
         }
     }
@@ -171,8 +222,8 @@ import SkySteerCore
         guard !starting, !canTakeTask else { return false }
         attempt += 1
         let request = attempt
-        guard case .success(let config) = draft.config(environment: backend.environment) else {
-            notice = "Connect OpenAI first."
+        guard case .success = draft.config(environment: backend.environment) else {
+            notice = "Connect a model first."
             return false
         }
         guard visionPassed() else { return false }
@@ -188,7 +239,11 @@ import SkySteerCore
             return false
         }
         // Another check may have started while macOS was asking.
-        guard visionPassed() else { return false }
+        guard visionPassed(),
+              case .success(let config) = draft.config(environment: backend.environment,
+                                                       localCoordinates: detectedLocalCoordinates ?? .standard) else {
+            return false
+        }
         let current = beginGeneration(.live)
         starting = true
         let callbacks = LiveCallbacks(
@@ -223,7 +278,7 @@ import SkySteerCore
     }
 
     private func visionPassed() -> Bool {
-        if vision == .passed { return true }
+        if vision == .passed, draft.provider != .local || detectedLocalCoordinates != nil { return true }
         notice = "Choose Check Model first."
         return false
     }
@@ -261,6 +316,7 @@ import SkySteerCore
     // MARK: Tasks
 
     nonisolated static let captureNotice = "Screen capture stopped. Choose Start Now to go on."
+    nonisolated static let localVoiceNotice = "Voice is not available with a local model. You can still type."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow Open Voice Cursor in System Settings > Privacy & Security, then choose Start Now again."
@@ -270,7 +326,8 @@ import SkySteerCore
     func primeForTask() {
         live?.openConnection()
         guard hasLive, vision == .passed,
-              case .success(let config) = draft.config(environment: backend.environment) else { return }
+              case .success(let config) = draft.config(environment: backend.environment),
+              config.provider.supportsWarmUp else { return }
         backend.prime(config)
     }
 
@@ -313,6 +370,10 @@ import SkySteerCore
         if talking || talkPending { return closeTalk() }
         guard let live, mode == .live else {
             notice = "Choose Start Now in Settings first. Talk needs a running session."
+            return
+        }
+        guard draft.supportsVoice else {
+            notice = Self.localVoiceNotice
             return
         }
         guard let key = draft.resolvedKey(environment: backend.environment) else {
@@ -388,6 +449,7 @@ import SkySteerCore
         case .voice(let status): held(status)
         case .toggleHandsFree: Task { await toggleTalk() }
         case .needsMicrophone: Task { await askForMicrophone(generation: generation) }
+        case .unavailable: notice = Self.localVoiceNotice
         case .failed(let error): notice = "The microphone could not start: \(Self.describe(error)). You can still type."
         }
     }

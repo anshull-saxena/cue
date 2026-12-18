@@ -11,6 +11,8 @@ enum TalkKeyEvent: Sendable {
     case toggleHandsFree
     /// The user held the key, but macOS has not allowed the microphone.
     case needsMicrophone
+    /// Voice is not available for the active model provider.
+    case unavailable
     case failed(Error)
 }
 

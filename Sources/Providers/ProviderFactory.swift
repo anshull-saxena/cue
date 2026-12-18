@@ -79,12 +79,37 @@ public struct VisionMarker: Sendable, Equatable {
         return VisionMarker(width: width, height: height, center: CGPoint(x: x, y: y), side: side)
     }
 
+    /// Smallest integer center coordinate along an axis of `length` pixels where no single coordinate value can be
+    /// accepted as both raw pixels and a 0–1000 normalized coordinate.
+    public static func unambiguousMinimum(length: Int, side: Int = 36) -> Int {
+        let reach = Double(side) / 2 + 8
+        let diff = abs(1000 - length)
+        precondition(diff > 0, "Cannot separate pixels from 0–1000 on an axis of length 1000")
+        return Int(floor(reach * Double(1000 + length) / Double(diff))) + 1
+    }
+
+    /// Random marker placed far enough from the top-left corner that no single `(x, y)` reply can be accepted as both
+    /// image pixels and 0–1000 normalized coordinates.
+    public static func randomUnambiguous(width: Int = 640, height: Int = 400, side: Int = 36) -> VisionMarker {
+        let margin = side
+        let minX = max(margin, unambiguousMinimum(length: width, side: side))
+        let minY = max(margin, unambiguousMinimum(length: height, side: side))
+        let maxX = width - margin
+        let maxY = height - margin
+        precondition(minX <= maxX && minY <= maxY, "Image too small to separate pixels from 0–1000")
+        let x = Int.random(in: minX...maxX)
+        let y = Int.random(in: minY...maxY)
+        return VisionMarker(width: width, height: height, center: CGPoint(x: x, y: y), side: side)
+    }
+
     public static let task = "Click the center of the red square."
+
+    /// Distance from the center in either axis that `accepts(_:)` allows.
+    public var reach: CGFloat { CGFloat(side) / 2 + 8 }
 
     /// Clicks within the square plus a small margin pass.
     public func accepts(_ point: CGPoint) -> Bool {
-        let reach = CGFloat(side) / 2 + 8
-        return abs(point.x - center.x) <= reach && abs(point.y - center.y) <= reach
+        abs(point.x - center.x) <= reach && abs(point.y - center.y) <= reach
     }
 
     public func frame(id: Int = 1) -> Frame {
