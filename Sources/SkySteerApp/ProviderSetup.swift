@@ -89,8 +89,10 @@ struct ProviderDraft: Equatable {
             do {
                 try config.validate()
                 return .success(config)
+            } catch let error as ProviderError {
+                return .failure(.invalidConfig(error.errorDescription ?? "The local model settings are not valid."))
             } catch {
-                return .failure(.missingLocalModel)
+                return .failure(.invalidConfig(error.localizedDescription))
             }
         }
     }
@@ -115,6 +117,7 @@ enum SetupProblem: Error, Equatable {
     case unsupportedEffort
     case invalidLocalPort
     case missingLocalModel
+    case invalidConfig(String)
 
     var message: String {
         switch self {
@@ -123,6 +126,7 @@ enum SetupProblem: Error, Equatable {
         case .unsupportedEffort: return "This model does not take that reasoning effort. Choose another one."
         case .invalidLocalPort: return "Enter a port between 1 and 65535 for the local server on 127.0.0.1."
         case .missingLocalModel: return "Enter the model name served by your local server."
+        case .invalidConfig(let reason): return reason
         }
     }
 }

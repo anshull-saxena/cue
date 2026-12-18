@@ -37,6 +37,20 @@ final class LocalProviderTests: XCTestCase {
         XCTAssertNoThrow(try config.validate())
     }
 
+    func testLocalConfigValidateReportsActualProblem() {
+        XCTAssertThrowsError(try ProviderConfig(provider: .local(port: 0), model: "qwen-vl").validate()) {
+            XCTAssertEqual($0 as? ProviderError, .invalidConfig("The local server port must be between 1 and 65535."))
+        }
+        XCTAssertThrowsError(try ProviderConfig(provider: .local(port: 70_000), model: "").validate()) {
+            XCTAssertEqual($0 as? ProviderError, .invalidConfig("The local server port must be between 1 and 65535."))
+        }
+        for badModel in [" ", "a\nb", String(repeating: "m", count: 201)] {
+            XCTAssertThrowsError(try ProviderConfig(provider: .local(port: 8080), model: badModel).validate()) {
+                XCTAssertEqual($0 as? ProviderError, .invalidConfig("The model name is empty or not valid."))
+            }
+        }
+    }
+
     func testCoordinateSpaceScalingAndValidation() {
         let size = CGSize(width: 1280, height: 800)
 

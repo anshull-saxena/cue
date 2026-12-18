@@ -206,13 +206,26 @@ import XCTest
         XCTAssertEqual(restored.draft.localPort, "11434")
         XCTAssertEqual(restored.draft.localModel, "llava")
 
-        for badPort in ["", "0", "70000", "abc", "8080/v1"] {
+        for badPort in ["", "0", "-1", "65536", "70000", "abc", "8080/v1"] {
             restored.draft.localPort = badPort
-            XCTAssertTrue(restored.draft.config(environment: [:]) == .failure(.invalidLocalPort), badPort)
+            XCTAssertEqual(restored.draft.config(environment: [:]), .failure(.invalidLocalPort), badPort)
         }
+        // A bad port is still reported as a port problem even when the model field is empty.
+        restored.draft.localPort = "0"
+        restored.draft.localModel = ""
+        XCTAssertEqual(restored.draft.config(environment: [:]), .failure(.invalidLocalPort))
+
         restored.draft.localPort = "8080"
         restored.draft.localModel = "  "
-        XCTAssertTrue(restored.draft.config(environment: [:]) == .failure(.missingLocalModel))
+        XCTAssertEqual(restored.draft.config(environment: [:]), .failure(.missingLocalModel))
+
+        // Validation failures from ProviderConfig.validate() report the actual problem, not missingLocalModel.
+        for badModel in ["model\nname", String(repeating: "m", count: 201)] {
+            restored.draft.localModel = badModel
+            let result = restored.draft.config(environment: [:])
+            XCTAssertNotEqual(result, .failure(.missingLocalModel), badModel)
+            XCTAssertEqual(result, .failure(.invalidConfig("The model name is empty or not valid.")), badModel)
+        }
     }
 
     func testHUDPresentationHidesHoldHintWhenVoiceUnavailable() {
