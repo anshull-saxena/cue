@@ -404,12 +404,16 @@ public struct Sent: Sendable {
         }
     }
 
-    /// Runs Check Model for a Chat Completions provider using the exact same request builder, prompt, SSE reader,
-    /// command parser, and coordinate conversion as a real turn, reusing `VisionMarker`'s synthetic image and hit test.
-    public nonisolated static func checkVision(config: ProviderConfig, marker: VisionMarker = .random(),
-                                               session: URLSession? = nil) async throws {
+    /// Runs Check Model for a Chat Completions provider using the same request builder, SSE reader, `<think>` filter,
+    /// line parser, and `VisionMarker` hit test as a real turn. Sends one request with the 0–1000 prompt, evaluates
+    /// the returned click as both image pixels and 0–1000 coordinates, and returns the unique matching unit.
+    @discardableResult
+    public nonisolated static func checkVision(config: ProviderConfig, marker: VisionMarker = .randomUnambiguous(),
+                                               session: URLSession? = nil) async throws -> CoordinateSpace {
         try config.validate()
-        let options = LiveOptions(config: config)
+        try Task.checkCancellation()
+        var options = LiveOptions(config: config)
+        options.coordinates = .thousandths
         let profile = options.profile
         let jpeg = try ImageEncoder.jpeg(marker.frame())
         let size = CGSize(width: marker.width, height: marker.height)
@@ -437,28 +441,52 @@ public struct Sent: Sendable {
         }
         defer { watchdog.cancel(); readTask.cancel() }
         do {
-            try await readTask.value
+            try await withTaskCancellationHandler {
+                try await readTask.value
+            } onCancel: {
+                watchdog.cancel()
+                readTask.cancel()
+            }
         } catch ProviderError.cancelled where !Task.isCancelled {
             throw ProviderError.timeout
         } catch is CancellationError where !Task.isCancelled {
             throw ProviderError.timeout
         }
-        guard let line = collector.all.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: { !$0.isEmpty }) else {
+        let lines = collector.all
+        guard !lines.isEmpty else {
             throw ProviderError.visionCheckFailed("the reply was empty")
         }
-        let step: Step
-        do {
-            step = try Step(line: line, coordinates: profile.coordinates, imageSize: size)
-        } catch {
+        var firstStep: Step?
+        for line in lines {
+            do {
+                firstStep = try Step(line: line)
+                break
+            } catch let error as CommandError where error.code == CommandError.notACommand {
+                continue
+            } catch {
+                throw ProviderError.visionCheckFailed("the reply was not a valid command")
+            }
+        }
+        guard let step = firstStep else {
             throw ProviderError.visionCheckFailed("the reply was not a valid command")
         }
         guard profile.allowedCommands.contains(step.name),
               case .click(let x, let y, .left) = step.command else {
             throw ProviderError.visionCheckFailed("the reply was not a single click")
         }
-        guard marker.accepts(CGPoint(x: x, y: y)) else {
+        let rawPoint = CGPoint(x: x, y: y)
+        let asPixels = marker.accepts(rawPoint)
+        let asThousandths = CoordinateSpace.thousandths.pointToPixels(rawPoint, imageSize: size)
+            .map { marker.accepts($0) } ?? false
+        switch (asPixels, asThousandths) {
+        case (true, false):
+            return .pixels
+        case (false, true):
+            return .thousandths
+        case (false, false):
             throw ProviderError.visionCheckFailed("the click missed the marker")
+        case (true, true):
+            throw ProviderError.visionCheckFailed("the coordinate unit could not be determined")
         }
     }
 

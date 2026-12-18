@@ -395,19 +395,24 @@ import XCTest
         XCTAssertEqual(events.events.last?.reason, .stuck)
     }
 
-    // MARK: - Check Model parity (Amendment D)
+    // MARK: - Check Model coordinate detection, prose handling, and cancellation
 
-    func testLocalCheckVisionUsesSameChatPathAndThousandthsConversion() async throws {
+    func testLocalCheckVisionDetectsThousandthsAndPixelsInOneRequest() async throws {
         let marker = VisionMarker(width: 640, height: 400, center: CGPoint(x: 320, y: 200))
-        let config = ProviderConfig(provider: .local(port: 9090), model: "local-vl", coordinates: .thousandths)
+        // Even when config starts with `.pixels`, Check Model sends the 0–1000 prompt and detects the model's real unit.
+        let config = ProviderConfig(provider: .local(port: 9090), model: "local-vl", coordinates: .pixels)
+        var requestCount = 0
         var capturedRequest: URLRequest?
         var capturedBody: Data?
         LocalStubProtocol.handler = { req, body in
+            requestCount += 1
             capturedRequest = req
             capturedBody = body
             return .http(200, #"data: {"choices":[{"delta":{"content":"click 500 500\n"},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n")
         }
-        try await LiveBrain.checkVision(config: config, marker: marker, session: stubSession())
+        let detectedThousandths = try await LiveBrain.checkVision(config: config, marker: marker, session: stubSession())
+        XCTAssertEqual(detectedThousandths, .thousandths)
+        XCTAssertEqual(requestCount, 1)
 
         let req = try XCTUnwrap(capturedRequest)
         XCTAssertEqual(req.url?.absoluteString, "http://127.0.0.1:9090/v1/chat/completions")
@@ -421,7 +426,17 @@ import XCTest
         let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
         XCTAssertEqual(messages.first?["content"] as? String, LiveProfile.local(coordinates: .thousandths).instructions)
 
-        // Missing the marker fails Check Model.
+        // A model that answers in image pixels despite the 0–1000 prompt is detected as `.pixels` in one request.
+        requestCount = 0
+        LocalStubProtocol.handler = { _, _ in
+            requestCount += 1
+            return .http(200, #"data: {"choices":[{"delta":{"content":"click 320 200\n"},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n")
+        }
+        let detectedPixels = try await LiveBrain.checkVision(config: config, marker: marker, session: stubSession())
+        XCTAssertEqual(detectedPixels, .pixels)
+        XCTAssertEqual(requestCount, 1)
+
+        // A click that matches neither pixels nor 0–1000 fails Check Model.
         LocalStubProtocol.handler = { _, _ in
             .http(200, #"data: {"choices":[{"delta":{"content":"click 10 10\n"},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n")
         }
@@ -431,17 +446,128 @@ import XCTest
         } catch let error as ProviderError {
             XCTAssertEqual(error.code, "vision_check_failed")
         }
+
+        // If a manually placed marker accepts a single point under both units, Check Model refuses to guess.
+        let ambiguousMarker = VisionMarker(width: 640, height: 400, center: CGPoint(x: 40, y: 40))
+        LocalStubProtocol.handler = { _, _ in
+            .http(200, #"data: {"choices":[{"delta":{"content":"click 60 60\n"},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n")
+        }
+        do {
+            try await LiveBrain.checkVision(config: config, marker: ambiguousMarker, session: stubSession())
+            XCTFail("expected visionCheckFailed for ambiguous marker")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error.code, "vision_check_failed")
+        }
+    }
+
+    func testRandomUnambiguousMarkersNeverAcceptOnePointAsBothUnits() {
+        let size = CGSize(width: 640, height: 400)
+        let minX = VisionMarker.unambiguousMinimum(length: 640)
+        let minY = VisionMarker.unambiguousMinimum(length: 400)
+        // Reach is 26 on side=36: 26 * (1000 + 640) / 360 = 118.44 -> 119; 26 * (1000 + 400) / 600 = 60.67 -> 61.
+        XCTAssertEqual(minX, 119)
+        XCTAssertEqual(minY, 61)
+
+        for _ in 0..<500 {
+            let marker = VisionMarker.randomUnambiguous()
+            XCTAssertGreaterThanOrEqual(Int(marker.center.x), minX)
+            XCTAssertGreaterThanOrEqual(Int(marker.center.y), minY)
+            XCTAssertLessThanOrEqual(Int(marker.center.x), marker.width - marker.side)
+            XCTAssertLessThanOrEqual(Int(marker.center.y), marker.height - marker.side)
+
+            // Raw intervals accepted as pixels vs 0–1000 must be strictly disjoint on both axes.
+            let r = marker.reach
+            let pxX = (marker.center.x - r)...(marker.center.x + r)
+            let thX = ((marker.center.x - r) * 1000 / size.width)...((marker.center.x + r) * 1000 / size.width)
+            XCTAssertFalse(pxX.overlaps(thX), "x intervals overlapped for center \(marker.center)")
+
+            let pxY = (marker.center.y - r)...(marker.center.y + r)
+            let thY = ((marker.center.y - r) * 1000 / size.height)...((marker.center.y + r) * 1000 / size.height)
+            XCTAssertFalse(pxY.overlaps(thY), "y intervals overlapped for center \(marker.center)")
+
+            // Concrete corner checks: no corner of either accepted box satisfies both interpretations.
+            let candidates = [
+                CGPoint(x: pxX.lowerBound, y: pxY.lowerBound),
+                CGPoint(x: pxX.upperBound, y: pxY.upperBound),
+                CGPoint(x: marker.center.x, y: marker.center.y),
+                CGPoint(x: thX.lowerBound, y: thY.lowerBound),
+                CGPoint(x: thX.upperBound, y: thY.upperBound),
+                CGPoint(x: marker.center.x * 1000 / size.width, y: marker.center.y * 1000 / size.height),
+            ]
+            for point in candidates {
+                let asPx = marker.accepts(point)
+                let asTh = CoordinateSpace.thousandths.pointToPixels(point, imageSize: size).map(marker.accepts) ?? false
+                XCTAssertFalse(asPx && asTh, "point \(point) was ambiguous for marker \(marker.center)")
+            }
+        }
+    }
+
+    func testLocalCheckVisionSkipsProseAndThinkBlocksLikeATaskTurn() async throws {
+        let marker = VisionMarker(width: 640, height: 400, center: CGPoint(x: 320, y: 200))
+        let config = ProviderConfig(provider: .local(port: 8080), model: "local-vl")
+
+        // Prose line and <think> block (containing a fake command) before the real click still pass.
+        let reply = "<think>\nclick 10 10\n</think>\nI see the red square at the center.\nclick 500 500\n"
+        let escaped = reply.replacingOccurrences(of: "\n", with: "\\n")
+        LocalStubProtocol.handler = { _, _ in
+            .http(200, #"data: {"choices":[{"delta":{"content":"\#(escaped)"},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n")
+        }
+        let detected = try await LiveBrain.checkVision(config: config, marker: marker, session: stubSession())
+        XCTAssertEqual(detected, .thousandths)
+
+        // Prose only, with no command line, still fails.
+        LocalStubProtocol.handler = { _, _ in
+            .http(200, #"data: {"choices":[{"delta":{"content":"I see a red square in the middle.\n"},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n")
+        }
+        do {
+            try await LiveBrain.checkVision(config: config, marker: marker, session: stubSession())
+            XCTFail("expected visionCheckFailed for prose-only reply")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error.code, "vision_check_failed")
+        }
+    }
+
+    func testCancellingLocalCheckVisionCancelsInFlightRequest() async throws {
+        let marker = VisionMarker(width: 640, height: 400, center: CGPoint(x: 320, y: 200))
+        let config = ProviderConfig(provider: .local(port: 8080), model: "local-vl")
+        let started = expectation(description: "request started")
+        let stopped = expectation(description: "request stopped")
+        LocalStubProtocol.handler = { _, _ in
+            started.fulfill()
+            return .hang
+        }
+        LocalStubProtocol.onStop = { stopped.fulfill() }
+
+        let task = Task {
+            try await LiveBrain.checkVision(config: config, marker: marker, session: stubSession())
+        }
+        await fulfillment(of: [started], timeout: 2)
+        task.cancel()
+        await fulfillment(of: [stopped], timeout: 2)
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error, .cancelled)
+        } catch is CancellationError {
+            // Also acceptable if cancelled before entering readChat.
+        }
     }
 }
 
 private enum LocalStubResponse {
     case http(Int, String)
     case error(Error)
+    case hang
 }
 
 private final class LocalStubProtocol: URLProtocol {
     nonisolated(unsafe) static var handler: ((URLRequest, Data) -> LocalStubResponse)?
-    static func reset() { handler = nil }
+    nonisolated(unsafe) static var onStop: (() -> Void)?
+    static func reset() {
+        handler = nil
+        onStop = nil
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -471,8 +597,12 @@ private final class LocalStubProtocol: URLProtocol {
             client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(body.utf8))
             client?.urlProtocolDidFinishLoading(self)
+        case .hang:
+            break
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.onStop?()
+    }
 }
