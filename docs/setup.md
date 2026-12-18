@@ -1,10 +1,10 @@
 # Setup, Permissions, and Troubleshooting
 
-This guide covers the first task, voice and controls, known limits, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. What is sent to OpenAI and what a task may do by itself is in [Privacy, cost and safety](privacy-and-safety.md).
+This guide covers the first task, using a local model, voice and controls, known limits, keeping macOS permissions across rebuilds, troubleshooting permission or model-check errors, and exporting single-task diagnostics. What is sent to your chosen provider and what a task may do by itself is in [Privacy, cost and safety](privacy-and-safety.md).
 
 ## First task
 
-You need your own OpenAI API key with billing and access to an image-capable model. The default is `gpt-6.1-terra`. Under **Connect OpenAI** in the setup window you can pick GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra, or choose **Other…** and type another model. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
+You need your own OpenAI API key with billing and access to an image-capable model, or an OpenAI-compatible local model server on this Mac (see [Use a local model](#use-a-local-model)). For OpenAI, the default is `gpt-6.1-terra`. Under **Connect a Model** in the setup window you can pick GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra, or choose **Other…** and type another model. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
 
 **Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to OpenAI.
 
@@ -61,6 +61,28 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Now** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and controls](#voice-and-controls) for what each control ends and what it keeps.
+
+## Use a local model
+
+**Experimental.** Local vision models are slower than hosted models and are suited to simple tasks.
+
+Open Voice Cursor can talk to a local server on this Mac that speaks the OpenAI-compatible streaming Chat Completions API (`POST http://127.0.0.1:<port>/v1/chat/completions`), such as mlx-vlm, LM Studio, Ollama, or llama.cpp. Screenshots and instructions are sent directly to the local server you chose on this Mac; Open Voice Cursor never reads an OpenAI key or connects to OpenAI while **Local model** is selected. Because the local server is outside Open Voice Cursor, what that server logs or forwards is controlled by how you configure it.
+
+1. Start an OpenAI-compatible Chat Completions server on `127.0.0.1` with a vision-capable model loaded.
+2. Open **Settings…**, expand **Connect a Model**, and select **Local model**.
+3. Enter the server **port** (default `8080`), the exact **model** name your server expects, and **Coordinates**: **Pixels** for image-pixel coordinates, or **0–1000** for models trained on normalized 0–1000 coordinates. No API key is needed or sent.
+4. Choose **Check Model** (this sends a synthetic test image to your local server with a 300-second timeout), then choose **Start Now**.
+
+With **Local model**, tasks are typing-only (voice is off even if an OpenAI key is saved), send only the current screenshot, run one command per turn (`click`, `key`, `type`, `wait`, `done`, `finish`, `ask_user`, `cancel_current_task`), skip warm-up requests, and stop after 40 turns.
+
+For scripted runs, set these defaults before launch (**Check Model** is still needed after each launch):
+
+```sh
+defaults write io.github.withalignai.skysteer provider local
+defaults write io.github.withalignai.skysteer localPort -int 8080
+defaults write io.github.withalignai.skysteer localModel my-vision-model
+defaults write io.github.withalignai.skysteer localCoordinates thousandths
+```
 
 ## Reasoning effort
 

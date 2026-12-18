@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Experimental **Local model** provider in **Connect a Model** alongside OpenAI: connects to a user-run OpenAI-compatible Chat Completions server fixed to `http://127.0.0.1:<port>/v1/chat/completions` (default port `8080`, 300 s timeout, no API key or `Authorization` header, `temperature: 0`, `max_tokens` cap, and `Pixels` or `0–1000` normalized coordinates). Local mode never reads an OpenAI key or opens an OpenAI connection, keeps voice off (typing only), skips warm-up and `TierMemory`, sends only the current screenshot, executes one buffered command per turn from the local subset (`click`, `key`, `type`, `wait`, `done`, `finish`, `ask_user`, `cancel_current_task`), and limits tasks to 40 turns. Settings persist under `provider`, `localPort`, `localModel`, and `localCoordinates`.
 - `LiveBrain` captures the main display with ScreenCaptureKit, sends task requests and connection warm-ups to OpenAI, checks targets on screen before acting, and keeps a local task history.
 - `MacDesktop` handles macOS permissions, takeover monitoring, and real mouse and keyboard input through `CGEvent`.
 - `Providers` handles OpenAI model verification, warm-up throttling, and OpenAI Realtime voice transcription.
