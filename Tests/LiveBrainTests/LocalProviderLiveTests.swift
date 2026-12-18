@@ -36,30 +36,53 @@ import XCTest
         XCTAssertEqual(options.provider, .openAI)
         XCTAssertNil(options.maxTurns)
         XCTAssertEqual(options.maxCommandsPerTurn, 6)
-        XCTAssertEqual(options.profile, .openAI)
-        XCTAssertEqual(options.profile.instructions, LivePrompt.instructions)
+        XCTAssertEqual(options.profile.coordinates, .pixels)
+        XCTAssertFalse(options.profile.bufferUntilStreamEnds)
+        XCTAssertTrue(options.profile.pushesBackOnStuck)
+        XCTAssertFalse(options.profile.sendsTaskLog)
+
+        let expectedCommands: Set<String> = [
+            "click", "drag", "scroll", "type", "key", "open_app", "wait", "move", "hold", "release",
+            "list_apps", "inspect", "note", "notes_rewrite", "answer", "ask_user", "done", "finish",
+            "cancel_current_task",
+        ]
+        XCTAssertEqual(options.profile.allowedCommands, expectedCommands)
 
         let frame = makeFrame(id: 1)
         let body = LiveAPI.body(options: options, history: [["role": "user", "content": "Instruction: open notes"]],
                                 words: nil, frame: frame, focus: " In front: com.apple.Notes.")
+        XCTAssertEqual(Set(body.keys), ["model", "stream", "store", "instructions", "input", "reasoning", "service_tier"])
         XCTAssertEqual(body["model"] as? String, "gpt-6.1-terra")
         XCTAssertEqual(body["stream"] as? Bool, true)
         XCTAssertEqual(body["store"] as? Bool, false)
         XCTAssertEqual(body["service_tier"] as? String, "fast")
-        XCTAssertEqual((body["reasoning"] as? [String: Any])?["effort"] as? String, "low")
-        XCTAssertEqual(body["instructions"] as? String, LivePrompt.instructions)
-        XCTAssertTrue(LivePrompt.instructions.contains("Coordinates are pixels of that image, origin at the top left."))
+        let reasoning = try XCTUnwrap(body["reasoning"] as? [String: String])
+        XCTAssertEqual(reasoning, ["effort": "low"])
+
+        let instructions = try XCTUnwrap(body["instructions"] as? String)
+        XCTAssertTrue(instructions.hasPrefix("You operate a Mac for the user, quickly and quietly."))
+        XCTAssertTrue(instructions.contains("Coordinates are pixels of that image, origin at the top left. Aim at the center of the target."))
+        XCTAssertFalse(instructions.contains("0 to 1000"))
+        XCTAssertTrue(instructions.contains("At most 6 lines"))
+        for command in expectedCommands {
+            XCTAssertTrue(instructions.contains("\n\(command)"), "missing OpenAI command \(command)")
+        }
 
         let input = try XCTUnwrap(body["input"] as? [[String: Any]])
         XCTAssertEqual(input.count, 2)
         XCTAssertEqual(input[0]["role"] as? String, "user")
         XCTAssertEqual(input[0]["content"] as? String, "Instruction: open notes")
+        XCTAssertEqual(input[1]["role"] as? String, "user")
         let screenParts = try XCTUnwrap(input[1]["content"] as? [[String: Any]])
         XCTAssertEqual(screenParts.map { $0["type"] as? String }, ["input_text", "input_image"])
+        XCTAssertEqual(screenParts[0]["text"] as? String, "Current screen, 200 x 120 pixels: In front: com.apple.Notes.")
+        XCTAssertEqual(screenParts[1]["image_url"] as? String, frame.dataURL)
+        XCTAssertEqual(screenParts[1]["detail"] as? String, "high")
 
         let request = try LiveAPI.request(options: options, key: "sk-test", body: body)
         XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/responses")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
         XCTAssertEqual(request.timeoutInterval, 60)
     }
 
