@@ -30,7 +30,7 @@
 
 ## What's new
 
-- **Dec 18** · Experimental local models. Run it on your own Mac with no API key, through any OpenAI-compatible local server. A 2.9 GB Qwen3-VL hits 10 of 10 targets in Speed Grid. [Set it up](docs/setup.md#use-a-local-model).
+- **Dec 18** · Experimental local models. Run it on your own Mac with no API key, through any OpenAI-compatible local server. A 2.9 GB Qwen3-VL hits 10 of 10 targets in Speed Grid. Not in the 0.1.0 download yet: [build from source](#build-from-source), then [set it up](docs/setup.md#use-a-local-model).
 - **Dec 17** · v0.1.0, the first release. [Download for Mac](https://github.com/voice-cursor/open-voice-cursor/releases/latest).
 
 **Next:** download a model inside the app · voice with local models · bigger local models for multi-step tasks.
