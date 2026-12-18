@@ -61,8 +61,11 @@ public struct OpenAIResponsesClient: ModelClient {
     }
 
     private func urlRequest(_ payload: [String: Any]) throws -> URLRequest {
-        var r = try jsonRequest(ProviderConfig.endpoint, body: payload)
-        r.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        guard let url = config.endpoint else {
+            throw ProviderError.invalidConfig("The provider endpoint URL is not valid.")
+        }
+        var r = try jsonRequest(url, body: payload, timeout: config.provider.requestTimeout)
+        if !apiKey.isEmpty { r.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
         return r
     }
 

@@ -23,6 +23,8 @@ public enum ProviderError: Error, Equatable, Sendable {
     case timeout
     case cancelled
     case network
+    /// A local model server could not be reached at the configured loopback address.
+    case unreachable(String)
     /// The stream closed before a terminal event.
     case streamEnded
     case invalidResponse(String)
@@ -48,6 +50,7 @@ public enum ProviderError: Error, Equatable, Sendable {
         case .timeout: return "timeout"
         case .cancelled: return "cancelled"
         case .network: return "network"
+        case .unreachable: return "unreachable"
         case .streamEnded: return "stream_ended"
         case .invalidResponse: return "invalid_response"
         case .refused: return "refused"
@@ -57,7 +60,7 @@ public enum ProviderError: Error, Equatable, Sendable {
     }
 
     /// Converts any thrown error into a `ProviderError` without inspecting user content.
-    public static func from(_ error: Error, cancelled: Bool = false) -> ProviderError {
+    public static func from(_ error: Error, cancelled: Bool = false, localAddress: String? = nil) -> ProviderError {
         if cancelled { return .cancelled }
         if let e = error as? ProviderError { return e }
         if error is CancellationError { return .cancelled }
@@ -70,9 +73,12 @@ public enum ProviderError: Error, Equatable, Sendable {
             case .badServerResponse, .cannotParseResponse, .cannotDecodeContentData, .cannotDecodeRawData:
                 return .invalidResponse("The server sent a response that could not be read.")
             case .networkConnectionLost: return .streamEnded
-            default: return .network
+            default:
+                if let localAddress, !localAddress.isEmpty { return .unreachable(localAddress) }
+                return .network
             }
         }
+        if let localAddress, !localAddress.isEmpty { return .unreachable(localAddress) }
         return .network
     }
 
@@ -106,6 +112,7 @@ extension ProviderError {
         case .quotaExceeded: next = "Check billing with the provider."
         case .rateLimited(nil), .server, .timeout: next = "Wait a moment, then try again."
         case .network, .streamEnded: next = "Check your connection, then try again."
+        case .unreachable: next = "Make sure the local model server is running, then try again."
         default: next = ""
         }
         return [errorDescription ?? "The model request failed.", next].filter { !$0.isEmpty }.joined(separator: " ")
@@ -131,6 +138,7 @@ extension ProviderError: LocalizedError {
         case .timeout: return "The request timed out."
         case .cancelled: return "The request was cancelled."
         case .network: return "The provider could not be reached."
+        case .unreachable(let address): return "The local model server is not reachable at \(address)."
         case .streamEnded: return "The response stream ended early."
         case .invalidResponse(let why): return why
         case .refused(let why): return "The model gave no usable command: \(why)."

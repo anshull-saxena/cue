@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The `reasoning.effort` an Execute task sends: how much the model reasons before each step. Nothing else about the
@@ -7,6 +8,207 @@ public enum ReasoningEffort: String, CaseIterable, Sendable {
 
     /// Every model offered here supports it, and it was the only setting before there was a choice.
     public static let standard = ReasoningEffort.low
+}
+
+/// How the model expresses screen coordinates in its replies.
+public enum CoordinateSpace: String, CaseIterable, Sendable {
+    /// Image pixels of the screenshot shown to the model (default).
+    case pixels
+    /// Normalized 0–1000 coordinates across the screenshot width and height.
+    case thousandths
+
+    public static let standard = CoordinateSpace.pixels
+
+    /// Converts a point from this coordinate space into pixels of `imageSize`.
+    /// For `.thousandths`, rejects non-finite values and values outside `0...1000`, and maps `1000` to the last valid pixel.
+    public func pointToPixels(x: Double, y: Double, imageSize: CGSize) -> (x: Double, y: Double)? {
+        switch self {
+        case .pixels:
+            return (x, y)
+        case .thousandths:
+            guard x.isFinite, y.isFinite,
+                  x >= 0, x <= 1000, y >= 0, y <= 1000,
+                  imageSize.width > 0, imageSize.height > 0 else { return nil }
+            let px = x == 1000 ? imageSize.width - 1 : x * imageSize.width / 1000.0
+            let py = y == 1000 ? imageSize.height - 1 : y * imageSize.height / 1000.0
+            return (px, py)
+        }
+    }
+
+    /// Converts a `CGPoint` from this coordinate space into pixels of `imageSize`.
+    public func pointToPixels(_ point: CGPoint, imageSize: CGSize) -> CGPoint? {
+        guard let scaled = pointToPixels(x: point.x, y: point.y, imageSize: imageSize) else { return nil }
+        return CGPoint(x: scaled.x, y: scaled.y)
+    }
+
+    /// Converts a rectangle (such as an `inspect` region) from this coordinate space into pixels of `imageSize`.
+    public func rectToPixels(_ rect: CGRect, imageSize: CGSize) -> CGRect? {
+        switch self {
+        case .pixels:
+            return rect
+        case .thousandths:
+            guard rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite,
+                  rect.minX >= 0, rect.minY >= 0, rect.width > 0, rect.height > 0,
+                  rect.maxX <= 1000, rect.maxY <= 1000,
+                  imageSize.width > 0, imageSize.height > 0 else { return nil }
+            return CGRect(
+                x: rect.minX * imageSize.width / 1000.0,
+                y: rect.minY * imageSize.height / 1000.0,
+                width: rect.width * imageSize.width / 1000.0,
+                height: rect.height * imageSize.height / 1000.0
+            )
+        }
+    }
+}
+
+/// The API wire format a model provider speaks.
+public enum WireFormat: String, Equatable, Sendable {
+    /// OpenAI Responses API over WebSocket with stateless HTTPS SSE fallback.
+    case responses
+    /// OpenAI-compatible stateless streaming Chat Completions (`POST /v1/chat/completions`).
+    case chatCompletions
+
+    public var pathSuffix: String {
+        switch self {
+        case .responses: return "/responses"
+        case .chatCompletions: return "/chat/completions"
+        }
+    }
+}
+
+/// Where model requests go and what capabilities that provider supports.
+/// Adding another provider later is a new case here rather than a new code path through the app.
+public enum ModelProvider: Equatable, Sendable {
+    public static let openAIBaseURL = "https://api.openai.com/v1"
+    public static let localHost = "127.0.0.1"
+    public static let defaultLocalPort = 8080
+    public static let validPortRange = 1...65535
+
+    case openAI
+    /// A local OpenAI-compatible Chat Completions server fixed to `http://127.0.0.1:<port>/v1/chat/completions`.
+    case local(port: Int = ModelProvider.defaultLocalPort)
+
+    /// Stable identifier for persistence and diagnostics.
+    public var id: String {
+        switch self {
+        case .openAI: return "openai"
+        case .local: return "local"
+        }
+    }
+
+    /// Base URL string (without trailing slash).
+    public var baseURLString: String {
+        switch self {
+        case .openAI: return Self.openAIBaseURL
+        case .local(let port): return "http://\(Self.localHost):\(port)/v1"
+        }
+    }
+
+    /// Full HTTP endpoint for this provider's wire format, or `nil` when invalid.
+    public var endpoint: URL? {
+        switch self {
+        case .openAI:
+            return URL(string: Self.openAIBaseURL + wireFormat.pathSuffix)
+        case .local(let port):
+            guard Self.validPortRange.contains(port) else { return nil }
+            return URL(string: "http://\(Self.localHost):\(port)/v1/chat/completions")
+        }
+    }
+
+    /// Whether requests require and send an API key.
+    public var requiresKey: Bool {
+        switch self {
+        case .openAI: return true
+        case .local: return false
+        }
+    }
+
+    /// Wire format spoken by this provider.
+    public var wireFormat: WireFormat {
+        switch self {
+        case .openAI: return .responses
+        case .local: return .chatCompletions
+        }
+    }
+
+    /// Whether LiveBrain opens a Responses WebSocket for this provider.
+    public var usesWebSocket: Bool { wireFormat == .responses }
+
+    /// Whether the provider accepts `reasoning.effort`.
+    public var supportsReasoning: Bool {
+        switch self {
+        case .openAI: return true
+        case .local: return false
+        }
+    }
+
+    /// Whether the provider accepts `service_tier` (and participates in `TierMemory`).
+    public var supportsServiceTier: Bool {
+        switch self {
+        case .openAI: return true
+        case .local: return false
+        }
+    }
+
+    /// Whether the app sends connection warm-up requests for this provider.
+    public var supportsWarmUp: Bool {
+        switch self {
+        case .openAI: return true
+        case .local: return false
+        }
+    }
+
+    /// Whether voice transcription is available when this provider is selected.
+    public var supportsVoice: Bool {
+        switch self {
+        case .openAI: return true
+        case .local: return false
+        }
+    }
+
+    /// Whether this provider is fixed to loopback on this Mac.
+    public var isLocal: Bool {
+        switch self {
+        case .openAI: return false
+        case .local: return true
+        }
+    }
+
+    /// Request timeout in seconds. Local models may need time to load weights.
+    public var requestTimeout: TimeInterval {
+        switch self {
+        case .openAI: return 60
+        case .local: return 300
+        }
+    }
+
+    /// Destination host that receives screenshots and instructions.
+    public var destinationHost: String {
+        switch self {
+        case .openAI: return "api.openai.com"
+        case .local: return Self.localHost
+        }
+    }
+
+    /// Host and port (when non-default) for user-facing notices and disclosures.
+    public var destinationAddress: String {
+        switch self {
+        case .openAI: return "api.openai.com"
+        case .local(let port): return "\(Self.localHost):\(port)"
+        }
+    }
+
+    /// Checks provider-specific constraints without touching the network.
+    public func validate() throws {
+        switch self {
+        case .openAI:
+            return
+        case .local(let port):
+            guard Self.validPortRange.contains(port) else {
+                throw ProviderError.invalidConfig("The local server port must be between 1 and 65535.")
+            }
+        }
+    }
 }
 
 /// A model setup offers by name, with the fixed efforts its OpenAI model page lists.
@@ -29,49 +231,58 @@ public struct OpenAIModel: Sendable, Equatable, Identifiable {
     }
 }
 
-/// One OpenAI model connection. Lives in memory only; the key is never part of `description`,
-/// `debugDescription`, mirrors, or any request other than one to `endpoint`.
-public struct ProviderConfig: Sendable {
-    /// Fixed, so what the app says about where pictures and keys go cannot differ from where they go.
-    static let endpoint = URL(string: "https://api.openai.com/v1/responses")!
-
+/// One model connection. Lives in memory only; the key is never part of `description`,
+/// `debugDescription`, mirrors, or any request other than one to a provider that requires it.
+public struct ProviderConfig: Sendable, Equatable {
+    public let provider: ModelProvider
     public let model: String
     public let apiKey: String?
     public let effort: ReasoningEffort
+    public let coordinates: CoordinateSpace
 
-    public init(model: String, apiKey: String? = nil, effort: ReasoningEffort = .standard) {
+    public init(provider: ModelProvider = .openAI, model: String, apiKey: String? = nil,
+                effort: ReasoningEffort = .standard, coordinates: CoordinateSpace = .standard) {
+        self.provider = provider
         self.model = model
-        self.apiKey = apiKey
+        self.apiKey = provider.requiresKey ? apiKey : nil
         self.effort = effort
+        self.coordinates = coordinates
     }
 
+    /// Full HTTP endpoint derived from the configured provider.
+    public var endpoint: URL? { provider.endpoint }
+
     /// Whether the model accepts the effort, so a task is never sent one its model page leaves out.
-    public var supportsEffort: Bool { OpenAIModel.efforts(for: model).contains(effort) }
+    public var supportsEffort: Bool {
+        !provider.supportsReasoning || OpenAIModel.efforts(for: model).contains(effort)
+    }
 
     /// Host that receives pictures and instructions.
-    public var destinationHost: String { Self.endpoint.host ?? "" }
+    public var destinationHost: String { provider.destinationHost }
 
     /// Checks everything that can be checked without the network.
     public func validate() throws {
+        try provider.validate()
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 200, !name.contains(where: { $0.isNewline }) else {
             throw ProviderError.invalidConfig("The model name is empty or not valid.")
         }
-        guard supportsEffort else {
+        if provider.supportsReasoning, !supportsEffort {
             throw ProviderError.invalidConfig("\(model) does not take the reasoning effort \(effort.rawValue).")
         }
-        if (apiKey ?? "").isEmpty { throw ProviderError.missingKey }
+        if provider.requiresKey, (apiKey ?? "").isEmpty { throw ProviderError.missingKey }
     }
 }
 
 extension ProviderConfig: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
-        "ProviderConfig(model: \(model), host: \(destinationHost), key: \(apiKey == nil ? "none" : "set"))"
+        "ProviderConfig(provider: \(provider.id), model: \(model), host: \(destinationHost), key: \(apiKey == nil ? "none" : "set"))"
     }
 
     public var debugDescription: String { description }
 
     public var customMirror: Mirror {
-        Mirror(self, children: ["model": model, "host": destinationHost, "key": apiKey == nil ? "none" : "redacted"])
+        Mirror(self, children: ["provider": provider.id, "model": model, "host": destinationHost,
+                                "key": apiKey == nil ? "none" : "redacted"])
     }
 }
