@@ -52,7 +52,7 @@ enum LiveAPI {
     }()
 
     /// Ephemeral no-cookie, no-credential-store, redirect-refusing session with a 300 s timeout for local models.
-    static let localSession: URLSession = URLSessionTransport.ephemeralSession(timeout: 300)
+    static let localSession: URLSession = URLSessionTransport.ephemeralSession(timeout: 300, direct: true)
 
     static func session(for provider: ModelProvider) -> URLSession {
         provider.requestTimeout > 60 ? localSession : session
@@ -102,6 +102,24 @@ enum LiveAPI {
 
     /// Builds a Chat Completions JSON body directly from per-turn state for local models.
     /// Sends only the current screenshot (no earlier screens or detail crop) and omits `reasoning`, `service_tier`, and `store`.
+    /// Joins neighbouring messages of one role into one. Some chat templates accept only alternating user and
+    /// assistant turns, and the instruction, the results of the last command and the screenshot are all from the user.
+    static func mergedTurns(_ messages: [[String: Any]]) -> [[String: Any]] {
+        func parts(_ content: Any?) -> [[String: Any]] {
+            if let text = content as? String { return [["type": "text", "text": text]] }
+            return content as? [[String: Any]] ?? []
+        }
+        var merged: [[String: Any]] = []
+        for message in messages {
+            if let last = merged.last, let role = message["role"] as? String, role != "system", last["role"] as? String == role {
+                merged[merged.count - 1]["content"] = parts(last["content"]) + parts(message["content"])
+            } else {
+                merged.append(message)
+            }
+        }
+        return merged
+    }
+
     static func chatBody(options: LiveOptions, history: [[String: Any]], frame: LiveFrame, focus: String = "") -> [String: Any] {
         let profile = options.profile
         var messages: [[String: Any]] = [
@@ -128,11 +146,15 @@ enum LiveAPI {
             }
         }
         let size = frame.geometry.pixels
+        // With 0 to 1000 coordinates the pixel size would only invite the model to mix the two units.
+        let caption = profile.coordinates == .thousandths
+            ? "Current screen:" : "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:"
         let screenParts: [[String: Any]] = [
-            ["type": "text", "text": "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:" + focus],
+            ["type": "text", "text": caption + focus],
             ["type": "image_url", "image_url": ["url": frame.dataURL]],
         ]
         messages.append(["role": "user", "content": screenParts])
+        messages = mergedTurns(messages)
         return [
             "model": options.model,
             "messages": messages,
@@ -238,6 +260,7 @@ enum LiveAPI {
 
         var parser = ChatCompletionsParser()
         var assembler = LiveLineAssembler()
+        var thinking = ThinkFilter()
         var hasOutput = false
         var totalBytes = 0
         var finishReason: String?
@@ -256,7 +279,7 @@ enum LiveAPI {
                         onFirst()
                         hasOutput = true
                     }
-                    assembler.push(text).forEach(onLine)
+                    thinking.keep(assembler.push(text)).forEach(onLine)
                 case .finished(let reason):
                     finishReason = reason
                 case .usage(let counts):
@@ -265,7 +288,7 @@ enum LiveAPI {
                     if finishReason == "length" {
                         throw ProviderError.invalidResponse("The reply was cut off.")
                     }
-                    assembler.flush().forEach(onLine)
+                    thinking.keep(assembler.flush()).forEach(onLine)
                     log?.write("response_done", Self.chatTokenFields(usage))
                     return true
                 }
@@ -295,7 +318,7 @@ enum LiveAPI {
             if finishReason == "length" {
                 throw ProviderError.invalidResponse("The reply was cut off.")
             }
-            assembler.flush().forEach(onLine)
+            thinking.keep(assembler.flush()).forEach(onLine)
             log?.write("response_done", Self.chatTokenFields(usage))
             return
         }
@@ -365,5 +388,19 @@ struct LiveReply {
         default: break
         }
         return false
+    }
+}
+
+/// Drops a model's thinking from a chat reply. Some servers put `<think>…</think>` into the reply text itself, and a
+/// line in there that reads like a command must never run. A line that opens or closes the block is dropped whole.
+struct ThinkFilter {
+    private var inside = false
+
+    mutating func keep(_ lines: [String]) -> [String] {
+        lines.filter { line in
+            let opens = line.contains("<think>"), closes = line.contains("</think>")
+            defer { inside = closes ? false : (inside || opens) }
+            return !(inside || opens || closes)
+        }
     }
 }

@@ -25,15 +25,18 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     /// One process-wide transport, so checking the model again reuses its open TLS / HTTP/2 connection.
     public static let shared = URLSessionTransport()
     /// Long-timeout transport for local model servers that may take time to load weights.
-    public static let local = URLSessionTransport(timeout: 300)
+    public static let local = URLSessionTransport(timeout: 300, direct: true)
 
-    public init(timeout: TimeInterval = 60) {
-        session = Self.ephemeralSession(timeout: timeout)
+    public init(timeout: TimeInterval = 60, direct: Bool = false) {
+        session = Self.ephemeralSession(timeout: timeout, direct: direct)
     }
 
     /// Ephemeral session with no cache, no cookies, no credential store, and every redirect refused.
-    package static func ephemeralSession(timeout: TimeInterval) -> URLSession {
+    /// `direct` also ignores the system proxy settings, so a request to a server on this Mac cannot be
+    /// handed to a proxy (a PAC file or a proxy app may not exempt 127.0.0.1).
+    package static func ephemeralSession(timeout: TimeInterval, direct: Bool = false) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
+        if direct { configuration.connectionProxyDictionary = [:] }
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpShouldSetCookies = false
