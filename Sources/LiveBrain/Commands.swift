@@ -488,6 +488,8 @@ public struct LiveProfile: Sendable, Equatable {
     public let defaultMaxTurns: Int?
     /// Whether `finish stuck` triggers effort-escalated pushbacks.
     public let pushesBackOnStuck: Bool
+    /// When true, the request tells the task so far as one user turn, with no assistant turns and no coordinates.
+    public let sendsTaskLog: Bool
 
     public static let openAI = LiveProfile(
         instructions: LivePrompt.instructions,
@@ -497,7 +499,8 @@ public struct LiveProfile: Sendable, Equatable {
         maxCommandsPerTurn: 6,
         bufferUntilStreamEnds: false,
         defaultMaxTurns: nil,
-        pushesBackOnStuck: true
+        pushesBackOnStuck: true,
+        sendsTaskLog: false
     )
 
     public static let localCommands: Set<String> = [
@@ -513,7 +516,8 @@ public struct LiveProfile: Sendable, Equatable {
             maxCommandsPerTurn: 1,
             bufferUntilStreamEnds: true,
             defaultMaxTurns: 40,
-            pushesBackOnStuck: false
+            pushesBackOnStuck: false,
+            sendsTaskLog: true
         )
     }
 

@@ -120,15 +120,55 @@ enum LiveAPI {
         return merged
     }
 
+    /// Tells the task so far as one text: what the user said and each command already run with its result, oldest first.
+    /// A small model copies the numbers of its own earlier replies and clicks the same point again, so the commands are
+    /// listed without their coordinates and the request carries no assistant turn.
+    static func taskLog(_ history: [[String: Any]]) -> String {
+        var lines: [String] = []
+        var awaitsResult = false
+        for item in history {
+            let text = item["content"] as? String
+                ?? (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
+            guard !text.isEmpty else { continue }
+            if item["role"] as? String == "assistant" {
+                lines += text.split(separator: "\n").map { "You ran: " + withoutPoint(String($0)) }
+                awaitsResult = true
+            } else if awaitsResult, text.hasPrefix("Results:\n") {
+                let results = text.dropFirst("Results:\n".count).split(separator: "\n").map { line -> Substring in
+                    // "#1 click: sent" reads as "click: sent": the number counts lines of a reply the model no longer sees.
+                    guard line.hasPrefix("#"), let space = line.firstIndex(of: " "),
+                          line[line.index(after: line.startIndex)..<space].allSatisfy(\.isNumber) else { return line }
+                    return line[line.index(after: space)...]
+                }
+                lines[lines.count - 1] += " -> " + results.joined(separator: " ")
+                awaitsResult = false
+            } else {
+                lines.append(text)
+                awaitsResult = false
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// A command line without the point it acted on: "click 512 300 double" becomes "click double".
+    static func withoutPoint(_ line: String) -> String {
+        var words = line.split(separator: " ").map(String.init)
+        guard let spec = CommandSpec.all.first(where: { $0.name == words.first }) else { return line }
+        let points = spec.params.prefix { ["x", "y", "to_x", "to_y"].contains($0.name) }.count
+        guard points > 0 else { return line }
+        words.removeSubrange(1..<min(1 + points, words.count))
+        return words.joined(separator: " ")
+    }
+
     static func chatBody(options: LiveOptions, history: [[String: Any]], frame: LiveFrame, focus: String = "") -> [String: Any] {
         let profile = options.profile
         var messages: [[String: Any]] = [
             ["role": "system", "content": profile.instructions],
         ]
-        for item in history {
+        for item in profile.sendsTaskLog ? [["role": "user", "content": taskLog(history)]] : history {
             guard let role = item["role"] as? String else { continue }
             if let text = item["content"] as? String {
-                messages.append(["role": role, "content": text])
+                if !text.isEmpty { messages.append(["role": role, "content": text]) }
             } else if let parts = item["content"] as? [[String: Any]] {
                 let converted: [[String: Any]] = parts.compactMap { part in
                     switch part["type"] as? String {
