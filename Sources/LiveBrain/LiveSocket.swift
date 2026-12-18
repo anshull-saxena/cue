@@ -20,10 +20,17 @@ struct LiveRequest: @unchecked Sendable {
     /// earlier screens only when it starts the context over.
     func pictures(chained: Bool) -> Int { 1 + (detail == nil ? 0 : 1) + (chained ? 0 : earlier.count) }
 
-    /// The whole context over HTTPS.
+    /// The whole context over HTTP(S).
     func http(key: String) throws -> URLRequest {
-        try LiveAPI.request(options: options, key: key, body: LiveAPI.body(options: options, history: history, words: nil, frame: frame,
-                                                                           focus: focus, detail: detail, notes: notes, earlier: earlier))
+        switch options.provider.wireFormat {
+        case .responses:
+            return try LiveAPI.request(options: options, key: key,
+                                       body: LiveAPI.body(options: options, history: history, words: nil, frame: frame,
+                                                          focus: focus, detail: detail, notes: notes, earlier: earlier))
+        case .chatCompletions:
+            let body = LiveAPI.chatBody(options: options, history: history, frame: frame, focus: focus)
+            return try LiveAPI.chatRequest(options: options, body: body)
+        }
     }
 
     /// One `response.create`. With a chain it carries only what is new since that reply.
@@ -308,7 +315,8 @@ final class LiveSocket: @unchecked Sendable {
                 if !isFollowed, link.steerings[lane] === steering { link.steerings[lane] = nil }
             }
         }
-        log?.write("request_sent", ["transport": "ws", "reused": reused, "chained": chain != nil, "connect_ms": connectMs,
+        log?.write("request_sent", ["transport": "ws", "host": request.options.provider.destinationHost,
+                                    "reused": reused, "chained": chain != nil, "connect_ms": connectMs,
                                     "encode_ms": encoded - encoding, "body_bytes": message.count, "effort": request.options.effort,
                                     "earlier_screens": chain == nil ? request.earlier.count : 0])
         // Sending cannot be cancelled, so it must not hold up a correction.

@@ -2,13 +2,19 @@ import Foundation
 import Providers
 
 public struct LiveOptions: Sendable {
+    public var provider: ModelProvider = .openAI
     public var model = "gpt-6.1-terra"
     public var effort = "low"
     public var tier = "fast"
-    public var baseURL = "https://api.openai.com/v1"
+    public var coordinates: CoordinateSpace = .standard
+    private var customBaseURL: String?
+    public var baseURL: String {
+        get { customBaseURL ?? provider.baseURLString }
+        set { customBaseURL = newValue }
+    }
     /// Wait after the last input before taking the next frame.
     public var settle = 120.0
-    /// How many requests one task may take. Nil, the default, is no limit.
+    /// How many requests one task may take. Nil, the default for OpenAI, is no limit.
     public var maxTurns: Int?
     /// With a limit, a turn that writes a note gives the task one more, up to here: reading a long page takes a turn per screen.
     public var maxTurnsWithNotes = 80
@@ -17,13 +23,20 @@ public struct LiveOptions: Sendable {
     public var fps = 10.0
     public var maxCommandsPerTurn = 6
 
+    public var profile: LiveProfile { LiveProfile.forProvider(provider, coordinates: coordinates) }
+
     public init(model: String? = nil) {
         if let model, !model.isEmpty { self.model = model }
     }
 
     public init(config: ProviderConfig) {
         self.init(model: config.model)
+        provider = config.provider
         effort = config.effort.rawValue
+        coordinates = config.coordinates
+        let p = LiveProfile.forProvider(config.provider, coordinates: config.coordinates)
+        maxTurns = p.defaultMaxTurns
+        maxCommandsPerTurn = p.maxCommandsPerTurn
     }
 }
 
@@ -37,6 +50,13 @@ enum LiveAPI {
         configuration.httpMaximumConnectionsPerHost = 4
         return URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)
     }()
+
+    /// Ephemeral no-cookie, no-credential-store, redirect-refusing session with a 300 s timeout for local models.
+    static let localSession: URLSession = URLSessionTransport.ephemeralSession(timeout: 300)
+
+    static func session(for provider: ModelProvider) -> URLSession {
+        provider.requestTimeout > 60 ? localSession : session
+    }
 
     static func body(options: LiveOptions, history: [[String: Any]], words: [String: Any]?, frame: LiveFrame,
                      focus: String = "", detail: FrameDetail? = nil, notes: String? = nil, earlier: [EarlierScreen] = []) -> [String: Any] {
@@ -73,9 +93,66 @@ enum LiveAPI {
         guard let url = URL(string: options.baseURL + "/responses") else { throw CommandError(message: "bad base URL") }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 60
+        request.timeoutInterval = options.provider.requestTimeout
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    /// Builds a Chat Completions JSON body directly from per-turn state for local models.
+    /// Sends only the current screenshot (no earlier screens or detail crop) and omits `reasoning`, `service_tier`, and `store`.
+    static func chatBody(options: LiveOptions, history: [[String: Any]], frame: LiveFrame, focus: String = "") -> [String: Any] {
+        let profile = options.profile
+        var messages: [[String: Any]] = [
+            ["role": "system", "content": profile.instructions],
+        ]
+        for item in history {
+            guard let role = item["role"] as? String else { continue }
+            if let text = item["content"] as? String {
+                messages.append(["role": role, "content": text])
+            } else if let parts = item["content"] as? [[String: Any]] {
+                let converted: [[String: Any]] = parts.compactMap { part in
+                    switch part["type"] as? String {
+                    case "input_text", "text":
+                        return (part["text"] as? String).map { ["type": "text", "text": $0] }
+                    case "input_image":
+                        return (part["image_url"] as? String).map { ["type": "image_url", "image_url": ["url": $0]] }
+                    case "image_url":
+                        return part
+                    default:
+                        return nil
+                    }
+                }
+                if !converted.isEmpty { messages.append(["role": role, "content": converted]) }
+            }
+        }
+        let size = frame.geometry.pixels
+        let screenParts: [[String: Any]] = [
+            ["type": "text", "text": "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:" + focus],
+            ["type": "image_url", "image_url": ["url": frame.dataURL]],
+        ]
+        messages.append(["role": "user", "content": screenParts])
+        return [
+            "model": options.model,
+            "messages": messages,
+            "stream": true,
+            "temperature": 0,
+            "max_tokens": ChatCompletionsParser.maxTokens,
+        ]
+    }
+
+    /// Builds a stateless streaming POST to the provider's Chat Completions endpoint without any `Authorization` header.
+    static func chatRequest(options: LiveOptions, body: [String: Any]) throws -> URLRequest {
+        try options.provider.validate()
+        guard let url = options.provider.endpoint else {
+            throw ProviderError.invalidConfig("The local server endpoint is not valid.")
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: options.provider.requestTimeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
@@ -102,10 +179,12 @@ enum LiveAPI {
         return first
     }
 
-    /// Streams one response and hands over each complete line as soon as its newline arrives.
+    /// Streams one Responses API reply and hands over each complete line as soon as its newline arrives.
     static func read(_ request: URLRequest, log: LiveRunLog?, session: URLSession = session, onFirst: @escaping @Sendable () -> Void,
                      onLine: (String) -> Void) async throws {
-        log?.write("request_sent", ["transport": "http", "chained": false, "body_bytes": request.httpBody?.count ?? 0])
+        var sent: [String: Any] = ["transport": "http", "chained": false, "body_bytes": request.httpBody?.count ?? 0]
+        if let host = request.url?.host { sent["host"] = host }
+        log?.write("request_sent", sent)
         let (bytes, response) = try await stream(request, session: session)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
@@ -125,6 +204,106 @@ enum LiveAPI {
             if try reply.take(event, log: log, onFirst: onFirst, onLine: onLine) { return }
         }
         throw ProviderError.streamEnded
+    }
+
+    private static let maxChatOutputBytes = 256 * 1024
+
+    /// Streams one Chat Completions SSE reply and hands each complete line through `LiveLineAssembler`.
+    /// Truncation (`finish_reason == "length"`), HTTP errors, refused connections, and early EOF throw `ProviderError`.
+    static func readChat(_ request: URLRequest, localAddress: String? = nil, log: LiveRunLog?,
+                         session: URLSession = localSession, onFirst: @escaping @Sendable () -> Void,
+                         onLine: (String) -> Void) async throws {
+        var sent: [String: Any] = ["transport": "http", "chained": false, "body_bytes": request.httpBody?.count ?? 0]
+        if let host = request.url?.host { sent["host"] = host }
+        log?.write("request_sent", sent)
+
+        let bytes: URLSession.AsyncBytes, response: URLResponse
+        do {
+            (bytes, response) = try await stream(request, session: session)
+        } catch {
+            throw ProviderError.from(error, cancelled: Task.isCancelled, localAddress: localAddress)
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            var body = Data()
+            do {
+                for try await byte in bytes {
+                    body.append(byte)
+                    if body.count >= 65_536 { break }
+                }
+            } catch {}
+            try Task.checkCancellation()
+            throw ProviderError.from(status: status, headers: headers(response), body: body)
+        }
+
+        var parser = ChatCompletionsParser()
+        var assembler = LiveLineAssembler()
+        var hasOutput = false
+        var totalBytes = 0
+        var finishReason: String?
+        var usage: ChatTokenUsage?
+
+        func handle(_ events: [ChatCompletionsParser.Event]) throws -> Bool {
+            for event in events {
+                switch event {
+                case .delta(let text):
+                    totalBytes += text.utf8.count
+                    guard totalBytes <= Self.maxChatOutputBytes else {
+                        throw ProviderError.invalidResponse("The reply was too long.")
+                    }
+                    if !hasOutput {
+                        log?.write("first_output")
+                        onFirst()
+                        hasOutput = true
+                    }
+                    assembler.push(text).forEach(onLine)
+                case .finished(let reason):
+                    finishReason = reason
+                case .usage(let counts):
+                    usage = counts
+                case .done:
+                    if finishReason == "length" {
+                        throw ProviderError.invalidResponse("The reply was cut off.")
+                    }
+                    assembler.flush().forEach(onLine)
+                    log?.write("response_done", Self.chatTokenFields(usage))
+                    return true
+                }
+            }
+            return false
+        }
+
+        var chunk = Data()
+        chunk.reserveCapacity(4096)
+        do {
+            for try await byte in bytes {
+                chunk.append(byte)
+                if byte == 0x0A || chunk.count >= 16_384 {
+                    if try handle(try parser.feed(chunk)) { return }
+                    chunk.removeAll(keepingCapacity: true)
+                }
+            }
+            if !chunk.isEmpty {
+                if try handle(try parser.feed(chunk)) { return }
+            }
+            if try handle(try parser.finish()) { return }
+        } catch {
+            throw ProviderError.from(error, cancelled: Task.isCancelled)
+        }
+        try Task.checkCancellation()
+        if let finishReason {
+            if finishReason == "length" {
+                throw ProviderError.invalidResponse("The reply was cut off.")
+            }
+            assembler.flush().forEach(onLine)
+            log?.write("response_done", Self.chatTokenFields(usage))
+            return
+        }
+        throw ProviderError.streamEnded
+    }
+
+    private static func chatTokenFields(_ usage: ChatTokenUsage?) -> [String: Any] {
+        ["input_tokens": usage?.inputTokens, "output_tokens": usage?.outputTokens].compactMapValues { $0 }
     }
 
     private static func headers(_ response: URLResponse) -> [String: String] {

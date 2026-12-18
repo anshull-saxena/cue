@@ -40,7 +40,7 @@ enum TraceSchema {
     static let outcomes: Set<String> = ["finished", "no_action", "unverified", "asked", "previewed", "failed", "stopped", "replaced"]
     static let failures: Set<String> = [
         "missing_key", "invalid_config", "unauthorized", "forbidden", "model_not_found", "bad_request", "rate_limited",
-        "quota_exceeded", "server_error", "http_status", "redirect_refused", "timeout", "cancelled", "network", "stream_ended",
+        "quota_exceeded", "server_error", "http_status", "redirect_refused", "timeout", "cancelled", "network", "unreachable", "stream_ended",
         "invalid_response", "refused", "image_encoding",
     ]
     static let reasons = Set(Rejection.allCases.map(\.rawValue)).union(CommandError.codes).union([
@@ -63,7 +63,7 @@ enum TraceSchema {
     static let words: [String: Set<String>] = [
         "state": Set(ActionRecord.State.allCases.map(\.rawValue)),
         "event": events, "brain": ["live"], "name": Set(CommandSpec.all.map(\.name)), "reason": reasons, "outcome": outcomes,
-        "failure": failures, "transport": ["ws", "http"],
+        "failure": failures, "transport": ["ws", "http"], "host": ["api.openai.com", "127.0.0.1"],
         // The tier the server says it used.
         "tier": ["auto", "default", "fast", "flex", "priority", "scale"],
         // Asked for in `request_sent`, reported by the server in `response_done`.
