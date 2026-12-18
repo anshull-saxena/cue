@@ -1,3 +1,4 @@
+import LiveBrain
 import Providers
 import SwiftUI
 import XCTest
@@ -12,7 +13,7 @@ import XCTest
         backend.savedProvider = "local"
         backend.savedLocalPort = "11434"
         backend.savedLocalModel = "qwen2.5-vl"
-        backend.savedLocalCoordinates = "thousandths"
+        backend.detectedCoordinates = .thousandths
 
         let model = AppModel(backend: backend)
         model.loadSavedKey()
@@ -21,23 +22,26 @@ import XCTest
         XCTAssertEqual(model.draft.key, "")
         XCTAssertNil(model.draft.resolvedKey(environment: model.environment), "local must ignore OPENAI_API_KEY")
         XCTAssertFalse(model.supportsVoice)
-
-        guard case .success(let config) = model.draft.config(environment: model.environment) else {
-            return XCTFail("expected valid local config")
-        }
-        XCTAssertEqual(config.provider, .local(port: 11434))
-        XCTAssertEqual(config.model, "qwen2.5-vl")
-        XCTAssertEqual(config.coordinates, .thousandths)
-        XCTAssertNil(config.apiKey)
+        XCTAssertNil(model.detectedLocalCoordinates)
 
         await model.verifyModel()
         XCTAssertEqual(model.vision, .passed)
+        XCTAssertEqual(model.detectedLocalCoordinates, .thousandths)
+        XCTAssertEqual(backend.savedLocalCoordinates, "thousandths")
         XCTAssertEqual(backend.visionCalls, 1)
         XCTAssertTrue(backend.primedModels.isEmpty, "local skips warm-up")
 
         let started = await model.startExecute()
         XCTAssertTrue(started)
-        XCTAssertEqual(backend.liveRequests.last?.config, config)
+        let liveConfig = backend.liveRequests.last?.config
+        XCTAssertEqual(liveConfig?.provider, .local(port: 11434))
+        XCTAssertEqual(liveConfig?.model, "qwen2.5-vl")
+        XCTAssertEqual(liveConfig?.coordinates, .thousandths)
+        XCTAssertNil(liveConfig?.apiKey)
+        if let liveConfig {
+            let profile = LiveOptions(config: liveConfig).profile
+            XCTAssertEqual(profile, .local(coordinates: .thousandths))
+        }
 
         model.primeForTask()
         XCTAssertTrue(backend.primedModels.isEmpty, "local never primes on task start")
@@ -59,39 +63,43 @@ import XCTest
         XCTAssertEqual(backend.runs[0].submits, ["Open Notes"])
     }
 
-    /// Amendment D: changing provider, port, model name, or coordinates invalidates the check,
-    /// ends any running session, and drops late callbacks from an older check.
-    func testChangingLocalSettingsInvalidatesCheckEndsSessionAndDropsLateCallbacks() async {
+    /// Changing provider, port, or model name invalidates the check, drops the detected coordinate unit,
+    /// ends any running session, and cancels and drops an in-flight check.
+    func testChangingLocalSettingsInvalidatesCheckDropsDetectedUnitEndsSessionAndDropsLateCallbacks() async {
         let mutations: [(String, (AppModel) -> Void)] = [
             ("provider", { $0.draft.provider = .openAI }),
             ("port", { $0.draft.localPort = "9000" }),
             ("model", { $0.draft.localModel = "other-vl" }),
-            ("coordinates", { $0.draft.localCoordinates = .thousandths }),
         ]
         for (name, mutate) in mutations {
             let backend = FakeBackend(grants: .execute)
             backend.savedProvider = "local"
             backend.savedLocalPort = "8080"
             backend.savedLocalModel = "qwen-vl"
-            backend.savedLocalCoordinates = "pixels"
+            backend.detectedCoordinates = .thousandths
 
             let model = AppModel(backend: backend)
             await model.verifyModel()
             XCTAssertEqual(model.vision, .passed, name)
+            XCTAssertEqual(model.detectedLocalCoordinates, .thousandths, name)
+            XCTAssertEqual(backend.savedLocalCoordinates, "thousandths", name)
             await model.startExecute()
             XCTAssertEqual(model.mode, .live, name)
 
             mutate(model)
             await drainMain()
             XCTAssertEqual(model.vision, .unchecked, "\(name) invalidates check")
+            XCTAssertNil(model.detectedLocalCoordinates, "\(name) drops detected coordinates")
+            XCTAssertNil(backend.savedLocalCoordinates, "\(name) clears persisted coordinates")
             XCTAssertEqual(model.mode, .idle, "\(name) ends running session")
             XCTAssertEqual(backend.runs[0].shutdowns, 1, "\(name) shuts down old run")
 
-            // Late callback from an in-flight check must be dropped after mutation.
+            // Late callback from an in-flight check must be cancelled and dropped after mutation.
             let backend2 = FakeBackend(grants: .execute)
             backend2.savedProvider = "local"
             backend2.savedLocalPort = "8080"
             backend2.savedLocalModel = "qwen-vl"
+            backend2.detectedCoordinates = .thousandths
             backend2.holdVision = true
             let model2 = AppModel(backend: backend2)
             let checking = Task { await model2.verifyModel() }
@@ -100,10 +108,86 @@ import XCTest
 
             mutate(model2)
             XCTAssertEqual(model2.vision, .unchecked, "\(name) resets in-flight check")
+            XCTAssertEqual(backend2.cancelledVisionChecks, 1, "\(name) cancels in-flight check")
             backend2.releaseVision(nil)
             await checking.value
             XCTAssertEqual(model2.vision, .unchecked, "\(name) drops late check completion")
+            XCTAssertNil(model2.detectedLocalCoordinates, "\(name) never stores unit from a late check")
+            XCTAssertNil(backend2.savedLocalCoordinates, "\(name) never persists unit from a late check")
         }
+    }
+
+    func testDetectedCoordinateUnitReachesTaskProfileAndIsNotTrustedBeforeCheck() async {
+        let backend = FakeBackend(grants: .execute)
+        backend.savedProvider = "local"
+        backend.savedLocalPort = "8080"
+        backend.savedLocalModel = "qwen-vl"
+        // A leftover value from an earlier launch must not be trusted before Check Model passes.
+        backend.savedLocalCoordinates = "thousandths"
+        backend.detectedCoordinates = .pixels
+
+        let model = AppModel(backend: backend)
+        XCTAssertNil(model.detectedLocalCoordinates)
+        XCTAssertFalse(model.canStart)
+        let startedBeforeCheck = await model.startExecute()
+        XCTAssertFalse(startedBeforeCheck)
+        XCTAssertTrue(backend.liveRequests.isEmpty)
+
+        await model.verifyModel()
+        XCTAssertEqual(model.detectedLocalCoordinates, .pixels)
+        XCTAssertEqual(backend.savedLocalCoordinates, "pixels")
+        let startedPixels = await model.startExecute()
+        XCTAssertTrue(startedPixels)
+        XCTAssertEqual(backend.liveRequests.last?.config.coordinates, .pixels)
+        if let config = backend.liveRequests.last?.config {
+            XCTAssertEqual(LiveOptions(config: config).profile, .local(coordinates: .pixels))
+        }
+
+        // Changing the model name drops the previous model's unit; a new check detects the new model's unit.
+        model.draft.localModel = "qwen3-vl"
+        XCTAssertNil(model.detectedLocalCoordinates)
+        XCTAssertNil(backend.savedLocalCoordinates)
+        XCTAssertFalse(model.canStart)
+
+        backend.detectedCoordinates = .thousandths
+        await model.verifyModel()
+        XCTAssertEqual(model.detectedLocalCoordinates, .thousandths)
+        XCTAssertEqual(backend.savedLocalCoordinates, "thousandths")
+        let startedThousandths = await model.startExecute()
+        XCTAssertTrue(startedThousandths)
+        XCTAssertEqual(backend.liveRequests.last?.config.coordinates, .thousandths)
+        if let config = backend.liveRequests.last?.config {
+            XCTAssertEqual(LiveOptions(config: config).profile, .local(coordinates: .thousandths))
+        }
+    }
+
+    func testStartingASecondLocalCheckCancelsTheFirst() async {
+        let backend = FakeBackend(grants: .execute)
+        backend.savedProvider = "local"
+        backend.savedLocalPort = "8080"
+        backend.savedLocalModel = "qwen-vl"
+        backend.holdVision = true
+
+        let model = AppModel(backend: backend)
+        let first = Task { await model.verifyModel() }
+        while backend.heldVisionChecks < 1 { await Task.yield() }
+        XCTAssertEqual(backend.cancelledVisionChecks, 0)
+
+        backend.detectedCoordinates = .thousandths
+        let second = Task { await model.verifyModel() }
+        while backend.heldVisionChecks < 2 { await Task.yield() }
+        XCTAssertEqual(backend.cancelledVisionChecks, 1, "starting a second check must cancel the first")
+
+        backend.releaseVision(nil)
+        await first.value
+        XCTAssertEqual(model.vision, .checking, "first check result is dropped")
+        XCTAssertNil(model.detectedLocalCoordinates)
+
+        backend.releaseVision(nil)
+        await second.value
+        XCTAssertEqual(model.vision, .passed)
+        XCTAssertEqual(model.detectedLocalCoordinates, .thousandths)
+        XCTAssertEqual(backend.savedLocalCoordinates, "thousandths")
     }
 
     func testLocalDefaultsPersistAndValidatePortAndModel() {
@@ -112,18 +196,15 @@ import XCTest
         model.draft.provider = .local
         model.draft.localPort = "11434"
         model.draft.localModel = "llava"
-        model.draft.localCoordinates = .thousandths
 
         XCTAssertEqual(backend.savedProvider, "local")
         XCTAssertEqual(backend.savedLocalPort, "11434")
         XCTAssertEqual(backend.savedLocalModel, "llava")
-        XCTAssertEqual(backend.savedLocalCoordinates, "thousandths")
 
         let restored = AppModel(backend: backend)
         XCTAssertEqual(restored.draft.provider, .local)
         XCTAssertEqual(restored.draft.localPort, "11434")
         XCTAssertEqual(restored.draft.localModel, "llava")
-        XCTAssertEqual(restored.draft.localCoordinates, .thousandths)
 
         for badPort in ["", "0", "70000", "abc", "8080/v1"] {
             restored.draft.localPort = badPort

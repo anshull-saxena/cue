@@ -49,6 +49,7 @@ extension [Permission: Bool] {
     var savedLocalPort: String?
     var savedLocalModel: String?
     var savedLocalCoordinates: String?
+    var detectedCoordinates = CoordinateSpace.pixels
     var visionError: Error?
     var liveError: Error?
     var holdLive = false
@@ -69,6 +70,14 @@ extension [Permission: Bool] {
     private var pending: CheckedContinuation<Void, Never>?
     private var pendingPermission: CheckedContinuation<Void, Never>?
     private var pendingVision: [CheckedContinuation<Error?, Never>] = []
+    private final class CancelCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func increment() { lock.withLock { value += 1 } }
+        var count: Int { lock.withLock { value } }
+    }
+    private let visionCancelCounter = CancelCounter()
+    var cancelledVisionChecks: Int { visionCancelCounter.count }
 
     init(environment: [String: String] = [:], grants: [Permission: Bool] = [:]) {
         self.environment = environment
@@ -113,10 +122,19 @@ extension [Permission: Bool] {
 
     func openSettings(for permission: Permission) { settingsOpened.append(permission) }
 
-    func checkVision(_ config: ProviderConfig) async throws {
+    func checkVision(_ config: ProviderConfig) async throws -> CoordinateSpace {
         visionCalls += 1
-        if holdVision, let error = await withCheckedContinuation({ pendingVision.append($0) }) { throw error }
+        if holdVision {
+            let counter = visionCancelCounter
+            let error: Error? = await withTaskCancellationHandler {
+                await withCheckedContinuation { pendingVision.append($0) }
+            } onCancel: {
+                counter.increment()
+            }
+            if let error { throw error }
+        }
         if let visionError { throw visionError }
+        return detectedCoordinates
     }
 
     func prime(_ config: ProviderConfig) { primedModels.append(config.model) }

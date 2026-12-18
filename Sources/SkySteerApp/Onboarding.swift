@@ -210,19 +210,6 @@ struct ConnectView: View {
                 .modifier(FieldFrame(isFocused: localFieldFocused))
         }
         .padding(.leading, Theme.small)
-        HStack(spacing: Theme.medium) {
-            Text("Coordinates").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
-            Picker("Coordinates", selection: $model.draft.localCoordinates) {
-                Text("Pixels").tag(CoordinateSpace.pixels)
-                Text("0–1000").tag(CoordinateSpace.thousandths)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 160, alignment: .leading)
-            .help("Coordinate system the local model uses in its replies.")
-            Spacer(minLength: 0)
-        }
-        .padding(.leading, Theme.small)
         Text("Experimental. Typing only; voice is off with a local model.")
             .font(Theme.caption).foregroundStyle(Theme.textSecondary)
             .padding(.leading, Theme.small)

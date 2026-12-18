@@ -109,7 +109,7 @@ struct LiveCallbacks {
     /// Known to be refused without asking. Only the microphone can say so; the others cannot tell it from never asked.
     func isRefused(_ permission: Permission) -> Bool
     func openSettings(for permission: Permission)
-    func checkVision(_ config: ProviderConfig) async throws
+    func checkVision(_ config: ProviderConfig) async throws -> CoordinateSpace
     func prime(_ config: ProviderConfig)
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
     /// The key saved after an earlier Check Model, if any.
@@ -190,7 +190,13 @@ enum WarmUp {
 
     var savedLocalCoordinates: String? {
         get { UserDefaults.standard.string(forKey: "localCoordinates") }
-        set { UserDefaults.standard.set(newValue, forKey: "localCoordinates") }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: "localCoordinates")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "localCoordinates")
+            }
+        }
     }
 
     func check(_ permission: Permission, request: Bool) async -> Bool {
@@ -207,12 +213,13 @@ enum WarmUp {
         NSWorkspace.shared.open(Permissions.settingsURL(for: permission.access))
     }
 
-    func checkVision(_ config: ProviderConfig) async throws {
+    func checkVision(_ config: ProviderConfig) async throws -> CoordinateSpace {
         switch config.provider.wireFormat {
         case .responses:
             try await ProviderFactory.checkVision(config)
+            return .pixels
         case .chatCompletions:
-            try await LiveBrain.checkVision(config: config)
+            return try await LiveBrain.checkVision(config: config)
         }
     }
 

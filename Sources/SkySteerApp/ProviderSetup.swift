@@ -31,7 +31,6 @@ struct ProviderDraft: Equatable {
     /// Port for `http://127.0.0.1:<port>/v1/chat/completions`.
     var localPort = String(ModelProvider.defaultLocalPort)
     var localModel = ""
-    var localCoordinates = CoordinateSpace.standard
 
     /// What the effort picker offers for the OpenAI model.
     var efforts: [ReasoningEffort] { OpenAIModel.efforts(for: model) }
@@ -72,7 +71,7 @@ struct ProviderDraft: Equatable {
         return stored?.isEmpty == false ? stored : nil
     }
 
-    func config(environment: [String: String]) -> Result<ProviderConfig, SetupProblem> {
+    func config(environment: [String: String], localCoordinates: CoordinateSpace = .standard) -> Result<ProviderConfig, SetupProblem> {
         switch provider {
         case .openAI:
             let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,14 +99,13 @@ struct ProviderDraft: Equatable {
 extension ProviderDraft {
     /// Settings kept from an earlier launch. Nothing kept, or nothing the OpenAI model takes, starts as a new setup.
     init(provider: String? = nil, model: String?, effort: String?,
-         localPort: String? = nil, localModel: String? = nil, localCoordinates: String? = nil) {
+         localPort: String? = nil, localModel: String? = nil) {
         self.init()
         if let chosen = provider.flatMap(ProviderChoice.init(rawValue:)) { self.provider = chosen }
         if let model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self.model = model }
         if let kept = effort.flatMap(ReasoningEffort.init(rawValue:)), efforts.contains(kept) { self.effort = kept }
         if let port = localPort?.trimmingCharacters(in: .whitespacesAndNewlines), !port.isEmpty { self.localPort = port }
         if let localModel { self.localModel = localModel }
-        if let coords = localCoordinates.flatMap(CoordinateSpace.init(rawValue:)) { self.localCoordinates = coords }
     }
 }
 
