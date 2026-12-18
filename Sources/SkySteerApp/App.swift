@@ -147,7 +147,7 @@ enum SkySteerMain {
     // MARK: Windows
 
     func showConnect() {
-        show("connect", title: "Connect OpenAI",
+        show("connect", title: "Connect a Model",
              ConnectView(model: model, start: { [weak self] in Task { await self?.startFromSetup() } }))
     }
 

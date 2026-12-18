@@ -61,20 +61,24 @@ import SkySteerCore
     /// Creating the model never asks for a permission, reads the Keychain or opens a connection; `loadSavedKey` reads it.
     init(backend: Backend) {
         self.backend = backend
-        draft = ProviderDraft(model: backend.savedModel, effort: backend.savedEffort)
+        draft = ProviderDraft(provider: backend.savedProvider, model: backend.savedModel, effort: backend.savedEffort,
+                              localPort: backend.savedLocalPort, localModel: backend.savedLocalModel,
+                              localCoordinates: backend.savedLocalCoordinates)
         talkKey = backend.talkKey
         talkKeySetting = TalkKeySetting(backend.talkKey)
         isRecording = backend.recordsSessions
         recording.isOn = isRecording
     }
 
-    /// The key saved after an earlier Check Model, once at launch. A key typed since then wins.
+    /// The OpenAI key saved after an earlier Check Model, once at launch when OpenAI is selected.
+    /// Never touches the Keychain when Local is selected. A key typed since then wins.
     func loadSavedKey() {
-        guard draft.key.isEmpty, let saved = backend.savedKey() else { return }
+        guard draft.provider == .openAI, draft.key.isEmpty, let saved = backend.savedKey() else { return }
         draft.key = saved
     }
 
     var environment: [String: String] { backend.environment }
+    var supportsVoice: Bool { draft.supportsVoice }
     var hasLive: Bool { live != nil }
     var canTakeTask: Bool { hasLive }
     /// A session that still works is ended first, so its start is never pressed twice by accident.
@@ -114,20 +118,27 @@ import SkySteerCore
         backend.openSettings(for: permission)
     }
 
-    /// A session keeps the key, model and effort it started with, so changing any of them ends it at once.
+    /// A session keeps the provider, key, model, port, coordinate space and effort it started with, so changing any ends it.
     private func draftChanged(from old: ProviderDraft) {
+        if draft.provider != old.provider { backend.savedProvider = draft.provider.rawValue }
         if draft.model != old.model || draft.effort != old.effort {
             (backend.savedModel, backend.savedEffort) = (draft.model, draft.effort.rawValue)
         }
+        if draft.localPort != old.localPort { backend.savedLocalPort = draft.localPort }
+        if draft.localModel != old.localModel { backend.savedLocalModel = draft.localModel }
+        if draft.localCoordinates != old.localCoordinates { backend.savedLocalCoordinates = draft.localCoordinates.rawValue }
         visionCheck += 1
         attempt += 1
         // The check does not use the effort, so its result still counts and is not paid for twice. One under way is dropped.
-        let effortOnly = draft.key == old.key && draft.model == old.model
+        let effortOnly = draft.provider == .openAI && old.provider == .openAI
+            && draft.key == old.key && draft.model == old.model
         if !effortOnly || vision == .checking { vision = .unchecked }
-        guard mode == .live else { return }
-        endSession()
-        notice = (effortOnly ? "The reasoning effort changed" : "The key or model changed") + ", so the session ended. "
-            + (vision == .passed ? "Choose Start Now to go on." : "Press Check Model, then Start Now.")
+        if mode == .live {
+            endSession()
+            notice = (effortOnly ? "The reasoning effort changed" : "The model settings changed") + ", so the session ended. "
+                + (vision == .passed ? "Choose Start Now to go on." : "Press Check Model, then Start Now.")
+        }
+        if old.provider != .openAI && draft.provider == .openAI { loadSavedKey() }
     }
 
     /// Changing the effort would throw away a check or a start that is under way, which may have cost money already.
@@ -152,10 +163,12 @@ import SkySteerCore
             guard check == visionCheck else { return }
             vision = outcome
             if outcome == .passed {
-                // Only a pasted key that works is kept; one from the launch environment stays there.
-                let typed = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !typed.isEmpty, typed == config.apiKey { backend.saveKey(typed) }
-                if current == generation { backend.prime(config) }
+                // Only a pasted OpenAI key that works is kept; one from the launch environment stays there.
+                if config.provider.requiresKey {
+                    let typed = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !typed.isEmpty, typed == config.apiKey { backend.saveKey(typed) }
+                }
+                if config.provider.supportsWarmUp, current == generation { backend.prime(config) }
             } else if mode == .live {
                 endSession()
                 notice = "The model check failed, so Execute ended."
@@ -172,7 +185,7 @@ import SkySteerCore
         attempt += 1
         let request = attempt
         guard case .success(let config) = draft.config(environment: backend.environment) else {
-            notice = "Connect OpenAI first."
+            notice = "Connect a model first."
             return false
         }
         guard visionPassed() else { return false }
@@ -261,6 +274,7 @@ import SkySteerCore
     // MARK: Tasks
 
     nonisolated static let captureNotice = "Screen capture stopped. Choose Start Now to go on."
+    nonisolated static let localVoiceNotice = "Voice is not available with a local model. You can still type."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow Open Voice Cursor in System Settings > Privacy & Security, then choose Start Now again."
@@ -270,7 +284,8 @@ import SkySteerCore
     func primeForTask() {
         live?.openConnection()
         guard hasLive, vision == .passed,
-              case .success(let config) = draft.config(environment: backend.environment) else { return }
+              case .success(let config) = draft.config(environment: backend.environment),
+              config.provider.supportsWarmUp else { return }
         backend.prime(config)
     }
 
@@ -313,6 +328,10 @@ import SkySteerCore
         if talking || talkPending { return closeTalk() }
         guard let live, mode == .live else {
             notice = "Choose Start Now in Settings first. Talk needs a running session."
+            return
+        }
+        guard draft.supportsVoice else {
+            notice = Self.localVoiceNotice
             return
         }
         guard let key = draft.resolvedKey(environment: backend.environment) else {
@@ -388,6 +407,7 @@ import SkySteerCore
         case .voice(let status): held(status)
         case .toggleHandsFree: Task { await toggleTalk() }
         case .needsMicrophone: Task { await askForMicrophone(generation: generation) }
+        case .unavailable: notice = Self.localVoiceNotice
         case .failed(let error): notice = "The microphone could not start: \(Self.describe(error)). You can still type."
         }
     }

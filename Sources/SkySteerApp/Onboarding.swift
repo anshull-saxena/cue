@@ -15,6 +15,7 @@ struct ConnectView: View {
     /// Other was chosen, so the model field shows even while it still holds an offered model.
     @State private var typingModel = false
     @FocusState private var keyFocused: Bool
+    @FocusState private var localFieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -109,59 +110,131 @@ struct ConnectView: View {
 
     private var openAICard: some View {
         Card {
-            stepHeader(.openAI, "Connect OpenAI", model.vision == .passed ? .done : model.hasRequiredAccess ? .next(2) : .later(2),
-                       summary: model.vision == .passed ? "\(modelName) · \(model.draft.effort.rawValue)" : nil)
+            stepHeader(.openAI, "Connect a Model", model.vision == .passed ? .done : model.hasRequiredAccess ? .next(2) : .later(2),
+                       summary: model.vision == .passed ? modelSummary : nil)
             if isOpen(.openAI) {
                 Divider().overlay(Theme.border)
                 VStack(alignment: .leading, spacing: Theme.medium) {
                     HStack(spacing: Theme.medium) {
-                        SecureField("API key", text: $model.draft.key,
-                                    prompt: Text(usesEnvironmentKey ? "Using \(ProviderDraft.environmentName)" : "API key, saved in your Keychain once checked")
-                                        .foregroundStyle(Theme.textMuted))
-                            .textFieldStyle(.plain)
-                            .focused($keyFocused)
-                            .onAppear { keyFocused = model.draft.key.isEmpty && !usesEnvironmentKey }
-                            .modifier(FieldFrame(isFocused: keyFocused))
-                        if model.vision != .passed { checkButton }
-                    }
-                    if case .failed(let problem) = model.vision {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .font(Theme.body).foregroundStyle(Theme.error).fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: Theme.medium) {
-                        Text("Model").font(Theme.body).foregroundStyle(Theme.textSecondary)
-                        Picker("Model", selection: modelChoice) {
-                            ForEach(OpenAIModel.offered) { Text($0.name).tag($0.id) }
-                            Divider()
-                            Text("Other…").tag(Self.otherModel)
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                        if typesModel {
-                            TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
-                                .textFieldStyle(.plain).font(Theme.body)
-                        }
-                        Spacer(minLength: 0)
-                        if !model.draft.key.isEmpty { Button("Forget Key", action: model.forgetKey).buttonStyle(PillButtonStyle()) }
-                    }
-                    .frame(minHeight: 24)
-                    .padding(.leading, Theme.small)
-                    HStack(spacing: Theme.medium) {
-                        Text("Effort").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
-                        // Only what this model's OpenAI page lists, so a task never sends one it rejects.
-                        Picker("Reasoning effort", selection: $model.draft.effort) {
-                            ForEach(model.draft.efforts, id: \.self) { Text($0.rawValue).tag($0) }
+                        Text("Provider").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
+                        Picker("Provider", selection: $model.draft.provider) {
+                            ForEach(ProviderChoice.allCases) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(maxWidth: CGFloat(model.draft.efforts.count) * 64, alignment: .leading)
-                        .disabled(!model.canChangeEffort)
-                        .help("Reasoning effort for tasks. Higher is slower and more careful. Changing it ends a session.")
+                        .frame(maxWidth: 210, alignment: .leading)
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, Theme.small)
+                    if model.draft.provider == .openAI {
+                        openAIFields
+                    } else {
+                        localFields
+                    }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var openAIFields: some View {
+        HStack(spacing: Theme.medium) {
+            SecureField("API key", text: $model.draft.key,
+                        prompt: Text(usesEnvironmentKey ? "Using \(ProviderDraft.environmentName)" : "API key, saved in your Keychain once checked")
+                            .foregroundStyle(Theme.textMuted))
+                .textFieldStyle(.plain)
+                .focused($keyFocused)
+                .onAppear { keyFocused = model.draft.key.isEmpty && !usesEnvironmentKey }
+                .modifier(FieldFrame(isFocused: keyFocused))
+            if model.vision != .passed { checkButton }
+        }
+        if case .failed(let problem) = model.vision {
+            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                .font(Theme.body).foregroundStyle(Theme.error).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: Theme.medium) {
+            Text("Model").font(Theme.body).foregroundStyle(Theme.textSecondary)
+            Picker("Model", selection: modelChoice) {
+                ForEach(OpenAIModel.offered) { Text($0.name).tag($0.id) }
+                Divider()
+                Text("Other…").tag(Self.otherModel)
+            }
+            .labelsHidden()
+            .fixedSize()
+            if typesModel {
+                TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
+                    .textFieldStyle(.plain).font(Theme.body)
+            }
+            Spacer(minLength: 0)
+            if !model.draft.key.isEmpty { Button("Forget Key", action: model.forgetKey).buttonStyle(PillButtonStyle()) }
+        }
+        .frame(minHeight: 24)
+        .padding(.leading, Theme.small)
+        HStack(spacing: Theme.medium) {
+            Text("Effort").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
+            // Only what this model's OpenAI page lists, so a task never sends one it rejects.
+            Picker("Reasoning effort", selection: $model.draft.effort) {
+                ForEach(model.draft.efforts, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: CGFloat(model.draft.efforts.count) * 64, alignment: .leading)
+            .disabled(!model.canChangeEffort)
+            .help("Reasoning effort for tasks. Higher is slower and more careful. Changing it ends a session.")
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, Theme.small)
+    }
+
+    @ViewBuilder
+    private var localFields: some View {
+        HStack(spacing: Theme.medium) {
+            Text("http://127.0.0.1:").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
+            TextField("Port", text: $model.draft.localPort, prompt: Text(String(ModelProvider.defaultLocalPort)).foregroundStyle(Theme.textMuted))
+                .textFieldStyle(.plain)
+                .frame(width: 72)
+                .modifier(FieldFrame(isFocused: false))
+            Spacer(minLength: 0)
+            if model.vision != .passed { checkButton }
+        }
+        .padding(.leading, Theme.small)
+        if case .failed(let problem) = model.vision {
+            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                .font(Theme.body).foregroundStyle(Theme.error).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: Theme.medium) {
+            Text("Model").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
+            TextField("Model", text: $model.draft.localModel, prompt: Text("Model name on your local server").foregroundStyle(Theme.textMuted))
+                .textFieldStyle(.plain)
+                .focused($localFieldFocused)
+                .modifier(FieldFrame(isFocused: localFieldFocused))
+        }
+        .padding(.leading, Theme.small)
+        HStack(spacing: Theme.medium) {
+            Text("Coordinates").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
+            Picker("Coordinates", selection: $model.draft.localCoordinates) {
+                Text("Pixels").tag(CoordinateSpace.pixels)
+                Text("0–1000").tag(CoordinateSpace.thousandths)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 160, alignment: .leading)
+            .help("Coordinate system the local model uses in its replies.")
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, Theme.small)
+        Text("Experimental. Typing only; voice is off with a local model.")
+            .font(Theme.caption).foregroundStyle(Theme.textSecondary)
+            .padding(.leading, Theme.small)
+    }
+
+    private var modelSummary: String {
+        switch model.draft.provider {
+        case .openAI:
+            return "\(modelName) · \(model.draft.effort.rawValue)"
+        case .local:
+            let name = model.draft.localModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "Local · \(name.isEmpty ? model.draft.destinationAddress : name)"
         }
     }
 
@@ -187,7 +260,9 @@ struct ConnectView: View {
             .buttonStyle(PillButtonStyle(kind: model.hasRequiredAccess ? .primary : .secondary))
             .keyboardShortcut(.defaultAction)
             .disabled(model.vision == .checking)
-            .accessibilityHint("Sends a synthetic test image to OpenAI, never your screen.")
+            .accessibilityHint(model.draft.provider == .openAI
+                               ? "Sends a synthetic test image to OpenAI, never your screen."
+                               : "Sends a synthetic test image to http://\(model.draft.destinationAddress), never your screen.")
     }
 
     private var usesEnvironmentKey: Bool {
@@ -199,7 +274,7 @@ struct ConnectView: View {
     /// What the user agrees to stands right above the button that starts it, in every state of setup.
     private var footer: some View {
         VStack(alignment: .leading, spacing: Theme.large) {
-            Text("It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(ProviderDraft.host), billed to your key.")
+            Text(footerDisclosure)
                 .font(Theme.body).foregroundStyle(Theme.textSecondary).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             if let notice = model.notice {
@@ -218,6 +293,15 @@ struct ConnectView: View {
         .padding(Theme.edge)
         .background(Theme.surface)
         .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+
+    private var footerDisclosure: LocalizedStringKey {
+        switch model.draft.provider {
+        case .openAI:
+            return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(ProviderDraft.host), billed to your key."
+        case .local:
+            return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go directly to http://\(model.draft.destinationAddress) on this Mac."
+        }
     }
 
 }

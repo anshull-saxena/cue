@@ -98,9 +98,13 @@ struct LiveCallbacks {
     var talkKey: TalkKey { get set }
     /// Whether sessions are recorded for review. Kept between launches, off until the user turns it on.
     var recordsSessions: Bool { get set }
-    /// The model and the effort's raw value last chosen in setup. Kept between launches; the key never goes here.
+    /// The provider, model, effort, and local settings last chosen in setup. Kept between launches; keys never go here.
+    var savedProvider: String? { get set }
     var savedModel: String? { get set }
     var savedEffort: String? { get set }
+    var savedLocalPort: String? { get set }
+    var savedLocalModel: String? { get set }
+    var savedLocalCoordinates: String? { get set }
     func check(_ permission: Permission, request: Bool) async -> Bool
     /// Known to be refused without asking. Only the microphone can say so; the others cannot tell it from never asked.
     func isRefused(_ permission: Permission) -> Bool
@@ -145,6 +149,11 @@ enum WarmUp {
         set { UserDefaults.standard.set(newValue, forKey: "recordSessions") }
     }
 
+    var savedProvider: String? {
+        get { UserDefaults.standard.string(forKey: "provider") }
+        set { UserDefaults.standard.set(newValue, forKey: "provider") }
+    }
+
     var savedModel: String? {
         get { UserDefaults.standard.string(forKey: "model") }
         set { UserDefaults.standard.set(newValue, forKey: "model") }
@@ -153,6 +162,35 @@ enum WarmUp {
     var savedEffort: String? {
         get { UserDefaults.standard.string(forKey: "effort") }
         set { UserDefaults.standard.set(newValue, forKey: "effort") }
+    }
+
+    var savedLocalPort: String? {
+        get {
+            guard let raw = UserDefaults.standard.object(forKey: "localPort") else { return nil }
+            if let number = raw as? NSNumber { return String(number.intValue) }
+            return raw as? String
+        }
+        set {
+            guard let value = newValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+                UserDefaults.standard.removeObject(forKey: "localPort")
+                return
+            }
+            if let port = Int(value), value.allSatisfy(\.isNumber) {
+                UserDefaults.standard.set(port, forKey: "localPort")
+            } else {
+                UserDefaults.standard.set(value, forKey: "localPort")
+            }
+        }
+    }
+
+    var savedLocalModel: String? {
+        get { UserDefaults.standard.string(forKey: "localModel") }
+        set { UserDefaults.standard.set(newValue, forKey: "localModel") }
+    }
+
+    var savedLocalCoordinates: String? {
+        get { UserDefaults.standard.string(forKey: "localCoordinates") }
+        set { UserDefaults.standard.set(newValue, forKey: "localCoordinates") }
     }
 
     func check(_ permission: Permission, request: Bool) async -> Bool {
@@ -170,13 +208,18 @@ enum WarmUp {
     }
 
     func checkVision(_ config: ProviderConfig) async throws {
-        try await ProviderFactory.checkVision(config)
+        switch config.provider.wireFormat {
+        case .responses:
+            try await ProviderFactory.checkVision(config)
+        case .chatCompletions:
+            try await LiveBrain.checkVision(config: config)
+        }
     }
 
-    /// Warms the live brain's own connection with a synthetic image. No screen is sent.
+    /// Warms the live brain's own connection with a synthetic image. Skipped for providers that do not use warm-up.
     func prime(_ config: ProviderConfig) {
-        guard let key = config.apiKey, !key.isEmpty else { return }
-        WarmUp.run(config) { LiveBrain.prime(options: LiveOptions(model: config.model), key: key) }
+        guard config.provider.supportsWarmUp, let key = config.apiKey, !key.isEmpty else { return }
+        WarmUp.run(config) { LiveBrain.prime(options: LiveOptions(config: config), key: key) }
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
