@@ -36,7 +36,8 @@ enum HUDBubbleAction: Equatable {
 
 /// What renders in the compact bubble beneath the floating pill when the typing composer is closed.
 enum HUDBubbleContent: Equatable {
-    case status(label: String, detail: String?, tone: HUDTone, action: HUDBubbleAction?)
+    /// `cost` is what the task that just ended used; it opens Task History.
+    case status(label: String, detail: String?, tone: HUDTone, action: HUDBubbleAction?, cost: String? = nil)
     case hint(String)
 }
 
@@ -219,6 +220,8 @@ struct HUDPresentation: Equatable {
             return .status(label: "Transcribing", detail: extraNotice, tone: .accent, action: nil)
         }
 
+        let cost = hud.usage.map(TraceText.short)
+
         switch hud.phase {
         case .listening:
             if let hovered {
@@ -241,7 +244,8 @@ struct HUDPresentation: Equatable {
                 label: "Paused",
                 detail: hud.detail ?? extraNotice,
                 tone: .warning,
-                action: canContinue ? .continueTask : nil
+                action: canContinue ? .continueTask : nil,
+                cost: cost
             )
 
         case .asking:
@@ -249,7 +253,8 @@ struct HUDPresentation: Equatable {
                 label: "Question",
                 detail: hud.detail ?? extraNotice,
                 tone: .warning,
-                action: isLive ? .answer : nil
+                action: isLive ? .answer : nil,
+                cost: cost
             )
 
         case .failed:
@@ -257,7 +262,8 @@ struct HUDPresentation: Equatable {
                 label: "Failed",
                 detail: hud.detail ?? notice,
                 tone: .danger,
-                action: isLive ? (canContinue ? .continueTask : nil) : .openSettings
+                action: isLive ? (canContinue ? .continueTask : nil) : .openSettings,
+                cost: cost
             )
 
         case .unverified:
@@ -265,17 +271,18 @@ struct HUDPresentation: Equatable {
                 label: "Not Verified",
                 detail: hud.detail ?? extraNotice,
                 tone: .warning,
-                action: canContinue ? .continueTask : nil
+                action: canContinue ? .continueTask : nil,
+                cost: cost
             )
 
         case .noAction:
-            return .status(label: "No Action", detail: hud.detail ?? extraNotice, tone: .neutral, action: nil)
+            return .status(label: "No Action", detail: hud.detail ?? extraNotice, tone: .neutral, action: nil, cost: cost)
 
         case .stopped:
             if let hovered {
                 return .hint(controlHint(hovered, hud: hud, talking: talking, holding: holding, talkPending: talkPending, voiceAvailable: voiceAvailable, talkKeyName: talkKeyName))
             }
-            return .status(label: "Stopped", detail: hud.detail ?? extraNotice ?? talkHint, tone: .neutral, action: nil)
+            return .status(label: "Stopped", detail: hud.detail ?? extraNotice ?? talkHint, tone: .neutral, action: nil, cost: cost)
 
         case .done:
             if let hovered {
@@ -295,7 +302,7 @@ struct HUDPresentation: Equatable {
                 let bare = trimmed.trimmingCharacters(in: .punctuationCharacters)
                 return bare.isEmpty || bare.caseInsensitiveCompare("done") == .orderedSame ? nil : trimmed
             }
-            return .status(label: "Done", detail: doneDetail ?? extraNotice ?? talkHint, tone: .success, action: nil)
+            return .status(label: "Done", detail: doneDetail ?? extraNotice ?? talkHint, tone: .success, action: nil, cost: cost)
 
         case .answered:
             if let hovered {

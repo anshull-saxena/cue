@@ -12,8 +12,12 @@ enum ClaudeAPI {
 
     /// `system` is left out of a continued thread, which refuses it.
     static func body(options: LiveOptions, input: [[String: Any]], includesSystem: Bool = true) -> [String: Any] {
+        // Claude has no effort `none`: thinking is turned off by a field of its own, next to an effort that allows it.
+        let thinks = options.effort != ReasoningEffort.noReasoning.rawValue
         var body: [String: Any] = ["model": options.model, "max_tokens": maxTokens, "stream": true,
-                                   "output_config": ["effort": options.effort], "messages": messages(input)]
+                                   "output_config": ["effort": thinks ? options.effort : ReasoningEffort.low.rawValue],
+                                   "messages": messages(input)]
+        if !thinks { body["thinking"] = ["type": "disabled"] }
         if includesSystem {
             body["system"] = [["type": "text", "text": options.profile.instructions, "cache_control": cached] as [String: Any]]
         }
@@ -146,9 +150,9 @@ struct ClaudeReply {
             hand(assembler.flush())
             func count(_ name: String) -> Int { (usage[name] as? NSNumber)?.intValue ?? 0 }
             // `input_tokens` leaves out what the cache took part in; the log counts all of it, as for OpenAI.
-            let read = count("cache_read_input_tokens")
-            log?.write("response_done", ["input_tokens": count("input_tokens") + read + count("cache_creation_input_tokens"),
-                                         "cached_tokens": read, "output_tokens": count("output_tokens")])
+            let read = count("cache_read_input_tokens"), written = count("cache_creation_input_tokens")
+            log?.write("response_done", ["input_tokens": count("input_tokens") + read + written, "cached_tokens": read,
+                                         "cache_write_tokens": written, "output_tokens": count("output_tokens")])
             return true
         case "error":
             switch (event["error"] as? [String: Any])?["type"] as? String {

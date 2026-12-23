@@ -1,4 +1,5 @@
 import Foundation
+import Providers
 import SkySteerCore
 
 public struct TraceEvent: Equatable, Sendable {
@@ -40,11 +41,46 @@ public struct TraceTask: Identifiable, Equatable, Sendable {
 
     public var firstActionMs: Double? { actionMs.first }
 
+    /// Nil when no reply of the task came with a count.
+    public var usage: TaskUsage? { TaskUsage(counting: events) }
+
     /// The usual time from one action to the next.
     public var medianGapMs: Double? {
         let gaps = zip(actionMs.dropFirst(), actionMs).map(-).sorted()
         guard !gaps.isEmpty else { return nil }
         return gaps.count % 2 == 1 ? gaps[gaps.count / 2] : (gaps[gaps.count / 2 - 1] + gaps[gaps.count / 2]) / 2
+    }
+}
+
+extension TaskUsage {
+    /// Adds up the requests of one task. The capsule and Task History both count this way, so they show the same amount.
+    init?(counting events: [TraceEvent]) {
+        let model = events.lazy.compactMap { $0.word("model") }.first
+        var usage = TaskUsage(dollars: 0), open: Set<Double> = [], sent = 0.0, counted = false
+        for event in events {
+            // Older logs do not number their requests, which came one after another.
+            if event.name == "request_sent" {
+                sent += 1
+                open.insert(event.number("request") ?? sent)
+            }
+            guard event.name == "response_done", let input = event.number("input_tokens"),
+                  let output = event.number("output_tokens") else { continue }
+            open.remove(event.number("request") ?? sent)
+            let cached = event.number("cached_tokens") ?? 0
+            counted = true
+            usage.input += input
+            usage.cached += cached
+            usage.output += output
+            // Each request has its own price, which depends on its length and tier.
+            let dollars = model.flatMap {
+                ModelPrice.dollars(model: $0, tier: event.word("tier"), input: input, cached: cached,
+                                   written: event.number("cache_write_tokens") ?? 0, output: output)
+            }
+            usage.dollars = usage.dollars.flatMap { total in dollars.map { total + $0 } }
+        }
+        usage.uncounted = open.count
+        guard counted else { return nil }
+        self = usage
     }
 }
 

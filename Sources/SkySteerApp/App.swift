@@ -50,7 +50,8 @@ enum SkySteerMain {
         item.button?.image = VikiCloudView.menuBarImage()
         item.menu = makeMenu()
         statusItem = item
-        hud = HUDPanelController(model: model, connect: { [weak self] in self?.showConnect() })
+        hud = HUDPanelController(model: model, connect: { [weak self] in self?.showConnect() },
+                                 history: { [weak self] in self?.showHistory() }, menu: { [weak self] in self?.statusItem?.menu })
         model.loadSavedKey()
         showConnect()
     }

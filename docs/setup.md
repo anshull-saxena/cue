@@ -47,7 +47,9 @@ The task, the microphone and the session end separately:
 
 Ask about what is on the screen, such as "Summarize this page", and the answer appears in a bubble next to what it is about, or under the capsule when it is about nothing on the screen. Long answers scroll, and right-click copies. Open Voice Cursor takes notes as it scrolls through a long page and answers from them. The bubble stays until you close it with the button that appears when you point at it, the next task begins or the session ends.
 
-**Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the status under the capsule says **No Action**, **Not Verified**, **Question**, or **Failed** and why. Only **Done** goes away by itself, after 2 seconds. The final look only looks: it never sends input.
+**Done** means that a picture taken after the last step, or the text field itself, showed the result. Otherwise the status under the capsule says **No Action**, **Not Verified**, **Question**, or **Failed** and why. Only **Done** goes away by itself, after 5 seconds. The final look only looks: it never sends input.
+
+When a task ends, stops or asks you something, the bubble also says what it used, such as **About $0.018**. Click the amount to open [Task History](#task-history-and-diagnostics). Without a known price it shows tokens instead. **or more** means that a request was cut off and came back without a count.
 
 ## Known limits
 
@@ -59,7 +61,7 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 
 - **Start another task:** Choose **Type a Task** from the floating panel or the menu-bar cursor icon, or reopen Open Voice Cursor from Finder or Spotlight. During a session, reopening Open Voice Cursor jumps straight to the task field when no task is running and hands-free is off.
 - **Close the input field without losing text:** Press **Esc** to close the task field while keeping your draft.
-- **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Now** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
+- **Settings and session lifecycle:** **Settings…** is in the menu-bar cursor menu. If a full menu bar hides the icon, right-click or Control-click the capsule for the same menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Now** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and controls](#voice-and-controls) for what each control ends and what it keeps.
 
 ## Use Claude
@@ -68,7 +70,7 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 2. Paste an Anthropic API key from the [Claude Console](https://platform.claude.com/settings/keys) and choose **Check Model**.
 3. Choose **Start Now**.
 
-Tasks run on Claude Sonnet 5.6 and use the same commands as with OpenAI. Voice always goes to OpenAI: if an OpenAI key is saved, or `OPENAI_API_KEY` is in the launch environment, you can talk as usual; otherwise Claude is typing only.
+Tasks run on Claude Sonnet 5.6, or on Claude Haiku 5.5 if you pick it under **Model**, and use the same commands as with OpenAI. Haiku has a lower price per token and can run with thinking off (**Effort** `none`). Voice always goes to OpenAI: if an OpenAI key is saved, or `OPENAI_API_KEY` is in the launch environment, you can talk as usual; otherwise Claude is typing only.
 
 The Messages API has no WebSocket. Open Voice Cursor uses [message threads](https://platform.claude.com/docs/en/build-with-claude/message-threads) (beta) instead: Anthropic keeps the task's context for a few minutes, and each request sends only what is new. After six pictures, a correction in the middle of a reply, a change of effort or a longer pause, the next request sends the whole context again.
 
@@ -102,7 +104,7 @@ defaults write io.github.withalignai.skysteer localModel my-vision-model
 
 ## Reasoning effort
 
-Set **Effort** under **Connect a Model** (with **OpenAI** or **Claude** selected) in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort` for OpenAI and `output_config.effort` for Claude, and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
+Set **Effort** under **Connect a Model** (with **OpenAI** or **Claude** selected) in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort` for OpenAI and `output_config.effort` for Claude (`none` turns Claude's thinking off with `thinking` instead), and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
 
 | Model | Efforts |
 | --- | --- |
@@ -111,8 +113,9 @@ Set **Effort** under **Connect a Model** (with **OpenAI** or **Claude** selected
 | GPT-6.3 Astra (`gpt-6.3-astra`) | `low`, `medium`, `high`, `xhigh`, `max` |
 | A model typed under **Other…** | `none`, `low` |
 | Claude Sonnet 5.6 (`claude-sonnet-5-6`) | `low`, `medium`, `high`, `xhigh`, `max` |
+| Claude Haiku 5.5 (`claude-haiku-5-5`) | `none`, `low`, `medium`, `high`, `xhigh`, `max` |
 
-`low` is the default. `none` skips reasoning and may make more mistakes on complex tasks; Sol and Astra reject it. Higher values are slower and more careful.
+`low` is the default. `none` skips reasoning and may make more mistakes on complex tasks; Sol, Astra and Claude Sonnet reject it. Higher values are slower and more careful.
 
 The model and effort you choose are remembered for the next launch; the key stays in the Keychain. For scripted runs, set them before launch; **Check Model** is still needed after each launch:
 
@@ -120,6 +123,8 @@ The model and effort you choose are remembered for the next launch; the key stay
 defaults write io.github.withalignai.skysteer model gpt-6.3-astra
 defaults write io.github.withalignai.skysteer effort medium
 ```
+
+For Claude, set `provider` to `anthropic` and `claudeModel` to one of the two Claude IDs above.
 
 Only tasks use this setting. **Check Model** and warm-up requests always send `low`, so passing **Check Model** does not show that a typed model supports `none`. The service tier, screenshot quality, context, and every safety check stay the same.
 
@@ -164,11 +169,17 @@ Turning Screen Recording or Accessibility off ends Execute. Turning it on again 
 
 ## Task History and diagnostics
 
-Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks. Each row shows the date, duration, time to first real input, and how the task ended. Open a row to inspect its step timeline. Tasks from older versions may still show previews and approvals.
+Click the amount in the bubble at the end of a task, or right-click the capsule or use the menu-bar cursor icon and choose **Task History…**, to inspect recent tasks. After **Continue** or an answer to a question, the rest of the task has a row and an amount of its own. Each row shows when a task began, how it ended and what it cost. Open a row to see why it ended early, how many actions it took, how long and how many tokens; **Show Steps** adds the timings and the step timeline. Tasks from older versions may still show previews and approvals.
+
+For the OpenAI and Claude models offered in **Connect a Model**, the row estimates what the task cost, from list prices of December 2026 for the service tier the provider says it used. Models typed under **Other…**, local models and tasks from older versions show tokens only. The provider's own billing page has the real amount:
+
+- Voice transcription, warm-ups and **Check Model** are separate requests and are not in the numbers.
+- A request that was cut off, for example by new words or Stop, comes back without a count. The row then shows a plus sign, such as **$0.018+**, and **Show Steps** says how many there were. The provider may still bill them.
+- Discounts, regional surcharges and taxes are not included.
 
 To report a slow or failed task, choose **Export This Task…** and attach the exported file yourself. The export contains that single task only.
 
-Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, fixed reason codes, and the packaged build revision only — never API keys, screenshots, audio, transcripts, or task text.
+Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, fixed reason codes, which offered model ran the task, and the packaged build revision only — never API keys, screenshots, audio, transcripts, or task text. A model name you typed yourself is logged as `other`, and a local model is not named.
 
 ### Session recordings for review
 

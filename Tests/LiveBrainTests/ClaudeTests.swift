@@ -34,7 +34,7 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
     }
 
     static func reply(_ id: String, _ blocks: [[String]], stop: String? = "end_turn") -> Answer {
-        var text = event(["type": "message_start", "message": ["id": id, "usage": ["input_tokens": 5, "cache_read_input_tokens": 20]]])
+        var text = event(["type": "message_start", "message": ["id": id, "usage": ["input_tokens": 5, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 3]]])
             // Thinking looks like a command here and must not run.
             + event(["type": "content_block_start", "index": 0, "content_block": ["type": "thinking", "thinking": ""]])
             + event(["type": "content_block_delta", "index": 0, "delta": ["type": "thinking_delta", "thinking": "click 1 1\n"]])
@@ -58,7 +58,7 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
 
 @MainActor final class ClaudeTests: XCTestCase {
     private var options: LiveOptions {
-        LiveOptions(config: ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet, apiKey: "claude-key"))
+        LiveOptions(config: ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet.id, apiKey: "claude-key"))
     }
     private let history: [[String: Any]] = [["role": "user", "content": "Instruction: click it"]]
 
@@ -81,6 +81,17 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
     }
 
     // MARK: Requests
+
+    func testTheLogCountsTheWholePromptAndWhatWasWrittenToTheCache() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let log = try LiveRunLog(folder: folder), server = ClaudeServer([ClaudeServer.reply("msg_1", [["done"]])])
+        _ = try await ClaudeThread(key: "claude-key", transport: server).respond(request(), log: log, onFirst: {}) { _ in }
+        let text = try String(contentsOfFile: log.path, encoding: .utf8)
+        for field in [#""input_tokens":28"#, #""cached_tokens":20"#, #""cache_write_tokens":3"#, #""output_tokens":7"#] {
+            XCTAssertTrue(text.contains(field), field)
+        }
+    }
 
     func testANewThreadCarriesTheWholeContext() async throws {
         let server = ClaudeServer([ClaudeServer.reply("msg_1", [["cli", "ck 10 20\nwa", "it 100"]])])
@@ -125,6 +136,28 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
             XCTAssertEqual(thread(server.bodies[0]), ["type": "create"])
             XCTAssertNotNil(server.bodies[0]["system"])
         }
+    }
+
+    /// Claude has no effort `none`, and leaving the effort out would mean `medium`.
+    func testNoReasoningTurnsThinkingOffInEveryRequestOfTheThread() async throws {
+        let server = ClaudeServer([ClaudeServer.reply("msg_1", [["wait 1"]]), ClaudeServer.reply("msg_2", [["done"]])])
+        let thread = ClaudeThread(key: "k", transport: server)
+        var next = try await thread.respond(request(effort: "none"), log: nil, onFirst: {}) { _ in }
+        next?.from = history.count
+        _ = try await thread.respond(request(chain: next, effort: "none"), log: nil, onFirst: {}) { _ in }
+        XCTAssertEqual(server.bodies.map { self.thread($0)?["type"] }, ["create", "continue"])
+        for body in server.bodies {
+            XCTAssertEqual(body["thinking"] as? [String: String], ["type": "disabled"])
+            XCTAssertEqual(body["output_config"] as? [String: String], ["effort": "low"])
+        }
+    }
+
+    /// `none` and `low` send the same effort but not the same thinking, which is fixed for a thread.
+    func testTurningThinkingOnStartsAnotherThread() async throws {
+        let server = ClaudeServer([ClaudeServer.reply("msg_2", [["done"]])])
+        _ = try await ClaudeThread(key: "k", transport: server).respond(request(chain: chain(effort: "none")), log: nil, onFirst: {}) { _ in }
+        XCTAssertEqual(thread(server.bodies[0]), ["type": "create"])
+        XCTAssertNil(server.bodies[0]["thinking"])
     }
 
     func testARefusedContinueSendsTheWholeContextOnce() async throws {
@@ -240,7 +273,7 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
     // MARK: Check Model
 
     func testCheckModelTakesOnlyAClickInPixels() async throws {
-        let config = ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet, apiKey: "k", effort: .high)
+        let config = ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet.id, apiKey: "k", effort: .high)
         let marker = VisionMarker(center: CGPoint(x: 400, y: 300))
         let hit = ClaudeServer([ClaudeServer.reply("m", [["click 402 298"]])])
         let space = try await LiveBrain.checkVision(config: config, marker: marker, transport: hit)

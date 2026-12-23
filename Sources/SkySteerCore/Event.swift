@@ -63,6 +63,22 @@ public enum Rejection: String, Error, Sendable, Codable, CaseIterable {
     }
 }
 
+/// The tokens the provider counted for a task, and what they cost at list price.
+public struct TaskUsage: Equatable, Sendable {
+    /// The whole prompts, with the cached part.
+    public var input = 0.0
+    public var cached = 0.0
+    public var output = 0.0
+    /// Requests without a count, such as one that new words cut off. The provider may bill them all the same.
+    public var uncounted = 0
+    /// US dollars. Nil unless the price of every counted request is known.
+    public var dollars: Double?
+
+    public init(input: Double = 0, cached: Double = 0, output: Double = 0, uncounted: Int = 0, dollars: Double? = nil) {
+        (self.input, self.cached, self.output, self.uncounted, self.dollars) = (input, cached, output, uncounted, dollars)
+    }
+}
+
 /// In-memory only: a note can hold the user's words or an answer. Never log it.
 public struct LabEvent: Sendable {
     public enum Kind: String, Sendable, Codable {
@@ -91,6 +107,8 @@ public struct LabEvent: Sendable {
     public let note: String?
     /// What an answer is about, in global display points with the origin at the top left of the main display.
     public let point: CGPoint?
+    /// What the task used, on the event that ends it. Nil when nothing was counted.
+    public var usage: TaskUsage?
 
     public init(_ kind: Kind, at: TimeInterval = labNow(), run: Int, turn: Int = 0, frameID: Int? = nil,
                 verb: String? = nil, reason: Rejection? = nil, ms: Double? = nil, changed: Double? = nil,

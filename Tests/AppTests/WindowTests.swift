@@ -252,6 +252,39 @@ import SkySteerCore
         XCTAssertEqual(opened[0].fronted, 2)
     }
 
+    /// The menu bar can be too full to show the app's icon, so the capsule opens the same menu.
+    func testRightClickOnTheCapsuleOpensTheMenuExceptOverTheTaskField() async throws {
+        let model = await connectedModel(FakeBackend(grants: .execute))
+        await model.startExecute()
+        let delegate = makeDelegate(model), menu = delegate.makeMenu()
+        var panel: FakePanel!, shown: [NSMenu] = []
+        let controller = HUDPanelController(model: model, connect: {}, menu: { menu }, makePanel: {
+            panel = FakePanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
+            panel.openMenu = { menu, _, _ in shown.append(menu) }
+            return panel
+        })
+        func click(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = [], at point: NSPoint) throws {
+            panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        let content = try XCTUnwrap(panel.contentView)
+        content.layoutSubtreeIfNeeded()
+        let badge = NSPoint(x: HUDLayout.shadowInsets.leading + 20, y: content.bounds.height - HUDLayout.shadowInsets.top - 16)
+        try click(.rightMouseDown, at: badge)
+        try click(.leftMouseDown, .control, at: badge)
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertTrue(shown.allSatisfy { $0 === menu })
+        XCTAssertNotNil(menu.item(withTitle: "Task History…"))
+
+        controller.typeTask()
+        await drainMain()
+        content.layoutSubtreeIfNeeded()
+        func field(in view: NSView) -> NSView? { view is NSTextField ? view : view.subviews.lazy.compactMap(field).first }
+        let text = try XCTUnwrap(field(in: content))
+        try click(.rightMouseDown, at: text.convert(NSPoint(x: text.bounds.midX, y: text.bounds.midY), to: nil))
+        XCTAssertEqual(shown.count, 2, "the field keeps its own menu, with Paste")
+    }
+
     func testRecordingStaysAsTheUserLeftItAndStartsOff() {
         let backend = FakeBackend()
         let first = AppModel(backend: backend)

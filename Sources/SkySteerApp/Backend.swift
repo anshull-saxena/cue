@@ -103,6 +103,7 @@ struct LiveCallbacks {
     /// The provider, model, effort, and local settings last chosen in setup. Kept between launches; keys never go here.
     var savedProvider: String? { get set }
     var savedModel: String? { get set }
+    var savedClaudeModel: String? { get set }
     var savedEffort: String? { get set }
     var savedLocalPort: String? { get set }
     var savedLocalModel: String? { get set }
@@ -159,6 +160,11 @@ enum WarmUp {
     var savedModel: String? {
         get { UserDefaults.standard.string(forKey: "model") }
         set { UserDefaults.standard.set(newValue, forKey: "model") }
+    }
+
+    var savedClaudeModel: String? {
+        get { UserDefaults.standard.string(forKey: "claudeModel") }
+        set { UserDefaults.standard.set(newValue, forKey: "claudeModel") }
     }
 
     var savedEffort: String? {

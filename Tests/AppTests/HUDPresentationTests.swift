@@ -196,6 +196,49 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertEqual(makePresentation(hud: detailed, doneDismissed: true).bubble, .hint("Hold Right Command to talk"))
     }
 
+    func testEveryEndOfATaskSaysWhatItCost() {
+        func cost(_ hud: HUDState, dismissed: Bool = false) -> String? {
+            guard case .status(_, _, _, _, let cost)? = makePresentation(hud: hud, doneDismissed: dismissed).bubble else { return nil }
+            return cost
+        }
+        let used = TaskUsage(input: 1000, dollars: 0.018)
+        let ends: [LabEvent.Kind] = [.finished, .finishedWithoutAction, .finishedUnverified, .asked, .failed, .stopped]
+        for (kind, reason) in ends.map({ ($0, nil) }) + [(.stopped, .takeoverEscape)] as [(LabEvent.Kind, Rejection?)] {
+            var hud = HUDState(), end = LabEvent(kind, run: 1, reason: reason, note: "Note")
+            end.usage = used
+            hud.apply(end)
+            XCTAssertEqual(cost(hud), "About $0.018", "\(kind)")
+            if kind == .finished { XCTAssertNil(cost(hud, dismissed: true), "Done takes the cost with it") }
+            hud.apply(LabEvent(.instruction, run: 2, note: "Open Notes"))
+            XCTAssertNil(hud.usage, "the next task has a count of its own")
+        }
+
+        // Nothing counted, nothing shown.
+        var uncounted = HUDState()
+        uncounted.apply(LabEvent(.finished, run: 1, note: "Done"))
+        XCTAssertNil(cost(uncounted))
+
+        // Stopping a paused task for good keeps the amount; a running one has none yet.
+        var paused = HUDState(), pause = LabEvent(.stopped, run: 1, reason: .typing)
+        pause.usage = used
+        paused.apply(pause)
+        paused.stoppedByUser()
+        XCTAssertEqual(paused.phase, .stopped)
+        XCTAssertEqual(cost(paused), "About $0.018")
+        paused.apply(LabEvent(.instruction, run: 2, note: "Open Notes"))
+        paused.stoppedByUser()
+        XCTAssertNil(cost(paused))
+
+        // Sound covers a Stopped card; the card comes back whole.
+        var covered = HUDState(), stop = LabEvent(.stopped, run: 1, reason: .cancelled)
+        stop.usage = used
+        covered.apply(stop)
+        covered.voice(listening: true)
+        XCTAssertNil(covered.usage)
+        covered.voice(listening: false)
+        XCTAssertEqual(cost(covered), "About $0.018")
+    }
+
     @MainActor
     func testDoneBubbleAutoDismissesAfterDelayAndResetsOnNextRun() async {
         let backend = FakeBackend(grants: .execute)
