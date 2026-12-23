@@ -2,8 +2,8 @@ import LiveBrain
 import MacDesktop
 import Providers
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// The talk key from the input monitor to the Mac, offline: real session, voice engine and brain; scripted microphone,
 /// transcription, model, screen and sink.

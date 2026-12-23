@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 @testable import Providers
-import SkySteerCore
+import CueCore
 
 /// Requests on a ChatGPT plan: what they carry, and what their failures mean.
 final class ChatGPTPlanTests: XCTestCase {

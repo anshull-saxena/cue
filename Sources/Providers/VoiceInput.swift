@@ -1,5 +1,5 @@
 import Foundation
-import SkySteerCore
+import CueCore
 
 public enum VoiceStatus: String, Sendable {
     case listening, speaking, transcribing, off, failed

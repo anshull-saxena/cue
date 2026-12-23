@@ -26,7 +26,7 @@
 
 ## Speech
 
-**Nothing happens when I hold Right Command.** Press **Start Now** first and move the mouse once. Check that **Speech** says that Whisper is ready and that Accessibility and Microphone are allowed. Quit any other Open Voice Cursor.
+**Nothing happens when I hold Right Command.** Press **Start Now** first and move the mouse once. Check that **Speech** says that Whisper is ready and that Accessibility and Microphone are allowed. Quit any other Cue.
 
 **"No words heard."** Look which microphone is chosen under **Speech**. Set **Voice pickup** to high for a quiet voice.
 
@@ -38,7 +38,7 @@
 
 **"The speech model could not be read."** Press **Delete Model**, then **Download**.
 
-**"This build has no speech helper."** `cmake` was missing when it was built. Run `Scripts/install-chatgpt.sh`.
+**"This build has no speech helper."** `cmake` was missing when it was built. Run `Scripts/install.sh`.
 
 ## Building
 
@@ -46,4 +46,4 @@
 
 ## Logs
 
-`~/Library/Logs/SkySteer` holds times, command names and fixed reasons, never tokens, screenshots, sound or words. Do not share a session recording if you turned that on: it holds pictures of your screen.
+`~/Library/Logs/Cue` holds times, command names and fixed reasons, never tokens, screenshots, sound or words. Do not share a session recording if you turned that on: it holds pictures of your screen.

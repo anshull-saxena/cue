@@ -1,34 +1,34 @@
-# Working on Open Voice Cursor
+# Working on Cue
 
 ## When someone asks you to install
 
-Work from the checkout they provided. Do not switch branches or overwrite an existing app. Confirm that the checkout contains the current menu-bar app before packaging. Read `Scripts/try.sh` for the compatibility check. If the sources are missing or another Open Voice Cursor is running, stop and tell the user.
+Work from the checkout they provided. Do not switch branches or overwrite an existing app. Confirm that the checkout contains the current menu-bar app before packaging. Read `Scripts/try.sh` for the compatibility check. If the sources are missing or another Cue is running, stop and tell the user.
 
 Run these from the repository root on macOS 14 or later with Swift 5.10 or newer (built and tested with 6.3 and 6.4).
 
 ```sh
 sw_vers -productVersion
 swift --version
-unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI
+unset OPENAI_API_KEY CUE_LIVE_OPENAI
 CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli --out "$PWD/dist/try"
 ```
 
-Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `SkySteer Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/Open Voice Cursor.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first task](docs/setup.md#first-task) controls the Mac for real. `Scripts/try.sh` launches the app and is for a person at the keyboard.
+Packaging replaces the bundle in that directory, checks its plist, and verifies its signature. Without `CODESIGN_IDENTITY=-`, `Scripts/package.sh` auto-detects a valid `Cue Local Development`, `Apple Development`, or `Developer ID Application` certificate when available and falls back to ad-hoc signing (`-`). Report the full path to `dist/try/Cue.app`. Leave launch, key entry, and macOS permissions to the person at the Mac. The [first task](docs/setup.md#first-task) controls the Mac for real. `Scripts/try.sh` launches the app and is for a person at the keyboard.
 
 ## When changing code
 
-Open Voice Cursor keeps a single native macOS app built around `LiveBrain`, OpenAI Responses, Claude Messages and local Chat Completions tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product; `Scripts/package.sh` keeps `--skip-cli` compatibility.
+Cue keeps a single native macOS app built around `LiveBrain`, OpenAI Responses, Claude Messages and local Chat Completions tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product; `Scripts/package.sh` keeps `--skip-cli` compatibility.
 
-- `Sources/SkySteerApp` owns setup, the menu bar, the start and end of Execute, the capsule, and task history UI.
+- `Sources/CueApp` owns setup, the menu bar, the start and end of Execute, the capsule, and task history UI.
 - `Sources/LiveBrain` owns OpenAI Responses requests (WebSocket with HTTPS fallback), Claude Messages requests (message threads), local OpenAI-compatible Chat Completions requests and vision check, connection warm-up, action-line parser, action ledger, screen and target checks, and input gate. Inspect the assembled request and streamed output when changing model behavior.
 - `Sources/Providers` handles provider configuration and coordinate conversion, local Chat Completions SSE parsing, OpenAI model verification, the limit on how often a warm-up may be sent, and OpenAI Realtime speech transcription.
 - `Sources/Providers/ChatGPT` signs in with ChatGPT and keeps the tokens, and `Sources/Providers/Whisper` runs the speech helper of `Helper/`; see [ARCHITECTURE.md](ARCHITECTURE.md).
 - `Sources/MacDesktop` handles macOS permissions, monitoring of takeover and the talk key (an event tap that passes every event on unchanged, so it needs Accessibility, not Input Monitoring), and real input.
-- `Sources/SkySteerCore` contains shared contracts and safety policy.
+- `Sources/CueCore` contains shared contracts and safety policy.
 - `Tests` mirrors the packages. Use a focused test first, then run the offline gates below. Package with `--skip-cli` for an app smoke check. Packaging does not test the UI.
 
 ```sh
-unset OPENAI_API_KEY SKYSTEER_LIVE_OPENAI
+unset OPENAI_API_KEY CUE_LIVE_OPENAI
 swift build
 swift test
 CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli

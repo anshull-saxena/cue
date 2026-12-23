@@ -1,6 +1,6 @@
 import ApplicationServices
 import Foundation
-import SkySteerCore
+import CueCore
 
 enum TakeoverDetector {
     /// How the user took over, or nil when this event leaves the task running. Only Esc pauses: typing, clicking,
@@ -100,7 +100,7 @@ public final class Takeover: @unchecked Sendable {
             }
             Thread.detachNewThread { [self] in
                 guard let tap = port, let source = inputSource else { return }
-                Thread.current.name = "SkySteer input monitor"
+                Thread.current.name = "Cue input monitor"
                 let loop = CFRunLoopGetCurrent()
                 CFRunLoopAddSource(loop, source, .defaultMode)
                 defer {

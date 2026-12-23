@@ -1,8 +1,8 @@
 import CoreGraphics
 import Providers
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 final class HUDStateTests: XCTestCase {
     func testNormalRunWalksThroughStates() {

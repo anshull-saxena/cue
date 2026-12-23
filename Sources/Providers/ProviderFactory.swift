@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import SkySteerCore
+import CueCore
 
 public enum ProviderFactory {
     /// Asks the model for one click on a synthetic picture with a marker at a random place and
@@ -131,7 +131,7 @@ public struct VisionMarker: Sendable, Equatable {
     }
 
     public func request() -> TurnRequest {
-        let scene = DesktopScene(windows: [], focus: Focus(app: "dev.skysteer.visioncheck", windowID: nil))
+        let scene = DesktopScene(windows: [], focus: Focus(app: "dev.cue.visioncheck", windowID: nil))
         return TurnRequest(turn: 1, instructions: [Self.task], results: [],
                            observation: Observation(frame: frame(), scene: scene))
     }

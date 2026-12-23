@@ -29,7 +29,7 @@ The time is from the end of the sound to the text. "Languages" is **English and 
 
 - The model stays loaded for a whole session, and its first, slow run is done while it loads.
 - Speech is found on the CPU by a very small model, so nothing uses the GPU between sentences.
-- Within a task one WebSocket stays open and sends only what is new; commands run while the reply is still coming. This was there before and is used for ChatGPT too.
+- Within a task one WebSocket stays open and sends only what is new; commands run while the reply is still coming. 
 - No request is sent only to warm up on a ChatGPT plan.
 - Outside a session no microphone, connection or helper is running.
 

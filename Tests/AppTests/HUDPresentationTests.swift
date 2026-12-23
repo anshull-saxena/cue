@@ -1,7 +1,7 @@
 import Providers
-import SkySteerCore
+import CueCore
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 final class HUDPresentationTests: XCTestCase {
     private func makePresentation(
@@ -44,48 +44,48 @@ final class HUDPresentationTests: XCTestCase {
         )
     }
 
-    func testVikiMoodAndActivityFollowAgentPhase() {
+    func testCueMoodAndActivityFollowAgentPhase() {
         let starting = makePresentation(starting: true)
-        XCTAssertEqual(starting.vikiMood, .starting)
+        XCTAssertEqual(starting.cueMood, .starting)
         XCTAssertEqual(starting.activity, .loadingDots(tone: .accent))
         XCTAssertEqual(starting.bubble, .status(label: "Starting", detail: "Connecting Execute session…", tone: .accent, action: nil))
 
         var hud = HUDState()
         hud.voice(listening: true)
         let listening = makePresentation(hud: hud, talking: true)
-        XCTAssertEqual(listening.vikiMood, .listening)
+        XCTAssertEqual(listening.cueMood, .listening)
         XCTAssertEqual(listening.activity, .voiceBars(listening: true, holding: false))
         XCTAssertEqual(listening.bubble, .status(label: "Listening", detail: nil, tone: .accent, action: nil))
 
         hud.apply(LabEvent(.instruction, run: 1, note: "Open Notes"))
         let thinking = makePresentation(hud: hud, talking: true)
-        XCTAssertEqual(thinking.vikiMood, .thinking)
+        XCTAssertEqual(thinking.cueMood, .thinking)
         XCTAssertEqual(thinking.activity, .loadingDots(tone: .accent))
         XCTAssertEqual(thinking.bubble, .status(label: "Thinking", detail: "“Open Notes”", tone: .accent, action: nil))
 
         hud.apply(LabEvent(.command, run: 1, turn: 1, verb: "click"))
         let working = makePresentation(hud: hud)
-        XCTAssertEqual(working.vikiMood, .thinking)
+        XCTAssertEqual(working.cueMood, .thinking)
         XCTAssertEqual(working.activity, .loadingDots(tone: .accent))
         XCTAssertEqual(working.bubble, .status(label: "Working", detail: "Checking click against the live screen", tone: .accent, action: nil))
 
         hud.apply(LabEvent(.rejected, run: 1, turn: 1, reason: .staleTarget))
         let blocked = makePresentation(hud: hud)
-        XCTAssertEqual(blocked.vikiMood, .thinking)
+        XCTAssertEqual(blocked.cueMood, .thinking)
         XCTAssertEqual(blocked.activity, .loadingDots(tone: .warning))
         XCTAssertEqual(blocked.bubble, .status(label: "Re-looking", detail: Rejection.staleTarget.userText, tone: .warning, action: nil))
 
         hud.apply(LabEvent(.asked, run: 1, note: "Which folder?"))
         let asking = makePresentation(hud: hud)
-        XCTAssertEqual(asking.vikiMood, .speaking)
+        XCTAssertEqual(asking.cueMood, .speaking)
         XCTAssertEqual(asking.bubble, .status(label: "Question", detail: "Which folder?", tone: .warning, action: .answer))
 
         hud.apply(LabEvent(.answered, run: 2, note: "Done summarizing."))
         let answeredClosed = makePresentation(hud: hud, answerOpen: false)
-        XCTAssertEqual(answeredClosed.vikiMood, .listening)
+        XCTAssertEqual(answeredClosed.cueMood, .listening)
         XCTAssertNil(answeredClosed.bubble)
         let answeredOpen = makePresentation(hud: hud, answerOpen: true)
-        XCTAssertEqual(answeredOpen.vikiMood, .speaking)
+        XCTAssertEqual(answeredOpen.cueMood, .speaking)
         XCTAssertNil(answeredOpen.bubble)
     }
 
@@ -277,12 +277,12 @@ final class HUDPresentationTests: XCTestCase {
         XCTAssertEqual(quiet.activity, .voiceBars(listening: true, holding: false))
 
         let speaking = makePresentation(hud: unverified, talking: true, voiceActivity: .speaking, canContinue: true)
-        XCTAssertEqual(speaking.vikiMood, .listening)
+        XCTAssertEqual(speaking.cueMood, .listening)
         XCTAssertEqual(speaking.activity, .voiceBars(listening: true, holding: false))
         XCTAssertEqual(speaking.bubble, .status(label: "Listening", detail: nil, tone: .accent, action: nil))
 
         let transcribing = makePresentation(hud: unverified, talking: true, voiceActivity: .transcribing, canContinue: true)
-        XCTAssertEqual(transcribing.vikiMood, .thinking)
+        XCTAssertEqual(transcribing.cueMood, .thinking)
         XCTAssertEqual(transcribing.activity, .loadingDots(tone: .accent))
         XCTAssertEqual(transcribing.bubble, .status(label: "Transcribing", detail: nil, tone: .accent, action: nil))
 
@@ -292,18 +292,18 @@ final class HUDPresentationTests: XCTestCase {
         var asking = HUDState()
         asking.apply(LabEvent(.asked, run: 2, note: "Which folder?"))
         let answering = makePresentation(hud: asking, talking: true, voiceActivity: .speaking)
-        XCTAssertEqual(answering.vikiMood, .listening)
+        XCTAssertEqual(answering.cueMood, .listening)
         XCTAssertEqual(answering.bubble, .status(label: "Listening", detail: "Which folder?", tone: .accent, action: nil))
 
         let transcribingAnswer = makePresentation(hud: asking, talking: true, voiceActivity: .transcribing)
-        XCTAssertEqual(transcribingAnswer.vikiMood, .thinking)
+        XCTAssertEqual(transcribingAnswer.cueMood, .thinking)
         XCTAssertEqual(transcribingAnswer.activity, .loadingDots(tone: .accent))
         XCTAssertEqual(transcribingAnswer.bubble, .status(label: "Transcribing", detail: nil, tone: .accent, action: nil))
 
         var planning = HUDState()
         planning.apply(LabEvent(.instruction, run: 3, note: "Open Notes"))
         let activeTask = makePresentation(hud: planning, talking: true, voiceActivity: .speaking)
-        XCTAssertEqual(activeTask.vikiMood, .thinking)
+        XCTAssertEqual(activeTask.cueMood, .thinking)
         XCTAssertEqual(activeTask.activity, .loadingDots(tone: .accent))
         XCTAssertEqual(activeTask.bubble, .status(label: "Thinking", detail: "“Open Notes”", tone: .accent, action: nil))
     }

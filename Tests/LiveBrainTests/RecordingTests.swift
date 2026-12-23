@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import Providers
-import SkySteerCore
+import CueCore
 import XCTest
 @testable import LiveBrain
 

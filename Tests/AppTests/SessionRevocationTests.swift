@@ -1,7 +1,7 @@
 import Providers
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// Changing credentials or ending a session takes effect at once, whatever is still waiting.
 @MainActor final class SessionRevocationTests: XCTestCase {

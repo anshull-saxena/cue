@@ -12,7 +12,7 @@ public enum ChatGPTOAuth {
     /// The documented way in for a first sign-in. OpenAI registers this installation and returns a client ID of its own,
     /// which is what everything after that uses.
     static let registrationClient = "dynamic_agent_client"
-    static let agentName = "Open Voice Cursor"
+    static let agentName = "Cue"
     static let resource = "https://api.openai.com/v1"
     static let callbackPath = "/auth/callback"
     /// Without it a sign-in proves who someone is, and lets nothing run on their plan.

@@ -1,6 +1,6 @@
 import CoreGraphics
 import XCTest
-import SkySteerCore
+import CueCore
 @testable import LiveBrain
 
 /// The capsule steps aside for the model's own pointer commands instead of having them refused.

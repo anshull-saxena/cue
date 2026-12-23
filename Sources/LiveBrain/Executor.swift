@@ -1,6 +1,6 @@
 import AppKit
 import Carbon
-import SkySteerCore
+import CueCore
 
 /// The one place live-brain input is posted. The ticket check and the post share one lock with revocation,
 /// so a stop, takeover or new instruction voids every older post. Nothing slow runs inside the lock.
@@ -190,7 +190,7 @@ public final class LiveGate: @unchecked Sendable {
     func bundleID(pid: Int32) -> String?
     func windows() -> [WindowStamp]
     var secureInput: Bool { get }
-    /// One of Open Voice Cursor's own windows has the keyboard, also while another app stays active.
+    /// One of Cue's own windows has the keyboard, also while another app stays active.
     var ownsKeyboard: Bool { get }
     /// Text of this very field, to check what was typed. Nil when it cannot be read, is long, or is a password.
     func text(of field: ElementRef) -> String?
@@ -209,7 +209,7 @@ public extension LiveDesktop {
     var capsule: LiveCapsule? { nil }
 }
 
-/// Open Voice Cursor's status capsule. Pictures leave it out, so the model plans clicks on whatever lies below it; when
+/// Cue's status capsule. Pictures leave it out, so the model plans clicks on whatever lies below it; when
 /// one of them lands under it, the capsule moves out of the way instead of the click being refused.
 @MainActor public protocol LiveCapsule: AnyObject {
     /// Its window number while it is on screen and may move.
@@ -588,7 +588,7 @@ struct StepContext {
     private func guardPoint(_ step: Step, _ context: StepContext) throws -> Double {
         let started = nowMs()
         let now = desktop.windows()
-        // The picture leaves out Open Voice Cursor's own windows, so the model saw what was below them.
+        // The picture leaves out Cue's own windows, so the model saw what was below them.
         let seen = context.windows.filter { !$0.isOwn }
         var worst = 0.0
         for (x, y) in step.coordinates {
@@ -615,7 +615,7 @@ struct StepContext {
                               reason: .windowChanged)
             case .ownWindow:
                 onGuard(nowMs() - started)
-                throw Refusal(code: "own_window", message: "Open Voice Cursor's own window is at the target", reason: .ownWindow)
+                throw Refusal(code: "own_window", message: "Cue's own window is at the target", reason: .ownWindow)
             }
         }
         onGuard(nowMs() - started)
@@ -651,7 +651,7 @@ struct StepContext {
             let windows = desktop.windows()
             for point in points {
                 let window = WindowList.top(at: point, in: windows)
-                if window?.isOwn == true { throw Self.refuse("own_window", "Open Voice Cursor's own window is at the target", .ownWindow) }
+                if window?.isOwn == true { throw Self.refuse("own_window", "Cue's own window is at the target", .ownWindow) }
                 if LiveHardLines.isBlocked(bundleID: window.flatMap { desktop.bundleID(pid: $0.pid) }) {
                     throw Self.refuse("blocked_app", "this app is off limits", .blockedApp)
                 }
@@ -661,14 +661,14 @@ struct StepContext {
             let after = desktop.windows()
             let fronts = points.map { WindowList.hit(at: $0, in: after) }
             if fronts.contains(where: { $0.front?.isOwn == true || $0.top?.isOwn == true }) {
-                throw Self.refuse("own_window", "Open Voice Cursor's own window is at the target", .ownWindow)
+                throw Self.refuse("own_window", "Cue's own window is at the target", .ownWindow)
             }
             // A blocked app's floating panel counts too, also when Accessibility cannot read it.
             if fronts.contains(where: { $0.front.map { LiveHardLines.isBlocked(bundleID: desktop.bundleID(pid: $0.pid)) } == true }) {
                 throw Self.refuse("blocked_app", "this app is off limits", .blockedApp)
             }
             for target in targets {
-                if target.pid == own { throw Self.refuse("own_window", "Open Voice Cursor's own window is at the target", .ownWindow) }
+                if target.pid == own { throw Self.refuse("own_window", "Cue's own window is at the target", .ownWindow) }
                 if let pid = target.pid, LiveHardLines.isBlocked(bundleID: desktop.bundleID(pid: pid)) {
                     throw Self.refuse("blocked_app", "this app is off limits", .blockedApp)
                 }
@@ -691,7 +691,7 @@ struct StepContext {
                 throw Self.refuse("password", "password entry is active; the user must do this", .secureField)
             }
             if focus.pid == own || front?.pid == own || desktop.ownsKeyboard {
-                throw Self.refuse("own_window", "Open Voice Cursor has the keyboard; type into the target app", .ownWindow)
+                throw Self.refuse("own_window", "Cue has the keyboard; type into the target app", .ownWindow)
             }
             guard let front else { throw Self.refuse("unknown_target", "no app has the keyboard", .unknownTarget) }
             if let pid = focus.pid, pid != front.pid {
@@ -815,7 +815,7 @@ struct StepContext {
                     throw Refusal(code: "front_app", message: "another app came to the front while typing", reason: .focusChanged)
                 }
                 if desktop.ownsKeyboard {
-                    throw Refusal(code: "own_window", message: "Open Voice Cursor has the keyboard; type into the target app", reason: .ownWindow)
+                    throw Refusal(code: "own_window", message: "Cue has the keyboard; type into the target app", reason: .ownWindow)
                 }
                 if desktop.secureInput {
                     throw Refusal(code: "password", message: "password entry is active; the user must do this", reason: .secureField)
@@ -881,7 +881,7 @@ struct StepContext {
         NSWorkspace.shared.frontmostApplication.map { ($0.processIdentifier, $0.bundleIdentifier) }
     }
     public func bundleID(pid: Int32) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
-    /// Every window in its real front-to-back order, so Open Voice Cursor's own windows block a click only where they are
+    /// Every window in its real front-to-back order, so Cue's own windows block a click only where they are
     /// in front. Click-through ones, such as tooltips, never receive a click and are left out.
     public func windows() -> [WindowStamp] {
         let clickThrough = (NSApp?.windows ?? []).filter(\.ignoresMouseEvents).map(\.windowNumber)

@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// The capsule button and the menu item both call `typeTask`. No panel here reaches the screen.
 @MainActor final class TypeTaskTests: XCTestCase {

@@ -2,25 +2,25 @@
 import PackageDescription
 
 let package = Package(
-    name: "SkySteer",
+    name: "Cue",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "SkySteerCore", targets: ["SkySteerCore"]),
+        .library(name: "CueCore", targets: ["CueCore"]),
         .library(name: "MacDesktop", targets: ["MacDesktop"]),
         .library(name: "Providers", targets: ["Providers"]),
         .library(name: "LiveBrain", targets: ["LiveBrain"]),
-        .executable(name: "SkySteerApp", targets: ["SkySteerApp"]),
+        .executable(name: "CueApp", targets: ["CueApp"]),
     ],
     targets: [
-        .target(name: "SkySteerCore"),
-        .target(name: "MacDesktop", dependencies: ["SkySteerCore"]),
-        .target(name: "Providers", dependencies: ["SkySteerCore"]),
-        .target(name: "LiveBrain", dependencies: ["SkySteerCore", "Providers"]),
-        .executableTarget(name: "SkySteerApp", dependencies: ["SkySteerCore", "MacDesktop", "Providers", "LiveBrain"]),
-        .testTarget(name: "CoreTests", dependencies: ["SkySteerCore"]),
-        .testTarget(name: "MacTests", dependencies: ["MacDesktop", "SkySteerCore"]),
-        .testTarget(name: "ProviderTests", dependencies: ["Providers", "SkySteerCore"]),
-        .testTarget(name: "LiveBrainTests", dependencies: ["LiveBrain", "Providers", "SkySteerCore"]),
-        .testTarget(name: "AppTests", dependencies: ["SkySteerApp", "SkySteerCore"]),
+        .target(name: "CueCore"),
+        .target(name: "MacDesktop", dependencies: ["CueCore"]),
+        .target(name: "Providers", dependencies: ["CueCore"]),
+        .target(name: "LiveBrain", dependencies: ["CueCore", "Providers"]),
+        .executableTarget(name: "CueApp", dependencies: ["CueCore", "MacDesktop", "Providers", "LiveBrain"]),
+        .testTarget(name: "CoreTests", dependencies: ["CueCore"]),
+        .testTarget(name: "MacTests", dependencies: ["MacDesktop", "CueCore"]),
+        .testTarget(name: "ProviderTests", dependencies: ["Providers", "CueCore"]),
+        .testTarget(name: "LiveBrainTests", dependencies: ["LiveBrain", "Providers", "CueCore"]),
+        .testTarget(name: "AppTests", dependencies: ["CueApp", "CueCore"]),
     ]
 )

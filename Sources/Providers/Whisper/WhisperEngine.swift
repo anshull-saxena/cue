@@ -55,7 +55,7 @@ public actor WhisperEngine: SpeechEngine {
     private let linger: TimeInterval, loadLimit: TimeInterval, answerLimit: TimeInterval
     private let onState: @Sendable (State) -> Void
     /// Writing can wait for the helper, and must never make the actor wait.
-    private let writer = DispatchQueue(label: "io.github.withalignai.skysteer.whisper.write", qos: .userInitiated)
+    private let writer = DispatchQueue(label: "io.github.anshull-saxena.cue.whisper.write", qos: .userInitiated)
     private var link: Link?
     private var users = 0, lastID: UInt32 = 0
     private var ending: Task<Void, Never>?

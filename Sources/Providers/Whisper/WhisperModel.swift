@@ -52,7 +52,7 @@ public enum WhisperError: Error, Equatable, Sendable, LocalizedError {
         case .checksum: return "The downloaded speech model was damaged and has been removed. Download it again."
         case .disk: return "The speech model could not be saved."
         case .notInstalled: return "Download the speech model in Settings first."
-        case .noHelper: return "This build has no speech helper. Install Open Voice Cursor again."
+        case .noHelper: return "This build has no speech helper. Install Cue again."
         case .damaged: return "The speech model could not be read. Delete it in Settings and download it again."
         case .stopped: return "Local speech recognition stopped unexpectedly."
         case .unsupported: return "Local speech recognition needs a Mac with Apple Silicon."
@@ -65,7 +65,7 @@ public struct WhisperLibrary: Sendable {
     public let folder: URL
 
     public static let standardFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Open Voice Cursor/Models", isDirectory: true)
+        .appendingPathComponent("Cue/Models", isDirectory: true)
 
     public init(folder: URL = WhisperLibrary.standardFolder) { self.folder = folder }
 

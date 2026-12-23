@@ -1,4 +1,4 @@
-// Local speech recognition for Open Voice Cursor, in a process of its own.
+// Local speech recognition for Cue, in a process of its own.
 //
 // It talks only over the two pipes it was started with: there is no port, no socket and no file with sound in it.
 // It ends when its input ends, so it can never outlive the app, also when the app crashes.

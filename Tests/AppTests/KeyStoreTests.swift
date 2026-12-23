@@ -1,5 +1,5 @@
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 /// When the pasted key reaches the Keychain, comes back and goes away. The Keychain here is a fake: the suite never
 /// touches the real one.

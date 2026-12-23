@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import SkySteerCore
+import CueCore
 @testable import LiveBrain
 
 final class FakeFrames: LiveFrameSource, @unchecked Sendable {

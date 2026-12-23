@@ -1,5 +1,5 @@
 import Foundation
-import SkySteerCore
+import CueCore
 
 /// OpenAI Responses API with SSE streaming, used by Check Model. Tasks are sent by LiveBrain.
 public struct OpenAIResponsesClient: ModelClient {

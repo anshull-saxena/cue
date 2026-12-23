@@ -1,6 +1,6 @@
 import Providers
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 final class WarmUpTests: XCTestCase {
     func testOneWarmUpPerModelWithinTheInterval() {

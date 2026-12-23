@@ -1,7 +1,7 @@
 import Foundation
-import SkySteerCore
+import CueCore
 
-/// One JSON object per line under ~/Library/Logs/SkySteer/. `TraceSchema` decides what may be written: numbers, flags
+/// One JSON object per line under ~/Library/Logs/Cue/. `TraceSchema` decides what may be written: numbers, flags
 /// and fixed names only, never keys, audio, pixels, typed text (logged as a length), replies or paths.
 public final class LiveRunLog: @unchecked Sendable {
     private final class File: @unchecked Sendable {
@@ -44,7 +44,7 @@ public final class LiveRunLog: @unchecked Sendable {
     public var path: String { file.path }
 
     public static var defaultFolder: String {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SkySteer").path
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Cue").path
     }
 
     public init(folder: String = LiveRunLog.defaultFolder) throws {

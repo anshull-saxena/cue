@@ -1,7 +1,7 @@
 @testable import LiveBrain
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// A lost capture ends Execute. Nothing the user says, types or continues may work on the last picture.
 @MainActor final class CaptureLossTests: XCTestCase {

@@ -1,7 +1,7 @@
 import Providers
 import SwiftUI
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 /// The one setup view in the states a new user meets.
 @MainActor final class SetupViewTests: XCTestCase {
@@ -12,7 +12,7 @@ import XCTest
         var height: CGFloat = 0
         for dark in [false, true] {
             let size = try render(view, dark: dark, name: "setup-\(name)-\(dark ? "dark" : "light")")
-            XCTAssertEqual(size.width, 460)
+            XCTAssertEqual(size.width, ConnectView.width)
             height = size.height
         }
         XCTAssertLessThan(height, 700, "\(name) fits a small laptop screen without scrolling")
@@ -61,15 +61,30 @@ import XCTest
         }
     }
 
-    /// The menu bar shows Viki as a template, so macOS tints it to match a light or dark bar.
-    func testTheMenuBarIconIsVikiAsATemplate() throws {
-        let image = VikiCloudView.menuBarImage()
+    /// The menu bar shows Cue as a template, so macOS tints it to match a light or dark bar.
+    func testTheMenuBarIconIsCueAsATemplate() throws {
+        let image = CueMark.menuBarImage()
         XCTAssertTrue(image.isTemplate)
         XCTAssertEqual(image.size, NSSize(width: 18, height: 18))
         for dark in [false, true] {
             let bar = Image(nsImage: image).renderingMode(.template).foregroundStyle(.primary)
                 .frame(width: 30, height: 24).scaleEffect(4).frame(width: 120, height: 96)
             try render(bar, dark: dark, name: "menu-bar-\(dark ? "dark" : "light")")
+        }
+    }
+
+    /// The app icon is the mark itself. Scripts/icon.sh runs this to write Support/Assets/AppIcon.icns.
+    func testDrawsTheAppIcon() throws {
+        let icon = ZStack {
+            RoundedRectangle(cornerRadius: 186, style: .continuous).fill(Color(red: 0.961, green: 0.961, blue: 0.969))
+                .frame(width: 824, height: 824)
+            CueMark(mood: .resting, size: 600).offset(x: 14, y: 14).environment(\.colorScheme, .light)
+        }.frame(width: 1024, height: 1024)
+        let picture = try XCTUnwrap(ImageRenderer(content: icon).cgImage)
+        XCTAssertEqual([picture.width, picture.height], [1024, 1024])
+        if let target = ProcessInfo.processInfo.environment["CUE_RENDER_DIR"] {
+            try NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: "\(target)/app-icon.png"))
         }
     }
 

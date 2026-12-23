@@ -1,6 +1,6 @@
 import Foundation
 import Providers
-import SkySteerCore
+import CueCore
 
 /// The command set. Coordinates are pixels of the frame the model was shown.
 public enum LiveCommand: Equatable, Sendable {

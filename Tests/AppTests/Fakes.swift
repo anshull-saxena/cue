@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 import Providers
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 @MainActor final class FakeLiveRun: LiveRun {
     var submits: [String] = []

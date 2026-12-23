@@ -1,7 +1,7 @@
 import CoreGraphics
 import XCTest
 import Providers
-import SkySteerCore
+import CueCore
 @testable import LiveBrain
 
 /// The local history: written by a real run of the brain, or made up line by line. No user log is read.

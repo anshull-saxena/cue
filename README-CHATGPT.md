@@ -1,6 +1,6 @@
-# Open Voice Cursor with ChatGPT and Local Whisper
+# Use Cue with your ChatGPT plan
 
-This fork adds two things to [Open Voice Cursor](README.md):
+Two parts of [Cue](README.md) work together here:
 
 - **ChatGPT Subscription**, a provider that runs tasks on your own ChatGPT plan through OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source apps. No API key and no API bill.
 - **Local Whisper**, speech recognition on your Mac. No key, and no sound leaves the Mac.
@@ -9,7 +9,7 @@ OpenAI with an API key, Claude and a local model work as before.
 
 ## Start
 
-1. Run `Scripts/install-chatgpt.sh`. See [INSTALL.md](INSTALL.md).
+1. Run `Scripts/install.sh`. See [INSTALL.md](INSTALL.md).
 2. In **Connect a Model** choose **ChatGPT Subscription**, then **Sign in with ChatGPT**. Your browser opens; when you are done, the app comes back by itself.
 3. Pick a model and press **Check Model**. This sends one made-up picture, never your screen, and uses a little of your plan. It is not needed again for the same account and model.
 4. Under **Speech** press **Download** (574 MB, once).

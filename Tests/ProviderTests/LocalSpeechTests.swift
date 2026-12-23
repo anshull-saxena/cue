@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import XCTest
 @testable import Providers
-import SkySteerCore
+import CueCore
 
 /// Whisper without Whisper: says what it is told to, and hears speech wherever the sound is loud.
 actor FakeEngine: SpeechEngine {
@@ -365,11 +365,11 @@ final class LocalSpeechTests: XCTestCase {
         XCTAssertEqual(WhisperModel.recommended(memory: 4 << 30), .small)
     }
 
-    /// The real helper and model, only when asked for: SKYSTEER_WHISPER_HELPER, _MODEL, _VAD and _PCM (16 kHz PCM16) name files.
+    /// The real helper and model, only when asked for: CUE_WHISPER_HELPER, _MODEL, _VAD and _PCM (16 kHz PCM16) name files.
     func testRealWhisper() async throws {
         let all = ProcessInfo.processInfo.environment
-        guard let helper = all["SKYSTEER_WHISPER_HELPER"], let model = all["SKYSTEER_WHISPER_MODEL"], let vad = all["SKYSTEER_WHISPER_VAD"],
-              let pcm = all["SKYSTEER_WHISPER_PCM"] else { throw XCTSkip("no helper named") }
+        guard let helper = all["CUE_WHISPER_HELPER"], let model = all["CUE_WHISPER_MODEL"], let vad = all["CUE_WHISPER_VAD"],
+              let pcm = all["CUE_WHISPER_PCM"] else { throw XCTSkip("no helper named") }
         let engine = WhisperEngine(files: .init(helper: URL(fileURLWithPath: helper), model: URL(fileURLWithPath: model), vad: URL(fileURLWithPath: vad)))
         let samples = try Data(contentsOf: URL(fileURLWithPath: pcm)).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
         let text = try await engine.transcribe(samples, SpeechRequest())

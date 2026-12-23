@@ -1,8 +1,8 @@
 import Providers
-import SkySteerCore
+import CueCore
 import SwiftUI
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 /// The ChatGPT Subscription provider and Local Whisper, as setup and sessions see them.
 @MainActor final class ChatGPTAppTests: XCTestCase {
@@ -254,7 +254,7 @@ import XCTest
         func draw(_ name: String) throws {
             for dark in [false, true] {
                 let size = try render(ConnectView(model: model, start: {}), dark: dark, name: "chatgpt-\(name)-\(dark ? "dark" : "light")")
-                XCTAssertEqual(size.width, 460)
+                XCTAssertEqual(size.width, ConnectView.width)
                 XCTAssertLessThan(size.height, 760, name)
             }
         }

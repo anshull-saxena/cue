@@ -1,5 +1,5 @@
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 final class SpeechHintsTests: XCTestCase {
     func testLanguagesAreShortCodesInTheOrderOfTheSystem() {

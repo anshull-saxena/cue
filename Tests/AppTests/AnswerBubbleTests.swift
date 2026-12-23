@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// The answer bubble: where it goes, and that it says the whole answer. No window reaches the screen.
 @MainActor final class AnswerBubbleTests: XCTestCase {
@@ -78,7 +78,7 @@ import SkySteerCore
         XCTAssertLessThan(AnswerBubbleController.cardSize("Short.").height, 80)
     }
 
-    /// Drawn over a busy backdrop like the design's. SKYSTEER_RENDER_DIR keeps the pictures.
+    /// Drawn over a busy backdrop like the design's. CUE_RENDER_DIR keeps the pictures.
     func testDrawsInBothThemesWithTheCloseButtonOnlyOnHover() throws {
         let vim = "In Vim, press **u** to undo your last change and **Ctrl+R** to redo it.\n\n"
             + "To undo several changes at once, type a number first: **5u** undoes the last five."

@@ -1,7 +1,7 @@
 import CoreGraphics
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// Ending a session must stop it and void anything it still delivers.
 @MainActor final class ModeSwitchTests: XCTestCase {

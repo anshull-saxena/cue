@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
-import SkySteerCore
+import CueCore
 
 /// One accessibility element, compared within this process only and never logged. Identity is `CFEqual` on
 /// the retained element itself; the hash only speeds up lookups and is never taken as identity.
@@ -72,7 +72,7 @@ public struct WindowStamp: Equatable, Sendable {
 }
 
 public enum WindowList {
-    /// Front to back, every layer, including Open Voice Cursor's own windows so a click on them can be refused.
+    /// Front to back, every layer, including Cue's own windows so a click on them can be refused.
     public static func snapshot() -> [WindowStamp] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return [] }
@@ -94,12 +94,12 @@ public enum WindowList {
         }
     }
 
-    /// Drops Open Voice Cursor's own click-through windows and keeps the order of everything else.
+    /// Drops Cue's own click-through windows and keeps the order of everything else.
     static func clickable(_ windows: [WindowStamp], clickThrough: Set<Int>) -> [WindowStamp] {
         windows.filter { !($0.isOwn && clickThrough.contains($0.id)) }
     }
 
-    /// The topmost normal (layer 0) window under the point, or Open Voice Cursor's own window if one is in front.
+    /// The topmost normal (layer 0) window under the point, or Cue's own window if one is in front.
     public static func top(at point: CGPoint, in windows: [WindowStamp]) -> WindowStamp? {
         windows.first { $0.bounds.contains(point) && ($0.layer == 0 || $0.isOwn) }
     }

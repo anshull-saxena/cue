@@ -2,18 +2,18 @@ import CoreGraphics
 import LiveBrain
 import Providers
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// Whole tasks against a made-up screen that changes on a clock and a made-up model that answers only what its picture
-/// shows. Counts requests, time and input that landed in the wrong place. Set SKYSTEER_BENCH to the number of rounds for
-/// medians and every moment; the delays are simulated, so the times compare versions of SkySteer and say nothing about a real model.
+/// shows. Counts requests, time and input that landed in the wrong place. Set CUE_BENCH to the number of rounds for
+/// medians and every moment; the delays are simulated, so the times compare versions of Cue and say nothing about a real model.
 @MainActor final class HarnessBenchmarkTests: XCTestCase {
     nonisolated static let firstLineMs = 600.0, lineMs = 30.0, startMs = 450.0, turnEndMs = 700.0, finalMs = 350.0
 
     private struct Outcome { var requests = 0, cancelled = 0, wrong = 0, inputs = 0, finished = false, first: Double?, total = 0.0 }
 
-    private let rounds = Int(ProcessInfo.processInfo.environment["SKYSTEER_BENCH"] ?? "") ?? 1
+    private let rounds = Int(ProcessInfo.processInfo.environment["CUE_BENCH"] ?? "") ?? 1
 
     private func report(_ name: String, _ results: [Outcome]) {
         func median(_ values: [Double]) -> String {

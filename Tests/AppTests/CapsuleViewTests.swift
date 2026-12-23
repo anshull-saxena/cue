@@ -1,9 +1,9 @@
-import SkySteerCore
+import CueCore
 import SwiftUI
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
-/// The floating pill and status bubble across every session state, drawn in memory.
+/// The capsule across every session state, drawn in memory.
 @MainActor final class CapsuleViewTests: XCTestCase {
     @discardableResult
     private func draw(_ model: AppModel, _ name: String, typing: String? = nil, hovered: HUDControl? = nil) throws -> CGSize {
@@ -38,7 +38,7 @@ import XCTest
         XCTAssertGreaterThan(typing.width, 300, "typing composer has comfortable room for text")
         model.endSession()
         let off = try draw(model, "5-off")
-        XCTAssertLessThan(off.height, first.height, "without a session there is no hint about talking")
+        XCTAssertEqual(off.height, first.height, "the first row stays where it is")
         model.forgetKey()
         try draw(model, "6-off-needs-setup")
     }
@@ -78,7 +78,7 @@ import XCTest
             let without = try draw(model, "cost-without")
             plain.usage = usage
             model.receive(plain, generation: model.generation)
-            XCTAssertGreaterThan(try draw(model, "cost-\(name)").height, without.height, name)
+            XCTAssertGreaterThanOrEqual(try draw(model, "cost-\(name)").height, without.height, name)
         }
         await model.toggleTalk()
         // Hands-free that hears nothing leaves the Stopped card; sound covers it.
@@ -91,7 +91,7 @@ import XCTest
         XCTAssertEqual(model.hud.phase, .listening)
         let listeningSize = try draw(model, "execute-listening")
         try draw(model, "execute-listening-hover", hovered: .microphone)
-        XCTAssertLessThan(listeningSize.width, HUDLayout.composerWidth, "listening pill stays much narrower than the composer")
+        XCTAssertLessThan(listeningSize.width, HUDLayout.openWidth, "the listening capsule stays much narrower than the composer")
 
         await model.toggleTalk()
         let key = try XCTUnwrap(backend.callbacks.last).onTalkKey
@@ -134,6 +134,6 @@ import XCTest
         model.toggleRecording()
         XCTAssertTrue(model.isRecording)
         let on = try draw(model, "recording-on")
-        XCTAssertEqual(on, off, "recording dot sits on the Viki icon without growing the pill")
+        XCTAssertEqual(on, off, "recording dot sits on the Cue icon without growing the capsule")
     }
 }

@@ -1,6 +1,6 @@
 # ChatGPT and Local Whisper: Architecture
 
-This covers what the fork adds. How a task runs, what is checked before a click and how speech holds a task is in [docs/architecture.md](docs/architecture.md) and has not changed.
+This covers signing in and local speech. How a task runs, what is checked before a click and how speech holds a task is in [docs/architecture.md](docs/architecture.md).
 
 ```mermaid
 flowchart LR
@@ -76,4 +76,4 @@ whisper.cpp was measured here, see [PERFORMANCE.md](PERFORMANCE.md). The other t
 
 ## Tests
 
-All offline: `ChatGPTSignInTests` (a made-up OpenAI with real RSA signatures), `ChatGPTPlanTests`, `ChatGPTTaskTests`, `LocalSpeechTests` (a fake engine, and scripts in place of the helper) and `ChatGPTAppTests`. `testRealWhisper` runs the real helper when `SKYSTEER_WHISPER_HELPER`, `_MODEL`, `_VAD` and `_PCM` name files.
+All offline: `ChatGPTSignInTests` (a made-up OpenAI with real RSA signatures), `ChatGPTPlanTests`, `ChatGPTTaskTests`, `LocalSpeechTests` (a fake engine, and scripts in place of the helper) and `ChatGPTAppTests`. `testRealWhisper` runs the real helper when `CUE_WHISPER_HELPER`, `_MODEL`, `_VAD` and `_PCM` name files.

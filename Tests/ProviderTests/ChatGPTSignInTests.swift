@@ -48,7 +48,7 @@ final class ChatGPTSignInTests: XCTestCase {
         let attempt = try ChatGPTAttempt(port: 54_321, hostID: ChatGPTOAuth.newHostID(), known: nil), asked = query(attempt.url)
         XCTAssertTrue(attempt.url.absoluteString.hasPrefix("https://auth.openai.com/api/accounts/authorize?"))
         XCTAssertEqual(asked["client_id"], "dynamic_agent_client")
-        XCTAssertEqual(asked["agent_name_hint"], "Open Voice Cursor")
+        XCTAssertEqual(asked["agent_name_hint"], "Cue")
         XCTAssertEqual(asked["redirect_uri"], "http://127.0.0.1:54321/auth/callback")
         XCTAssertEqual(asked["scope"], "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct")
         XCTAssertEqual(asked["resource"], "https://api.openai.com/v1")

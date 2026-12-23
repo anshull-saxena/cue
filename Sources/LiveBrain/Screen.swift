@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import CoreImage
 import ScreenCaptureKit
-import SkySteerCore
+import CueCore
 
 /// Milliseconds on the monotonic clock every timestamp in this brain uses.
 public func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
@@ -161,7 +161,7 @@ struct FocusReturn {
 
     init(sentAt: Double) { deadline = sentAt + Self.limit }
 
-    /// `held`: Open Voice Cursor still has the keyboard. `checkedAt`: time up to which the newest picture is known to be current.
+    /// `held`: Cue still has the keyboard. `checkedAt`: time up to which the newest picture is known to be current.
     mutating func check(now: Double, held: Bool, checkedAt: Double) -> Verdict {
         returnedAt = held ? nil : returnedAt ?? now
         if let returnedAt, checkedAt >= returnedAt + Self.settle { return .confirmed }
@@ -170,7 +170,7 @@ struct FocusReturn {
 }
 
 /// Main display at up to 30 frames a second, so the result of a click is seen soon after it is drawn. Captured at native
-/// size and scaled to a long edge of 1280, without the pointer or Open Voice Cursor's own windows.
+/// size and scaled to a long edge of 1280, without the pointer or Cue's own windows.
 public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var newest: LiveFrame?
@@ -210,7 +210,7 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
         configuration.queueDepth = OriginalStore.limit + 3
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen,
-                                   sampleHandlerQueue: DispatchQueue(label: "skysteer.live.screen", qos: .userInteractive))
+                                   sampleHandlerQueue: DispatchQueue(label: "cue.live.screen", qos: .userInteractive))
         // Known before it runs, so also a failure during the start is noticed.
         guard begin(stream) else { throw Rejection.streamStalled }
         try await stream.startCapture()

@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 @testable import Providers
-import SkySteerCore
+import CueCore
 
 /// Serves a fixed list of fake replies, one per request.
 final class SequenceTransport: HTTPTransport, @unchecked Sendable {

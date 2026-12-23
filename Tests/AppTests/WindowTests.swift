@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 /// Launching and reopening always leave a window the user can act on. No window here reaches the screen.
 @MainActor final class WindowTests: XCTestCase {

@@ -1,6 +1,6 @@
 import Foundation
 import Providers
-import SkySteerCore
+import CueCore
 
 public typealias LiveReader = @Sendable (URLRequest, LiveRunLog?, @escaping @Sendable () -> Void, (String) -> Void) async throws -> Void
 
@@ -962,7 +962,7 @@ public struct Sent: Sendable {
                 results.append(error.message) // later lines assumed this one ran, so drop them
                 invalid = error.code
                 refusal = .invalid
-                emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command Open Voice Cursor could not read."))
+                emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model wrote a command Cue could not read."))
                 break
             }
             if !profile.allowedCommands.contains(step.name) {
@@ -1167,7 +1167,7 @@ public struct Sent: Sendable {
             if invalid == nil {
                 emit(LabEvent(.rejected, run: run, turn: turn, reason: .invalid, note: "The model replied without a command."))
             }
-            results.append("Your reply had no command Open Voice Cursor can run. Reply only with commands from the list, one per line.")
+            results.append("Your reply had no command Cue can run. Reply only with commands from the list, one per line.")
         } else if commands > 0 {
             emptyReplies = 0
         }

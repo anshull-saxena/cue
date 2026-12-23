@@ -1,8 +1,8 @@
 import CoreGraphics
 import Providers
 import XCTest
-import SkySteerCore
-@testable import SkySteerApp
+import CueCore
+@testable import CueApp
 
 @MainActor final class AppModelTests: XCTestCase {
     func testLaunchWithoutKeyAsksForNothing() async {

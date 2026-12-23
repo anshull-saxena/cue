@@ -1,5 +1,5 @@
 import XCTest
-@testable import SkySteerCore
+@testable import CueCore
 
 final class ContractTests: XCTestCase {
     func testPackedImage() throws {

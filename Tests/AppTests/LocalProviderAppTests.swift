@@ -2,10 +2,10 @@ import LiveBrain
 import Providers
 import SwiftUI
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 @MainActor final class LocalProviderAppTests: XCTestCase {
-    /// Amendment A: with Local selected, Open Voice Cursor never reads an OpenAI key (Keychain or env),
+    /// Amendment A: with Local selected, Cue never reads an OpenAI key (Keychain or env),
     /// never primes, never starts voice (even if an OpenAI key exists), and keeps typing working.
     func testLocalNeverReadsOpenAIKeyPrimesOrStartsVoiceEvenWhenOpenAIKeyExists() async {
         let backend = FakeBackend(environment: ["OPENAI_API_KEY": "sk-env-secret"], grants: .executeAndTalk)
@@ -271,7 +271,7 @@ import XCTest
         for dark in [false, true] {
             let size = try render(ConnectView(model: model, start: {}), dark: dark,
                                   name: "setup-local-\(dark ? "dark" : "light")")
-            XCTAssertEqual(size.width, 460)
+            XCTAssertEqual(size.width, ConnectView.width)
             XCTAssertLessThan(size.height, 700)
         }
     }

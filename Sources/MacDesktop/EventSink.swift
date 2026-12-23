@@ -1,7 +1,7 @@
 import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
-import SkySteerCore
+import CueCore
 
 /// All posting is synchronous. The same marker identifies every event in this sink's tap.
 public final class EventSink: PreparedInputSink, @unchecked Sendable {

@@ -1,5 +1,5 @@
 import Foundation
-import SkySteerCore
+import CueCore
 
 /// Every failure a provider can report. Messages are short English sentences that never contain
 /// the API key, the user's text, or raw server error bodies.
@@ -191,7 +191,7 @@ extension ProviderError: LocalizedError {
         case .imageEncoding: return "The screenshot could not be encoded."
         case .visionCheckFailed(let why): return "The vision check failed: \(why)."
         case .signInRequired: return "Your ChatGPT session has ended."
-        case .planAccessMissing: return "Open Voice Cursor is not allowed to use your ChatGPT plan yet."
+        case .planAccessMissing: return "Cue is not allowed to use your ChatGPT plan yet."
         case .planNotEligible: return "This ChatGPT account or plan cannot be used in other apps."
         case .planLimitReached: return "Your ChatGPT plan has reached its usage limit for now."
         case .planRefused: return "ChatGPT did not allow this request for your account, region or workspace (403)."

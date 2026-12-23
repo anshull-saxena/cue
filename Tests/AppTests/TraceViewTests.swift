@@ -1,9 +1,9 @@
 import AppKit
 import LiveBrain
-import SkySteerCore
+import CueCore
 import SwiftUI
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 /// Task History with made-up logs. Views are laid out and drawn in memory; no window reaches the screen.
 @MainActor final class TraceViewTests: XCTestCase {
@@ -116,7 +116,7 @@ import XCTest
             XCTAssertLessThanOrEqual(host.sizeThatFits(in: size).width, size.width, name)
             let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            if let target = ProcessInfo.processInfo.environment["SKYSTEER_RENDER_DIR"] {
+            if let target = ProcessInfo.processInfo.environment["CUE_RENDER_DIR"] {
                 try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(target)/history-\(name).png"))
             }
         }

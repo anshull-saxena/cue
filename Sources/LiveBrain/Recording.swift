@@ -35,7 +35,7 @@ public final class SessionRecorder: @unchecked Sendable {
     private let folder: String
     private let meta: [String: Any]
     private let name: String
-    private let queue = DispatchQueue(label: "io.github.withalignai.skysteer.recording", qos: .utility)
+    private let queue = DispatchQueue(label: "io.github.anshull-saxena.cue.recording", qos: .utility)
     private let lock = NSLock()
     /// The task being recorded and the switch generation it began under.
     private var recording: (task: Int, generation: Int)?

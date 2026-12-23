@@ -2,7 +2,7 @@ import LiveBrain
 import Providers
 import SwiftUI
 import XCTest
-@testable import SkySteerApp
+@testable import CueApp
 
 /// Claude has its own key, and speech still goes to OpenAI: neither provider may ever get the other's key.
 @MainActor final class ClaudeAppTests: XCTestCase {
@@ -123,7 +123,7 @@ import XCTest
             model.draft.claudeModel = claude
             for dark in [false, true] {
                 let size = try render(ConnectView(model: model, start: {}), dark: dark, name: "setup-\(claude.id)-\(dark ? "dark" : "light")")
-                XCTAssertEqual(size.width, 460)
+                XCTAssertEqual(size.width, ConnectView.width)
                 XCTAssertLessThan(size.height, 700)
             }
         }

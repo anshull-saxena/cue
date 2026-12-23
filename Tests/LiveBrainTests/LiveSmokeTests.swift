@@ -2,12 +2,12 @@ import Providers
 import XCTest
 @testable import LiveBrain
 
-/// One real request on the synthetic image. Runs only with SKYSTEER_LIVE_SMOKE=1 and OPENAI_API_KEY set.
+/// One real request on the synthetic image. Runs only with CUE_LIVE_SMOKE=1 and OPENAI_API_KEY set.
 final class LiveSmokeTests: XCTestCase {
     func testSyntheticImageFirstDelta() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SKYSTEER_LIVE_SMOKE"] == "1", let key = environment["OPENAI_API_KEY"], !key.isEmpty else {
-            throw XCTSkip("Set SKYSTEER_LIVE_SMOKE=1 and OPENAI_API_KEY to run")
+        guard environment["CUE_LIVE_SMOKE"] == "1", let key = environment["OPENAI_API_KEY"], !key.isEmpty else {
+            throw XCTSkip("Set CUE_LIVE_SMOKE=1 and OPENAI_API_KEY to run")
         }
         let frame = SyntheticScreen.frame()
         let options = LiveOptions()
@@ -26,15 +26,15 @@ final class LiveSmokeTests: XCTestCase {
         XCTAssertNotNil(parsed)
     }
 
-    /// A few real requests in one Claude message thread. Runs only with SKYSTEER_LIVE_SMOKE=1 and ANTHROPIC_API_KEY set.
-    /// SKYSTEER_LIVE_MODEL picks another offered model and SKYSTEER_LIVE_EFFORT the effort.
+    /// A few real requests in one Claude message thread. Runs only with CUE_LIVE_SMOKE=1 and ANTHROPIC_API_KEY set.
+    /// CUE_LIVE_MODEL picks another offered model and CUE_LIVE_EFFORT the effort.
     func testClaudeThreadGoesOn() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SKYSTEER_LIVE_SMOKE"] == "1", let key = environment["ANTHROPIC_API_KEY"], !key.isEmpty else {
-            throw XCTSkip("Set SKYSTEER_LIVE_SMOKE=1 and ANTHROPIC_API_KEY to run")
+        guard environment["CUE_LIVE_SMOKE"] == "1", let key = environment["ANTHROPIC_API_KEY"], !key.isEmpty else {
+            throw XCTSkip("Set CUE_LIVE_SMOKE=1 and ANTHROPIC_API_KEY to run")
         }
-        let config = ProviderConfig(provider: .anthropic, model: environment["SKYSTEER_LIVE_MODEL"] ?? ClaudeModel.sonnet.id, apiKey: key,
-                                    effort: environment["SKYSTEER_LIVE_EFFORT"].flatMap(ReasoningEffort.init(rawValue:)) ?? .standard)
+        let config = ProviderConfig(provider: .anthropic, model: environment["CUE_LIVE_MODEL"] ?? ClaudeModel.sonnet.id, apiKey: key,
+                                    effort: environment["CUE_LIVE_EFFORT"].flatMap(ReasoningEffort.init(rawValue:)) ?? .standard)
         try await LiveBrain.checkVision(config: config)
         let thread = ClaudeThread(key: key), frame = SyntheticScreen.frame()
         var history: [[String: Any]] = [["role": "user", "content": "Instruction: click the blue button once per image, one line only."]]

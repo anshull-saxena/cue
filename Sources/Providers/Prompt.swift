@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import SkySteerCore
+import CueCore
 import UniformTypeIdentifiers
 
 /// The English prompt Check Model is sent with. Action syntax comes from Core's `Command.instructions`.
