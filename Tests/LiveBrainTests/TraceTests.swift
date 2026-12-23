@@ -1,5 +1,6 @@
 import CoreGraphics
 import XCTest
+import Providers
 import SkySteerCore
 @testable import LiveBrain
 
@@ -239,6 +240,68 @@ import SkySteerCore
             tasks = TraceHistory.load(folder: folder)
             XCTAssertEqual(tasks.map(\.actionMs), [[], []])
             XCTAssertFalse(tasks.flatMap(\.events).contains { $0.name == "command_executed" })
+        }
+    }
+
+    // MARK: Tokens and cost
+
+    private func usage(_ start: String, _ lines: [String]) throws -> TraceUsage? {
+        try write("20261201-101500-live-12.jsonl",
+                  [#"{"event":"task_started","t_ms":1000,"sent_ms":1000,"wall_ms":1800000000000,"dry_run":false,"task":1\#(start)}"#]
+                      + lines.map { #"{"t_ms":1100,"task":1,\#($0)}"# })
+        return try XCTUnwrap(TraceHistory.load(folder: folder).first).usage
+    }
+
+    func testUsageAddsUpEachRequestAtItsOwnPrice() throws {
+        // The second prompt is over 100,000 tokens, so only that request pays the higher prices.
+        let sum = try XCTUnwrap(usage(#","model":"claude-haiku-5-5""#, [
+            #""event":"request_sent","request":1"#,
+            #""event":"response_done","request":1,"input_tokens":60000,"cached_tokens":40000,"cache_write_tokens":10000,"output_tokens":100"#,
+            #""event":"request_sent","request":2"#,
+            #""event":"response_done","request":2,"input_tokens":110000,"cached_tokens":0,"cache_write_tokens":0,"output_tokens":200"#,
+            #""event":"request_sent","request":3"#, #""event":"stream_cancelled","request":3,"reason":"words""#,
+        ]))
+        XCTAssertEqual([sum.input, sum.cached, sum.output], [170_000, 40_000, 300])
+        XCTAssertEqual(sum.uncounted, 1)
+        XCTAssertEqual(try XCTUnwrap(sum.dollars), 0.001 + 0.00125 + 0.0004 + 0.00005 + 0.055 + 0.0005, accuracy: 1e-9)
+    }
+
+    func testARequestSentAgainIsCountedOnce() throws {
+        let sum = try XCTUnwrap(usage(#","model":"gpt-6.1-terra""#, [
+            #""event":"request_sent","request":1"#, #""event":"request_retried","request":1,"reason":"chain_missing""#,
+            #""event":"request_sent","request":1"#,
+            #""event":"response_done","request":1,"tier":"default","input_tokens":1000,"output_tokens":0"#,
+        ]))
+        XCTAssertEqual(sum.uncounted, 0)
+        XCTAssertEqual(try XCTUnwrap(sum.dollars), 0.001, accuracy: 1e-9)
+    }
+
+    func testCostIsLeftOutWhenAPriceIsNotKnown() throws {
+        let done = #""event":"response_done","request":1,"input_tokens":1000,"output_tokens":10"#
+        for (start, line) in [("", done + #","tier":"fast""#), (#","model":"other""#, done + #","tier":"fast""#),
+                              (#","model":"gpt-6.1-terra""#, done), (#","model":"gpt-6.1-terra""#, done + #","tier":"scale""#)] {
+            let sum = try XCTUnwrap(usage(start, [#""event":"request_sent","request":1"#, line]))
+            XCTAssertEqual(sum.input, 1000)
+            XCTAssertNil(sum.dollars, start + line)
+        }
+        XCTAssertNil(try usage(#","model":"gpt-6.1-terra""#, [#""event":"request_sent","request":1"#, #""event":"response_done","request":1"#]),
+                     "a local server may count nothing")
+    }
+
+    func testOnlyTheNameOfAnOfferedModelIsLogged() async throws {
+        for (config, expected) in [(ProviderConfig(model: "gpt-6.2-sol"), "gpt-6.2-sol"),
+                                   (ProviderConfig(model: "my-secret-model"), "other"),
+                                   (ProviderConfig(provider: .local(), model: "my-secret-model"), nil)] as [(ProviderConfig, String?)] {
+            let log = try LiveRunLog(folder: folder)
+            let brain = LiveBrain(options: LiveOptions(config: config), key: "k", frames: FakeFrames(makeFrame(id: 1)), desktop: FakeDesktop(),
+                                  sink: RecordingSink(), log: log, onEvent: { _ in }, reader: { _, _, _, line in line("done") })
+            brain.start()
+            brain.submit("Open the report")
+            _ = await waitUntil { !brain.isTaskOpen }
+            let text = try String(contentsOfFile: log.path, encoding: .utf8)
+            XCTAssertTrue(text.contains("task_started"))
+            XCTAssertFalse(text.contains("secret"))
+            XCTAssertEqual(TraceHistory.parse(Data(text.utf8), id: "a", modified: Date(), isOpen: false).first?.events.first?.word("model"), expected)
         }
     }
 

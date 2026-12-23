@@ -83,6 +83,11 @@ import SkySteerCore
         XCTAssertEqual(try logged("response_done").map { $0.word("tier") }, ["fast", "fast"])
         XCTAssertEqual((sent + (try logged("response_done"))).map { $0.word("effort") }, ["low", "low", "low", "low"])
         XCTAssertEqual(try logged("response_done").first?.number("cached_tokens"), 64)
+        XCTAssertEqual(try logged("response_done").first?.number("cache_write_tokens"), 30)
+        // Fast tier, twice: 6 plain, 30 written, 64 cached and 5 out.
+        let usage = try XCTUnwrap(TraceHistory.load(folder: folder).first?.usage)
+        XCTAssertEqual([usage.input, usage.cached, usage.output], [200, 128, 10])
+        XCTAssertEqual(try XCTUnwrap(usage.dollars), 2 * 2 * (6 * 1 + 30 * 1.25 + 64 * 0.05 + 5 * 5) / 1e6, accuracy: 1e-12)
         let text = try String(contentsOfFile: folder + "/" + FileManager.default.contentsOfDirectory(atPath: folder)[0], encoding: .utf8)
         for secret in ["resp-", "lane-", "Save the report"] { XCTAssertFalse(text.contains(secret), secret) }
         XCTAssertTrue(text.contains("socket_opened"))
@@ -689,7 +694,7 @@ final class FakeServer: @unchecked Sendable {
         func end() {
             push(["type": "response.completed", "response": [
                 "id": "resp-\(number)", "service_tier": "fast", "reasoning": ["effort": "low"],
-                "usage": ["input_tokens": 100, "output_tokens": 5, "input_tokens_details": ["cached_tokens": 64]]] as [String: Any]])
+                "usage": ["input_tokens": 100, "output_tokens": 5, "input_tokens_details": ["cached_tokens": 64, "cache_write_tokens": 30]]] as [String: Any]])
         }
         func answer(_ lines: [String]) {
             begin()

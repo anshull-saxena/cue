@@ -101,5 +101,5 @@ func tokenFields(_ response: [String: Any]?) -> [String: Any] {
     let usage = response?["usage"] as? [String: Any]
     let details = (usage?["input_tokens_details"] ?? usage?["input_token_details"]) as? [String: Any]
     return ["input_tokens": usage?["input_tokens"], "cached_tokens": details?["cached_tokens"],
-            "output_tokens": usage?["output_tokens"]].compactMapValues { $0 }
+            "cache_write_tokens": details?["cache_write_tokens"], "output_tokens": usage?["output_tokens"]].compactMapValues { $0 }
 }
