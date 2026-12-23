@@ -45,7 +45,9 @@ import XCTest
         XCTAssertEqual(history.tasks.map(TraceText.outcome), ["Previewed", "Failed: rate limited (429)", "End not recorded"])
         XCTAssertEqual(history.tasks.map(TraceText.actions),
                        ["Previewed 1 step, no real input", "First input after 1.30 s · 2 actions · 1.20 s apart", "No real input recorded"])
-        XCTAssertTrue(TraceText.date(history.tasks[2]).hasPrefix("About "))
+        XCTAssertEqual(history.tasks.map(TraceText.result), ["Previewed", "Failed", "Not Recorded"])
+        XCTAssertEqual(TraceText.details(history.tasks[1]), ["Rate limited (429)", "2 actions · 3.2 s · 52,450 tokens"], "the row says why once it is open")
+        XCTAssertTrue(TraceText.numbers(history.tasks[2]).contains { $0.contains("the date is estimated") })
         XCTAssertEqual(TraceText.timeline(history.tasks[1]).map { "\(Int($0.ms)) \($0.text)" }, [
             "0 Pressed Send", "92 Your app had the keyboard back", "100 Request 1 sent", "1260 Request 1: first output after 1.16 s",
             "1300 Did click", "1350 Did not do click: window changed", "1360 Could not read a scroll line: unsupported value",
@@ -71,6 +73,18 @@ import XCTest
                         TaskUsage(input: 1, uncounted: 2, dollars: 0.0183), TaskUsage(input: 1, dollars: 0.00001),
                         TaskUsage(input: 1, uncounted: 1, dollars: 0.00001)].map(TraceText.short),
                        ["912 tokens", "52,310 tokens or more", "About $0.018", "About $0.018 or more", "Under $0.0001", "About $0.0001 or more"])
+    }
+
+    func testTheListIsByDayWithOneShortLineEach() async throws {
+        let history = TraceModel(folder: folder)
+        await history.reload().value
+        let newest = try XCTUnwrap(history.tasks.first).startedAt, calendar = Calendar.current
+        XCTAssertEqual(TraceText.days(history.tasks, now: newest).first?.title, "Today")
+        XCTAssertEqual(TraceText.days(history.tasks, now: calendar.date(byAdding: .day, value: 1, to: newest)!).first?.title, "Yesterday")
+        XCTAssertEqual(TraceText.days(history.tasks).flatMap(\.tasks), history.tasks, "every task once, newest first")
+        XCTAssertEqual([110, 9_960, 19_200, 152_630, 59_700].map(TraceText.length), ["0.1 s", "10 s", "19 s", "2 min 33 s", "1 min 0 s"])
+        XCTAssertEqual([TaskUsage(input: 1, dollars: 0.0183), TaskUsage(input: 1, uncounted: 1, dollars: 0.0252), TaskUsage(input: 1, dollars: 0.00001),
+                        TaskUsage(input: 900, output: 12)].map(TraceText.amount), ["$0.018", "$0.025+", "< $0.0001", "912 tokens"])
     }
 
     func testInputTheLogDoesNotConfirmIsNotShownAsDone() async throws {
@@ -107,7 +121,7 @@ import XCTest
             }
         }
         for task in history.tasks {
-            let row = NSHostingView(rootView: TraceRow(task: task, isOpen: true, toggle: {}, export: {}).frame(width: 460))
+            let row = NSHostingView(rootView: TraceRow(task: task, isOpen: true, toggle: {}, export: {}, showsSteps: true).frame(width: 460))
             XCTAssertEqual(row.fittingSize.width, 460)
             XCTAssertGreaterThan(row.fittingSize.height, 60)
         }
