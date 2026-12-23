@@ -167,12 +167,12 @@ Turning Screen Recording or Accessibility off ends Execute. Turning it on again 
 
 ## Task History and diagnostics
 
-Click the amount in the bubble at the end of a task, or right-click the capsule or use the menu-bar cursor icon and choose **Task History…**, to inspect recent tasks. After **Continue** or an answer to a question, the rest of the task has a row and an amount of its own. Each row shows the date, duration, time to first real input, how the task ended, and the tokens the provider counted. Open a row to inspect its step timeline. Tasks from older versions may still show previews and approvals.
+Click the amount in the bubble at the end of a task, or right-click the capsule or use the menu-bar cursor icon and choose **Task History…**, to inspect recent tasks. After **Continue** or an answer to a question, the rest of the task has a row and an amount of its own. Each row shows when a task began, how it ended and what it cost. Open a row to see why it ended early, how many actions it took, how long and how many tokens; **Show Steps** adds the timings and the step timeline. Tasks from older versions may still show previews and approvals.
 
-For the OpenAI and Claude models offered in **Connect a Model**, the row also estimates what the task cost, from list prices of December 2026 for the service tier the provider says it used. Models typed under **Other…**, local models and tasks from older versions show tokens only. The provider's own billing page has the real amount:
+For the OpenAI and Claude models offered in **Connect a Model**, the row estimates what the task cost, from list prices of December 2026 for the service tier the provider says it used. Models typed under **Other…**, local models and tasks from older versions show tokens only. The provider's own billing page has the real amount:
 
 - Voice transcription, warm-ups and **Check Model** are separate requests and are not in the numbers.
-- A request that was cut off, for example by new words or Stop, comes back without a count. The row says how many there were. The provider may still bill them.
+- A request that was cut off, for example by new words or Stop, comes back without a count. The row then shows a plus sign, such as **$0.018+**, and **Show Steps** says how many there were. The provider may still bill them.
 - Discounts, regional surcharges and taxes are not included.
 
 To report a slow or failed task, choose **Export This Task…** and attach the exported file yourself. The export contains that single task only.
