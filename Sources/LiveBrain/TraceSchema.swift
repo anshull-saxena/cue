@@ -16,6 +16,8 @@ enum TraceSchema {
         "task_continued", "checking_result", "looked_closer",
         // The user went on with the words a step was made ready for.
         "prepared_run",
+        // Something was drawn for the user or put on the shelf.
+        "shown",
         // Lengths only: notes and answers are task content.
         "note_kept", "answer_given",
         // The talk key, and the moment the words said with it were back.
@@ -56,7 +58,7 @@ enum TraceSchema {
         "blocked_app", "blocked_key", "cancelled", "declined", "display_changed", "focus_changed", "front_app", "half_heard",
         "no_app", "not_in_front", "open_failed", "outside", "own_window", "password", "speaking", "stale", "stopped",
         "target_changed", "unknown_target", "window_changed",
-        "held", "not_held",
+        "held", "not_held", "nothing_selected", "too_big",
         // Why a request was cancelled.
         "words", "speech", "stop", "screen",
         // Why a request was sent again, or over HTTPS after all.

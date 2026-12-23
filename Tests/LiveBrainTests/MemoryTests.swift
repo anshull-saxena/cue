@@ -74,7 +74,12 @@ import CueCore
         var ledger = Ledger()
         XCTAssertEqual(ledger.note(String(repeating: "a", count: Ledger.noteLimit + 50)), .cut)
         XCTAssertEqual(ledger.notesLength, Ledger.noteLimit)
-        while ledger.notesLength + Ledger.noteLimit <= Ledger.notesLimit { XCTAssertEqual(ledger.note(String(repeating: "b", count: Ledger.noteLimit)), .kept) }
+        var number = 10
+        while ledger.notesLength + Ledger.noteLimit <= Ledger.notesLimit, number < 99 {
+            XCTAssertEqual(ledger.note("\(number)" + String(repeating: "b", count: Ledger.noteLimit - 2)), .kept)
+            number += 1
+        }
+        XCTAssertEqual(ledger.note("10" + String(repeating: "b", count: Ledger.noteLimit - 2)), .known, "the same again is no news")
         let before = ledger.notes
         XCTAssertEqual(ledger.note(String(repeating: "c", count: Ledger.noteLimit)), .full)
         XCTAssertEqual(ledger.notes, before, "A note that does not fit loses nothing older")
@@ -98,7 +103,7 @@ import CueCore
         let block = try XCTUnwrap(ledger.notesBlock)
         XCTAssertTrue(block.contains("1. Intro: alpha\n2. Pricing: beta"))
         XCTAssertFalse(block.contains("nearly full"))
-        while ledger.notesLength < Ledger.notesWarning { _ = ledger.note(String(repeating: "z", count: 500)) }
+        for number in 10..<30 where ledger.notesLength < Ledger.notesWarning { _ = ledger.note("\(number)" + String(repeating: "z", count: 498)) }
         XCTAssertTrue(try XCTUnwrap(ledger.notesBlock).contains("nearly full"))
     }
 

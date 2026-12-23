@@ -256,6 +256,16 @@ public enum LiveAccessibility {
         FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/Frameworks/Chromium Embedded Framework.framework").path)
     }
 
+    /// Where it is, in global display points with the origin at the top left of the main display.
+    static func frame(of element: ElementRef) -> CGRect? {
+        guard AXIsProcessTrusted(), CFGetTypeID(element.object as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
+        let object = element.object as! AXUIElement
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard let at = value(object, kAXPositionAttribute), CFGetTypeID(at) == AXValueGetTypeID(), AXValueGetValue(at as! AXValue, .cgPoint, &origin),
+              let big = value(object, kAXSizeAttribute), CFGetTypeID(big) == AXValueGetTypeID(), AXValueGetValue(big as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
     private static let system: AXUIElement = {
         let element = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(element, 0.25) // a hung app must not stall the loop

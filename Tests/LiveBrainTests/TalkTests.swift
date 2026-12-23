@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CueCore
 import Providers
@@ -30,14 +31,23 @@ import XCTest
 
     private let model = Model(), sink = RecordingSink(), events = Collector(), desktop = FakeDesktop(), frames = FakeFrames(makeFrame(id: 1))
     private var brain: LiveBrain!
+    private let board = NSPasteboard(name: .init("cue-test-\(UUID().uuidString)"))
+    private let notes = FileManager.default.temporaryDirectory.appendingPathComponent("cue-\(UUID().uuidString)/Notes.md").path
 
     override func setUp() async throws {
         let model = model, events = events
         brain = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: sink, log: nil,
-                          onEvent: { events.add($0) }, reader: { try await model.reply($0, first: $2, line: $3) })
+                          onEvent: { events.add($0) }, reader: { try await model.reply($0, first: $2, line: $3) }, notebook: Notebook(file: notes), shelf: Shelf(board: board))
+        brain.findLines = { _ in
+            [.init(text: "Water boils at 100 degrees", box: .zero, words: ["water", "boils", "at", "100", "degrees"].enumerated().map { ($1, CGRect(x: 10 + $0 * 30, y: 20, width: 28, height: 10)) })]
+        }
         brain.start()
     }
-    override func tearDown() async throws { brain.shutdown() }
+    override func tearDown() async throws {
+        brain.shutdown()
+        board.releaseGlobally()
+        try? FileManager.default.removeItem(atPath: (notes as NSString).deletingLastPathComponent)
+    }
 
     private func pause(_ ms: UInt64 = 80) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
 
@@ -350,5 +360,195 @@ import XCTest
         XCTAssertGreaterThan(lines.count, 4)
         XCTAssertEqual(lines.reduce(0, +), 8)
         XCTAssertTrue(lines.allSatisfy { $0 > 0 })
+    }
+
+    func testEveryKindOfActionIsShown() async throws {
+        desktop.pointerAt = CGPoint(x: 5, y: 5)
+        model.answer = { _, number in number == 1 ? ["open_app Editor", "open_url https://a.example", "type hello", "key return", "done"] : ["done"] }
+        brain.hear(soFar: "Do it", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let ended = await waitUntil { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(desktop.openedShown, 2)
+        XCTAssertGreaterThanOrEqual(desktop.keysShown, 2, "typing and the key")
+    }
+
+    /// A tooltip under the pointer is no reason to look again when the same button is still what gets the click.
+    func testATooltipDuringTheGlideDoesNotStopTheClick() async throws {
+        desktop.pointerAt = CGPoint(x: 5, y: 5)
+        let button = known("Open")
+        desktop.targets = [button, button]
+        model.answer = { _, number in number == 1 ? ["click 150 100", "done"] : ["done"] }
+        brain.hear(soFar: "Click it", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        _ = await waitUntil { !self.desktop.shown.isEmpty }
+        desktop.windowList.insert(WindowStamp(id: 9, pid: 42, bounds: CGRect(x: 140, y: 90, width: 40, height: 20), isOwn: false), at: 0)
+        let clicked = await waitUntil { self.sink.actions.contains(.click(CGPoint(x: 150, y: 100), count: 1)) }
+        XCTAssertTrue(clicked)
+    }
+
+    func testTheLightGoesOutWhenAGlideIsCalledOff() async throws {
+        desktop.pointerAt = CGPoint(x: 5, y: 5)
+        model.answer = { _, _ in ["click 150 100"] }
+        brain.hear(soFar: "Click it", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        _ = await waitUntil { !self.desktop.shown.isEmpty }
+        let stop = try XCTUnwrap(brain.gate.takeOver(escape: true))
+        brain.stopTask(.takeoverEscape, advance: false, ticket: stop)
+        let out = await waitUntil { self.desktop.arrivals == [false] }
+        XCTAssertTrue(out)
+        XCTAssertFalse(sink.actions.contains(.click(CGPoint(x: 150, y: 100), count: 1)))
+    }
+
+    func testANoteKeepsWhatWasAskedAhead() async throws {
+        model.delay = 600_000_000
+        model.answer = { _, number in number == 1 ? ["note a price", "done"] : number == 2 ? ["note a price", "open_app Mail", "done"] : ["done"] }
+        let ticket = try XCTUnwrap(brain.gate.listen()), began = nowMs()
+        brain.hear(soFar: "Look at the price", isOver: false, ticket: ticket)
+        await pause(100)
+        brain.hear(soFar: "Look at the price and open Mail", isOver: false, ticket: ticket)
+        let opened = await waitUntil(4) { self.desktop.opened == ["Mail"] }
+        XCTAssertTrue(opened)
+        XCTAssertLessThan(nowMs() - began, 1_150)
+    }
+
+    /// "Log this" used to go to the notes of the task, which are gone with it.
+    func testWhatTheUserAsksToLogIsWrittenDownForGood() async throws {
+        model.answer = { words, number in
+            number == 1 ? ["save_note The pointer should also move when typing", "done"] : number == 2 ? ["save_note Add window snapping\\nand volume", "done"] : ["done"]
+        }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Log this, the pointer should also move when typing", isOver: false, ticket: ticket)
+        let first = await waitUntil { (try? String(contentsOfFile: self.notes, encoding: .utf8))?.contains("when typing") == true }
+        XCTAssertTrue(first, "while the user goes on")
+        brain.hear(soFar: "Log this, the pointer should also move when typing. And add window snapping and volume", isOver: true, ticket: ticket)
+        let ended = await waitUntil { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(events.events.last?.kind, .finished)
+        XCTAssertEqual(events.events.last?.note, "Saved to your Cue notes")
+        let text = try String(contentsOfFile: notes, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "- **").count, 3, text)
+        XCTAssertTrue(text.contains("Add window snapping\n  and volume"))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: notes)[.posixPermissions] as? Int, 0o600)
+    }
+
+    // MARK: Answers, drawings and the shelf
+
+    /// The answer came while the key was still down, and was lost when it was let go of.
+    func testAnAnswerThatIsReadyBeforeTheKeyIsLetGoOfIsShown() async throws {
+        model.answer = { _, _ in ["mark highlight boils at 100 degrees", "draw arrow 100 60 20 10 Here", "answer 100 60 At 100 degrees"] }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "When does water boil", isOver: false, ticket: ticket)
+        let drawn = await waitUntil { self.desktop.marks.count == 2 }
+        XCTAssertTrue(drawn, "\(desktop.marks)")
+        await pause()
+        XCTAssertFalse(events.kinds().contains(.answered), "more may still come")
+        brain.hear(soFar: "When does water boil", isOver: true, ticket: ticket)
+        let answered = await waitUntil { self.events.kinds().contains(.answered) }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(events.events.last?.note, "At 100 degrees")
+        XCTAssertEqual(model.requests.count, 1, "it is not asked for again")
+        XCTAssertEqual(desktop.marks.first, Mark(style: .highlight, places: [CGRect(x: 40, y: 20, width: 118, height: 10)]), "on the very words")
+        XCTAssertEqual(desktop.marks.last?.text, "Here")
+        XCTAssertEqual(sink.actions, [], "nothing in the app is touched")
+    }
+
+    func testDrawingsGoWhenCueActsOrIsStopped() async throws {
+        model.answer = { _, number in number == 1 ? ["draw circle 100 60 20 10", "click 20 20", "done"] : ["done"] }
+        brain.hear(soFar: "Show and click", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        _ = await waitUntil { self.events.saidDone() }
+        XCTAssertEqual(desktop.marks, [])
+        XCTAssertGreaterThan(desktop.cleared, 0)
+    }
+
+    /// "Take a screenshot and send it": no file is made, and what the user had copied is theirs again.
+    func testAPictureGoesFromTheScreenIntoAChatWithoutAFile() async throws {
+        board.clearContents()
+        board.setString("mine", forType: .string)
+        frames.latest = realFrame()
+        let board = board, seen = Collected()
+        sink.onKey = { seen.add(board.pasteboardItems?.first?.types.contains(.png) == true && board.string(forType: .string) == nil) }
+        model.answer = { _, number in number == 1 ? ["keep_picture 10 10 50 40 shot", "put shot", "done"] : ["done"] }
+        brain.hear(soFar: "Send a screenshot", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let ended = await waitUntil { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(sink.actions, [.key(KeyChord("cmd+v")!)])
+        XCTAssertEqual(seen.all, [true], "the picture was on the clipboard at that moment")
+        XCTAssertEqual(brain.shelf.items.map(\.name), ["shot"], "still there for the next chat")
+        let back = await waitUntil { board.string(forType: .string) == "mine" }
+        XCTAssertTrue(back)
+        brain.shutdown()
+        XCTAssertEqual(brain.shelf.items.count, 0, "gone with the session")
+    }
+
+    func testASelectionIsKeptAndTheClipboardGivenBack() async throws {
+        board.clearContents()
+        board.setString("mine", forType: .string)
+        let board = board
+        sink.onKey = { board.clearContents(); board.setString("the quote", forType: .string) }
+        model.answer = { _, number in number == 1 ? ["keep_selection quote", "done"] : ["done"] }
+        brain.hear(soFar: "Remember this quote", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let ended = await waitUntil { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(sink.actions, [.key(KeyChord("cmd+c")!)])
+        XCTAssertEqual(brain.shelf.item("quote")?.about, "text, 9 characters")
+        XCTAssertEqual(board.string(forType: .string), "mine")
+        XCTAssertTrue(brain.shelf.block?.contains("- quote: text, 9 characters") == true)
+    }
+
+    func testSecretsAndUnknownThingsStayAway() async throws {
+        let shelf = Shelf(board: board), before = board.changeCount
+        shelf.borrow()
+        board.clearContents()
+        let item = NSPasteboardItem()
+        item.setString("hunter2", forType: .string)
+        item.setData(Data(), forType: Shelf.concealed)
+        board.writeObjects([item])
+        let copied = await shelf.keepCopied(since: before, as: "x")
+        XCTAssertEqual(copied, .secret)
+        XCTAssertTrue(shelf.items.isEmpty)
+        model.answer = { _, number in number == 1 ? ["put nothing", "click 20 20"] : ["done"] }
+        brain.hear(soFar: "Paste it", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        _ = await waitUntil { self.model.requests.count >= 2 }
+        XCTAssertEqual(sink.actions, [], "what follows would have needed it")
+    }
+
+    func testWhatTheUserCopiesMeanwhileIsNotOverwritten() async throws {
+        board.clearContents()
+        board.setString("old", forType: .string)
+        let shelf = Shelf(board: board)
+        XCTAssertTrue(shelf.keep(text: "long text", as: "a"))
+        shelf.load(try XCTUnwrap(shelf.item("A")))
+        XCTAssertEqual(board.string(forType: .string), "long text")
+        board.clearContents()
+        board.setString("newer", forType: .string)
+        shelf.restore()
+        XCTAssertEqual(board.string(forType: .string), "newer")
+        let file = try XCTUnwrap(shelf.file(of: XCTUnwrap(shelf.item("a"))))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "long text")
+        shelf.clear()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testDrawingCommandsAreRead() throws {
+        XCTAssertEqual(try Step(line: "draw arrow 400 300 80 30 Click here").command, .draw(.arrow, CGRect(x: 400, y: 300, width: 80, height: 30), text: "Click here"))
+        XCTAssertEqual(try Step(line: "mark underline \"the last line\"").command, .mark(.underline, words: "the last line"))
+        XCTAssertEqual(try Step(line: "keep_picture").command, .keepPicture(nil, name: ""))
+        XCTAssertEqual(try Step(line: "keep_picture 1 2 30 40 chart").command, .keepPicture(CGRect(x: 1, y: 2, width: 30, height: 40), name: "chart"))
+        XCTAssertEqual(try Step(line: "keep_text reply | Hi | there").command, .keepText("Hi | there", name: "reply"))
+        for line in ["draw bubble 1 2 3 4", "draw star 1 2 3 4", "draw circle 1 2 0 4", "mark arrow here", "mark highlight", "keep_text only"] {
+            XCTAssertThrowsError(try Step(line: line), line)
+        }
+    }
+
+    private func realFrame() -> LiveFrame {
+        let context = CGContext(data: nil, width: 200, height: 120, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 200, height: 120))
+        let jpeg = NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .jpeg, properties: [:])!, plain = makeFrame(id: 1)
+        return LiveFrame(id: 1, jpeg: jpeg, geometry: plain.geometry, capturedAt: 1, pixels: plain.pixels, width: 200, height: 120)
+    }
+    private final class Collected: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [Bool] = []
+        func add(_ value: Bool) { lock.withLock { list.append(value) } }
+        var all: [Bool] { lock.withLock { list } }
     }
 }

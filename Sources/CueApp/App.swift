@@ -26,7 +26,7 @@ enum CueMain {
     private let openRecordings: () -> Void
 
     private enum Item: CaseIterable {
-        case type, talk, stop, resume, history, record, recordings, settings, quit
+        case type, talk, stop, resume, history, notes, record, recordings, settings, quit
     }
 
     let history: TraceModel
@@ -106,6 +106,7 @@ enum CueMain {
         add(.resume, "Continue", "", #selector(resume))
         menu.addItem(.separator())
         add(.history, "Task History…", "", #selector(showHistory))
+        add(.notes, "Show Notes", "", #selector(showNotes))
         add(.record, "Record Sessions for Review", "", #selector(toggleRecording))
         add(.recordings, "Show Recordings in Finder", "", #selector(showRecordings))
         add(.settings, "Settings…", ",", #selector(settings))
@@ -118,6 +119,7 @@ enum CueMain {
         items[.talk]?.title = model.talking ? "Stop Talking" : model.talkPending ? "Cancel Talk" : "Talk"
         items[.stop]?.isEnabled = model.canStop
         items[.resume]?.isEnabled = model.canContinue
+        items[.notes]?.isEnabled = FileManager.default.fileExists(atPath: Notebook.defaultFile)
         items[.record]?.state = model.isRecording ? .on : .off
     }
 
@@ -131,6 +133,8 @@ enum CueMain {
     @objc private func stop() { model.stop() }
     @objc private func resume() { model.continueTask() }
     @objc private func toggleRecording() { model.toggleRecording() }
+    /// In Finder, as not everybody has an app for this kind of file.
+    @objc private func showNotes() { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: Notebook.defaultFile)]) }
     @objc private func showRecordings() { openRecordings() }
     @objc private func settings() { showConnect() }
 

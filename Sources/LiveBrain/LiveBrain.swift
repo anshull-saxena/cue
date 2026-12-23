@@ -153,6 +153,14 @@ public struct Sent: Sendable {
     private var scrolledFrom: LiveFrame?
     /// The last turn kept or rewrote a note.
     private var wroteNote = false
+    /// Written down for the user in this task.
+    private var savedNotes = 0
+    private let notebook: Notebook
+    /// Things on their way from one place to another, for as long as the session runs.
+    let shelf: Shelf
+    /// Where the words of the newest screen stand. Marking several of them reads it once.
+    private var readScreen: (id: Int, lines: [TextFinder.Line])?
+    var findLines: (LiveFrame) async -> [TextFinder.Line] = { await TextFinder.lines(in: $0) }
     private var earlierScreens = EarlierScreens()
     /// Turns in a row that did nothing but bring another app to the front.
     private var idleSwitches = 0
@@ -162,7 +170,8 @@ public struct Sent: Sendable {
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
                 gate: LiveGate = LiveGate(), log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
                 connect: (@Sendable () throws -> any ResponsesChannel)? = nil, transport: (any HTTPTransport)? = nil,
-                recorder: SessionRecorder? = nil, tokens: (any AccessTokenSource)? = nil) {
+                recorder: SessionRecorder? = nil, tokens: (any AccessTokenSource)? = nil, notebook: Notebook = Notebook(), shelf: Shelf? = nil) {
+        (self.notebook, self.shelf) = (notebook, shelf ?? Shelf())
         self.tokens = options.provider.usesPlan ? tokens : nil
         (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
             = (options, key, frames, desktop, gate, log, onEvent)
@@ -369,6 +378,51 @@ public struct Sent: Sendable {
         history.append(["role": "user", "content": "Results:\nThey said the words of your if_said, so it ran. #\(action) \(ready.step.name): \(outcome.forModel)"])
     }
 
+    /// Finding words on the screen is slow the first time only.
+    public static func getReadyToMark() { TextFinder.warmUp() }
+
+    /// What is only drawn or kept. None of it sends anything to an app.
+    private func show(_ command: LiveCommand, on frame: LiveFrame) async -> (Bool, String) {
+        // Whatever the model saw, it is drawn on what is there now.
+        let now = frames.latest ?? frame, geometry = now.geometry
+        func place(_ rect: CGRect) -> CGRect? {
+            guard let a = geometry.point(rect.minX, rect.minY), let b = geometry.point(min(rect.maxX, geometry.pixels.width - 1), min(rect.maxY, geometry.pixels.height - 1)) else { return nil }
+            return CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)
+        }
+        switch command {
+        case .clearMarks:
+            desktop.clearMarks()
+            return (true, "done")
+        case .draw(let style, let region, let text):
+            if executor.hasChangedMuch(since: frame) { return (false, "not drawn, the screen has changed; look at the new image") }
+            guard let place = place(region) else { return (false, "that is outside the image") }
+            desktop.draw(Mark(style: style, places: [place], text: text))
+            return (true, "drawn, it stays until the user goes on")
+        case .mark(let style, let words):
+            if readScreen?.id != now.id {
+                // Close enough to the last one read: a blinking caret makes a new picture.
+                if let old = readScreen, let seen = readFrame, now.changedCells(since: seen) == 0 { readScreen = (now.id, old.lines) } else {
+                    readScreen = (now.id, await findLines(now))
+                }
+                readFrame = now
+            }
+            let places = TextFinder.find(words, in: readScreen?.lines ?? []).compactMap(place)
+            guard !places.isEmpty else { return (false, "these words were not found on the screen; use them exactly as they stand there, or draw with a region") }
+            desktop.draw(Mark(style: style, places: places))
+            return (true, "marked, it stays until the user goes on")
+        case .keepPicture(let region, let name):
+            if LiveHardLines.isBlocked(bundleID: desktop.frontApp()?.bundleID) { return (false, "this app is off limits") }
+            guard let picture = now.picture(of: region), shelf.keep(picture: picture, as: name.isEmpty ? "screenshot" : name) else { return (false, "the picture could not be taken") }
+            return (true, "on your shelf as \(name.isEmpty ? "screenshot" : name)")
+        case .keepText(let text, let name): return shelf.keep(text: text, as: name) ? (true, "on your shelf") : (false, "too long")
+        case .shelfFile(let name):
+            guard let item = shelf.item(name), let file = shelf.file(of: item) else { return (false, "nothing on your shelf is called that") }
+            return (true, "a temporary file is at \(file.path)")
+        default: return (false, "not possible")
+        }
+    }
+    private var readFrame: LiveFrame?
+
     /// Nothing is left to do for what was said so far. Waits for more, or for the end of it.
     private func hearOn() async throws {
         // Should the end of a sentence get lost, the task does not wait for it forever.
@@ -539,6 +593,7 @@ public struct Sent: Sendable {
         }
         keep(reason.isPause || reason == .listeningLost ? reason.text : nil)
         stopRequested = true
+        desktop.clearMarks()
         replan("stop")
         running?.cancel()
         end(run, LabEvent(.stopped, run: run, reason: reason, note: reason.text))
@@ -547,6 +602,7 @@ public struct Sent: Sendable {
     public func shutdown() {
         gate.close()
         stopTask(.cancelled)
+        shelf.clear()
         wake.continuation.finish()
         loop?.cancel()
         readerTask?.cancel()
@@ -759,7 +815,7 @@ public struct Sent: Sendable {
     }
 
     private func task() async throws {
-        emptyReplies = 0
+        (emptyReplies, savedNotes) = (0, 0)
         executor.forgetClick()
         (acted, refusal, unseen, closeUp, verifying, scrolledFrom) = (false, nil, [], nil, false, nil)
         (earlierScreens, idleSwitches) = (EarlierScreens(), 0)
@@ -816,6 +872,17 @@ public struct Sent: Sendable {
                 continue
             }
             if result.ending != nil { try await hearOn() }
+            // An answer is there and the user only had to let go of the key: it is shown now, and not asked for again.
+            if let ending = result.ending, let now = talk, now.isOver, !now.toldOver, now.used == now.text, pending.isEmpty, !stopRequested {
+                switch ending {
+                case .answered, .asked:
+                    talk?.toldOver = true
+                    dropAhead()
+                default: break
+                }
+            } else if let ending = result.ending, hasMoreToHear, case .answered = ending {
+                history.append(["role": "user", "content": "That answer was not shown, as the user went on speaking. Answer again once, with what they say now."])
+            }
             if let hit = talk.flatMap({ Talking.confirmed(prepared, used: $0.used, now: $0.text) }), !stopRequested, pending.isEmpty {
                 await run(hit)
                 (lookAt, click) = (lastInputAt.map { $0 + options.settle }, nil)
@@ -917,7 +984,7 @@ public struct Sent: Sendable {
             end(run, LabEvent(.failed, run: run, reason: refusal, note: refusal!.text))
         case .done(let remark) where acted:
             interrupted = nil
-            end(run, LabEvent(.finished, run: run, note: remark ?? "Done"))
+            end(run, LabEvent(.finished, run: run, note: remark ?? (savedNotes > 0 ? "Saved to your Cue notes" : "Done")))
         case .done(let remark):
             // Saying "done" is the model's word only. Nothing ran for these words, and that is not a failure either.
             interrupted = nil
@@ -951,7 +1018,7 @@ public struct Sent: Sendable {
 
     /// The oldest request asked ahead, when the reply before it has done nothing and nothing else has happened.
     private func takeNext() -> Lane? {
-        guard !ahead.isEmpty, !isBeyondOpening, pending.isEmpty, !stopRequested, !mustHold, closeUp == nil, !wroteNote else {
+        guard !ahead.isEmpty, !isBeyondOpening, pending.isEmpty, !stopRequested, !mustHold, closeUp == nil else {
             dropAhead()
             return nil
         }
@@ -1009,7 +1076,8 @@ public struct Sent: Sendable {
             } catch { request.focus += " The part you asked for could not be shown." }
         }
         if !isAhead { closeUp = nil }
-        request.notes = ledger.notesBlock
+        request.notes = [ledger.notesBlock, shelf.block].compactMap { $0 }.joined(separator: "\n\n")
+        if request.notes?.isEmpty == true { request.notes = nil }
         request.earlier = profile.maxImages > 1 && !isAhead ? earlierScreens.see(frame, app: front?.bundleID) : []
         // Over HTTPS every picture goes out again with every request, and big ones have waited up to eight seconds for an answer.
         if profile.maxImages > 1, socket == nil || socketFailed { request.earlier = request.earlier.suffix(1) }
@@ -1138,7 +1206,7 @@ public struct Sent: Sendable {
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
         var lineCount = 0, doneLines = 0, skipped = 0, refused = false, wokeUp = false, heldUp = false, noted = false, invalid: String?
         var switched = false, worked = false
-        var repeated = lane.opened
+        var repeated = lane.opened, marks = 0
         /// The last line was a wait that ended early while an app was opening. Only a key goes on after it.
         var cutShort = false
         var lost: Error?
@@ -1153,7 +1221,7 @@ public struct Sent: Sendable {
                 continue
             }
             let commandLimit = min(options.maxCommandsPerTurn, profile.maxCommandsPerTurn)
-            if commands == commandLimit { results.append("only \(commands) commands run per turn"); break }
+            if commands - marks >= commandLimit { results.append("only \(commands) commands run per turn"); break }
             if cutShort {
                 guard (try? Step(line: line))?.command.usesKeyboard == true else {
                     wokeUp = true
@@ -1213,7 +1281,8 @@ public struct Sent: Sendable {
                 break
             }
             switch step.command {
-            case .ifSaid, .done: break
+            // A note changes nothing on the screen, and the next request carries it.
+            case .ifSaid, .done, .note: break
             case .openApp, .openURL:
                 if let same = repeated.firstIndex(where: { $0.opensSame(as: step.command) }) {
                     repeated.remove(at: same)
@@ -1250,13 +1319,32 @@ public struct Sent: Sendable {
                     break
                 }
                 continue
+            case .mark, .draw, .clearMarks, .keepPicture, .keepText, .shelfFile:
+                commands += 1
+                if case .keepPicture = step.command { emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing)) } else { marks += 1 }
+                let (isOk, message) = await show(step.command, on: frame)
+                if isOk { acted = true }
+                log?.write("shown", ["name": step.name, "confirmed": isOk])
+                recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": isOk ? "ok" : "refused"])
+                results.append("\(step.name): \(message)")
+                if case .shelfFile = step.command { break }
+                noted = step.name == "keep_text"
+                continue
+            case .saveNote(let text):
+                (commands, noted) = (commands + 1, true)
+                emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing))
+                let isSaved = notebook.save(text)
+                if isSaved { (acted, savedNotes) = (true, savedNotes + 1) }
+                log?.write("note_kept", ["name": step.name, "text_length": text.count, "confirmed": isSaved])
+                results.append(isSaved ? "save_note: saved for good, do not save it again" : "save_note: could not be written; tell the user")
+                continue
             case .note(let text), .rewriteNotes(let text):
                 commands += 1
                 noted = true
                 let kept: Bool
                 if case .note = step.command {
                     let result = ledger.note(text)
-                    kept = result != .full
+                    kept = result == .kept || result == .cut
                     if result == .cut { results.append("note: kept, but cut to \(Ledger.noteLimit) characters") }
                     if result == .full { results.append("note: not kept, notes are full; rewrite them shorter with notes_rewrite first") }
                 } else {
@@ -1334,10 +1422,41 @@ public struct Sent: Sendable {
             let action = step.name == "wait" ? nil : ledger.queue(step.name)
             lastGuardMs = nil
             let context = StepContext(run: run, turn: turn, frame: frame, windows: windows, front: front?.pid, focus: focus)
-            let task = Task { [executor] in await executor.perform(step, context) }
+            // A picture or a selection goes over the clipboard, with the checks of the shortcut it is. What the user had copied comes back.
+            var performed = step, copied = 0
+            switch step.command {
+            case .put(let name):
+                guard let item = shelf.item(name) else {
+                    if let action { ledger.settle(action, .refused) }
+                    results.append("put: nothing on your shelf is called that")
+                    (refused, commands) = (true, commands + 1)
+                    break
+                }
+                shelf.load(item)
+                performed = try Step(name: "key", command: .key(KeyNames.chord("cmd+v")))
+            case .keepSelection:
+                shelf.borrow()
+                copied = shelf.changeCount
+                performed = try Step(name: "key", command: .key(KeyNames.chord("cmd+c")))
+            default: break
+            }
+            if refused { break }
+            if step.command.sendsInput { desktop.clearMarks() }
+            let task = Task { [executor] in await executor.perform(performed, context) }
             running = task
-            let outcome = await task.value
+            var outcome = await task.value
             running = nil
+            if case .keepSelection(let name) = step.command {
+                if outcome.ran {
+                    switch await shelf.keepCopied(since: copied, as: name) {
+                    case .kept: break
+                    case .nothing: outcome = .refused(code: "nothing_selected", message: "nothing was selected, so nothing was copied", reason: .invalid, changed: nil)
+                    case .secret: outcome = .refused(code: "password", message: "that is a secret and is not kept", reason: .secureField, changed: nil)
+                    case .tooBig: outcome = .refused(code: "too_big", message: "that is too big to keep", reason: .invalid, changed: nil)
+                    }
+                }
+                shelf.restore()
+            } else if case .put = step.command { shelf.release(after: 1.5) }
             let state: ActionRecord.State
             switch outcome {
             case .executed: state = .sent

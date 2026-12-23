@@ -26,9 +26,11 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [InputAction] = []
     var failWith: Rejection?
+    var onKey: (() -> Void)?
     var actions: [InputAction] { lock.withLock { recorded } }
     func perform(_ action: InputAction) throws {
         if let failWith { throw failWith }
+        if case .key = action { onKey?() }
         lock.withLock { recorded.append(action) }
     }
 }
@@ -73,6 +75,13 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     func pointer() -> CGPoint? { pointerAt }
     func show(pointer: CGPoint) { shown.append(pointer) }
     func showArrival(clicked: Bool) { arrivals.append(clicked) }
+    var keysShown = 0, openedShown = 0
+    func showKeys(in field: ElementRef?) { keysShown += 1 }
+    func showOpened() { openedShown += 1 }
+    var openings: [String] = [], marks: [Mark] = [], cleared = 0
+    func showOpening(_ url: URL?, app: String?) { openings.append(url?.absoluteString ?? app ?? "") }
+    func draw(_ mark: Mark) { marks.append(mark) }
+    func clearMarks() { cleared += 1; marks = [] }
 
     func openURL(_ url: URL, commit: (() -> Void) throws -> Void) async throws {
         beforeOpening?()

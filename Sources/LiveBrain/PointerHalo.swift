@@ -27,7 +27,7 @@ struct Glide {
     let panel: NSPanel, ring = CAShapeLayer()
     private let glow = CALayer()
     private var fade: Task<Void, Never>?
-    private static let color = NSColor(srgbRed: 1, green: 0.42, blue: 0.2, alpha: 1)
+    static let color = NSColor(srgbRed: 1, green: 0.42, blue: 0.2, alpha: 1)
 
     init() {
         let size = Self.size, frame = CGRect(x: 0, y: 0, width: size, height: size)
@@ -76,10 +76,71 @@ struct Glide {
         }
         fade?.cancel()
         fade = Task { [panel] in
-            try? await Task.sleep(nanoseconds: 420_000_000)
+            try? await Task.sleep(nanoseconds: 900_000_000)
             for step in 1...12 {
                 guard !Task.isCancelled else { return }
                 panel.alphaValue = 1 - Double(step) / 12
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            panel.orderOut(nil)
+        }
+    }
+}
+
+/// A soft outline around the field that gets keys, or the window that has come to the front. Like the light at the pointer it
+/// takes no clicks and is in no picture.
+@MainActor final class FrameLight {
+    let panel: NSPanel
+    private let line = CALayer(), margin = 14.0
+    private var fade: Task<Void, Never>?
+
+    init() {
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.cursorWindow)))
+        (panel.isOpaque, panel.backgroundColor, panel.hasShadow, panel.ignoresMouseEvents) = (false, .clear, false, true)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        (panel.hidesOnDeactivate, panel.isReleasedWhenClosed, panel.animationBehavior) = (false, false, .none)
+        panel.setAccessibilityElement(false)
+        let view = NSView()
+        view.wantsLayer = true
+        panel.contentView = view
+        let color = PointerHalo.color.cgColor
+        (line.borderColor, line.borderWidth, line.cornerRadius) = (color, 2.5, 9)
+        (line.shadowColor, line.shadowOpacity, line.shadowRadius, line.shadowOffset) = (color, 0.9, 7, .zero)
+        view.layer?.addSublayer(line)
+    }
+
+    /// Grows out of the pointer into the place where a window is about to be.
+    func fly(from point: CGPoint, to rect: CGRect) {
+        show(rect, for: 1.0)
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let end = line.frame, start = CGRect(x: point.x - rect.minX + margin - 14, y: rect.maxY - point.y + margin - 14, width: 28, height: 28)
+        let move = CABasicAnimation(keyPath: "position"), grow = CABasicAnimation(keyPath: "bounds"), both = CAAnimationGroup()
+        move.fromValue = CGPoint(x: start.midX, y: start.midY)
+        move.toValue = CGPoint(x: end.midX, y: end.midY)
+        (grow.fromValue, grow.toValue) = (CGRect(origin: .zero, size: start.size), CGRect(origin: .zero, size: end.size))
+        (both.animations, both.duration, both.timingFunction) = ([move, grow], 0.3, CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1))
+        line.add(both, forKey: "fly")
+    }
+
+    /// `rect` in global display points with the origin at the top left of the main display.
+    func show(_ rect: CGRect, for seconds: Double = 0.65) {
+        guard let main = NSScreen.screens.first else { return }
+        fade?.cancel()
+        let outer = rect.insetBy(dx: -margin, dy: -margin)
+        panel.setFrame(NSRect(x: outer.minX, y: main.frame.maxY - outer.maxY, width: outer.width, height: outer.height), display: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        line.frame = CGRect(x: margin - 3, y: margin - 3, width: rect.width + 6, height: rect.height + 6)
+        CATransaction.commit()
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+        fade = Task { [panel] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+            for step in 1...14 {
+                guard !Task.isCancelled else { return }
+                panel.alphaValue = 1 - Double(step) / 14
                 try? await Task.sleep(nanoseconds: 16_000_000)
             }
             guard !Task.isCancelled else { return }

@@ -24,12 +24,14 @@ struct Ledger {
 
     var notesLength: Int { notes.reduce(0) { $0 + $1.count } }
 
-    enum NoteResult: Equatable { case kept, cut, full }
+    enum NoteResult: Equatable { case kept, cut, full, known }
 
     /// A note longer than `noteLimit` is cut; one that does not fit is refused, so nothing older is lost.
     mutating func note(_ text: String) -> NoteResult {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let kept = String(text.prefix(Self.noteLimit))
+        // A request asked ahead does not know that it is written down already.
+        if notes.contains(kept) { return .known }
         guard notesLength + kept.count <= Self.notesLimit else { return .full }
         notes.append(kept)
         return kept.count < text.count ? .cut : .kept

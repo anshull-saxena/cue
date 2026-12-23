@@ -40,4 +40,52 @@ import XCTest
         }
         try NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
     }
+
+    /// The real reader on a page made here. `CUE_MARKS=file.png` writes what the drawings look like on it.
+    func testWordsAreFoundAndMarkedOnTheirVeryLine() async throws {
+        let size = CGSize(width: 1280, height: 831), image = NSImage(size: size)
+        image.lockFocus()
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        func text(_ x: CGFloat, _ y: CGFloat, _ words: String, _ font: CGFloat = 19) {
+            (words as NSString).draw(at: NSPoint(x: x, y: size.height - y - font), withAttributes: [.font: NSFont(name: "Georgia", size: font)!, .foregroundColor: NSColor.black])
+        }
+        text(140, 90, "The Habit Loop", 34)
+        for (row, line) in ["Every habit begins with a cue, a signal that tells the brain to start.", "Then comes the routine, which is the behaviour itself, and at last",
+                            "the reward, which helps the brain decide if this loop is worth remembering.", "Over time the loop becomes more and more automatic."].enumerated() {
+            text(140, 170 + CGFloat(row) * 38, line)
+        }
+        NSColor.systemBlue.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 980, y: 831 - 620, width: 150, height: 44), xRadius: 8, yRadius: 8).fill()
+        ("Continue" as NSString).draw(at: NSPoint(x: 1018, y: 831 - 610), withAttributes: [.font: NSFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: NSColor.white])
+        image.unlockFocus()
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: image.tiffRepresentation!)), jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9])!
+        let frame = LiveFrame(id: 1, jpeg: jpeg, geometry: LiveGeometry(display: CGRect(origin: .zero, size: size), pixels: size), capturedAt: 1)
+        let lines = await TextFinder.lines(in: frame)
+        guard !lines.isEmpty else { throw XCTSkip("no text recognition on this machine") }
+
+        let one = TextFinder.find("begins with a cue", in: lines), two = TextFinder.find("at last the reward, which helps", in: lines)
+        XCTAssertEqual(one.count, 1)
+        XCTAssertEqual(one[0].midY, 181, accuracy: 9)
+        XCTAssertGreaterThan(one[0].minX, 220)
+        XCTAssertEqual(two.count, 2, "one place for each line")
+        XCTAssertEqual(TextFinder.find("something that is not there at all", in: lines), [])
+
+        guard let file = ProcessInfo.processInfo.environment["CUE_MARKS"] else { return }
+        let canvas = MarkCanvas(), main = try XCTUnwrap(NSScreen.screens.first).frame, scale = main.width / size.width
+        func onScreen(_ rect: CGRect) -> CGRect { rect.applying(CGAffineTransform(scaleX: scale, y: scale)) }
+        canvas.draw(Mark(style: .highlight, places: one.map(onScreen)), isShown: false)
+        canvas.draw(Mark(style: .underline, places: two.map(onScreen)), isShown: false)
+        canvas.draw(Mark(style: .circle, places: TextFinder.find("more automatic", in: lines).map(onScreen), text: "The key point: it stops needing thought"), isShown: false)
+        canvas.draw(Mark(style: .arrow, places: [onScreen(CGRect(x: 980, y: 576, width: 150, height: 44))], text: "Click this button"), isShown: false)
+        canvas.draw(Mark(style: .box, places: TextFinder.find("The Habit Loop", in: lines).map(onScreen)), isShown: false)
+        let layer = try XCTUnwrap(canvas.panel.contentView?.layer), context = try XCTUnwrap(CGContext(data: nil, width: Int(main.width), height: Int(main.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(rep.cgImage!, in: CGRect(x: 0, y: main.height - size.height * scale, width: main.width, height: size.height * scale))
+        layer.layoutIfNeeded()
+        context.translateBy(x: 0, y: main.height)
+        context.scaleBy(x: 1, y: -1)
+        layer.render(in: context)
+        try NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
+    }
 }

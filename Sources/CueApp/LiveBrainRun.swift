@@ -187,6 +187,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(capsule: capsule),
                               sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
                               connect: connect, recorder: recorder, tokens: tokens)
+        LiveBrain.getReadyToMark()
         // Sends nothing. It only shakes hands with the provider meanwhile.
         brain.openConnection()
         do { try await screen.start() } catch {

@@ -78,7 +78,7 @@ The Messages API has no WebSocket. Cue uses [message threads](https://platform.c
 
 ## Use a local model
 
-**Experimental.** Typed instructions only; voice is off with a local model even if an OpenAI key is saved. Tested with `mlx-vlm` 0.8.5 serving `mlx-community/Qwen3-VL-4B-Instruct-4bit` on a 24 GB Apple M5, where it passes a 10-target click test in 22 s but fails tasks that need planning several steps. Also tried with LM Studio serving `qwen/qwen4-35b-a3b` and `qwen/qwen3.8-27b`, which hit about 23 and 27 of 32 targets on real screenshots.
+**Experimental.** Type, or talk with **Local Whisper**; OpenAI transcription is not used with a local model even if an OpenAI key is saved. Tested with `mlx-vlm` 0.8.5 serving `mlx-community/Qwen3-VL-4B-Instruct-4bit` on a 24 GB Apple M5, where it passes a 10-target click test in 22 s but fails tasks that need planning several steps. Also tried with LM Studio serving `qwen/qwen4-35b-a3b` and `qwen/qwen3.8-27b`, which hit about 23 and 27 of 32 targets on real screenshots.
 
 Cue can talk to a local server on this Mac that speaks the OpenAI-compatible streaming Chat Completions API (`POST http://127.0.0.1:<port>/v1/chat/completions`), such as `mlx-vlm`, LM Studio, Ollama, or llama.cpp. Screenshots and instructions are sent directly to the local server you chose on this Mac; Cue never reads an OpenAI key or connects to OpenAI while **Local model** is selected. Because the local server is outside Cue, what that server logs or forwards is controlled by how you configure it.
 
@@ -92,7 +92,7 @@ python -m mlx_vlm.server --model <model> --host 127.0.0.1 --port 8080
 3. Enter the server **port** (default `8080`) and the exact **model** name your server expects. No API key is needed or sent.
 4. Choose **Check Model** (this sends up to six synthetic test images to your local server, each with a 300-second timeout, and finds whether the model clicks better in 0–1000 coordinates or in image pixels), then choose **Start Now**.
 
-With **Local model**, tasks are typing-only, send only the current screenshot, run one command per turn (`click`, `key`, `type`, `wait`, `done`, `finish`, `ask_user`, `cancel_current_task`), skip warm-up requests, and stop after 40 turns.
+With **Local model**, tasks can be typed or spoken with Local Whisper, send only the current screenshot, run one command per turn (`click`, `key`, `type`, `wait`, `done`, `finish`, `ask_user`, `cancel_current_task`), skip warm-up requests, and stop after 40 turns.
 
 Replies are capped at 1000 tokens, and servers count a model's thinking toward that. Cue asks for little thinking (`reasoning_effort: "low"`), and leaves the field out if the server refuses it. A reply that is cut off is asked for once more without thinking. If **Check Model** says the reply was cut off, the server or model ignores that request: limit thinking in the server, or load a model that thinks less. **Check Model** only tests clicks on a plain picture, so a model that passes can still miss small targets on a real screen.
 

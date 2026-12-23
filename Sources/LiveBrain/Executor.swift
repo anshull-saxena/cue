@@ -219,6 +219,13 @@ public final class LiveGate: @unchecked Sendable {
     /// Lets the user see it move, and click.
     func show(pointer: CGPoint)
     func showArrival(clicked: Bool)
+    /// Lets the user see where keys go, and what has come to the front.
+    func showKeys(in field: ElementRef?)
+    func showOpened()
+    /// Before an app or a page comes to the front, so the eye can follow.
+    func showOpening(_ url: URL?, app: String?)
+    func draw(_ mark: Mark)
+    func clearMarks()
 }
 
 public extension LiveDesktop {
@@ -231,6 +238,11 @@ public extension LiveDesktop {
     func pointer() -> CGPoint? { nil }
     func show(pointer: CGPoint) {}
     func showArrival(clicked: Bool) {}
+    func showKeys(in field: ElementRef?) {}
+    func showOpened() {}
+    func showOpening(_ url: URL?, app: String?) {}
+    func draw(_ mark: Mark) {}
+    func clearMarks() {}
 }
 
 /// Cue's status capsule. Pictures leave it out, so the model plans clicks on whatever lies below it; when
@@ -295,14 +307,14 @@ extension LiveCommand {
     }
     var sendsInput: Bool {
         switch self {
-        case .click, .drag, .scroll, .type, .key, .openApp, .openURL, .move, .hold, .release: return true
+        case .click, .drag, .scroll, .type, .key, .openApp, .openURL, .move, .hold, .release, .put, .keepSelection: return true
         default: return false
         }
     }
     var isScroll: Bool { if case .scroll = self { return true } else { return false } }
     var usesKeyboard: Bool {
         switch self {
-        case .type, .key: return true
+        case .type, .key, .put, .keepSelection: return true
         default: return false
         }
     }
@@ -410,11 +422,23 @@ struct StepContext {
         if step.command.sendsInput, frames.latest == nil { throw Rejection.streamStalled }
         if step.command.usesKeyboard { try checkKeyboard(context, has: target.element) }
         // Checked before, so nothing refused moves the pointer. What is under it is checked again when it has arrived.
-        if let goal = points.first, !holding { try await glide(to: goal, run: context.run) }
+        if let goal = points.first, !holding {
+            do { try await glide(to: goal, run: context.run) } catch {
+                // Called off on the way. The light must not stay behind.
+                desktop.showArrival(clicked: false)
+                throw error
+            }
+        }
         // Something may have opened over the target since the last accessibility query: a menu, alert or popover.
         if !points.isEmpty, !holding {
             let now = desktop.windows()
-            for (point, before) in zip(points, fronts) where WindowList.hit(at: point, in: now) != before {
+            for (index, (point, before)) in zip(points, fronts).enumerated() where WindowList.hit(at: point, in: now) != before {
+                // The pointer itself often brings up a tooltip or a preview. The click still goes where it was meant to when
+                // it is of the same app and Accessibility finds the very same thing there as before.
+                if inspected.targets.indices.contains(index), let meant = inspected.targets[index].element,
+                   let top = WindowList.hit(at: point, in: now).top, top.pid == before.top?.pid, top.pid == meant.pid,
+                   desktop.target(at: point).element == meant { continue }
+                desktop.showArrival(clicked: false)
                 throw Refusal(code: "window_changed", message: "something new is in front of the target; look at the new image",
                               reason: .windowChanged)
             }
@@ -761,17 +785,21 @@ struct StepContext {
             if LiveHardLines.isBlocked(bundleID: name) {
                 throw Refusal(code: "blocked_app", message: "this app is off limits", reason: .blockedApp)
             }
+            desktop.showOpening(nil, app: name)
             try await desktop.openApp(name) {
                 try gate.start(run: run, sink: sink, $0)
                 notePost()
             }
             guard gate.isCurrent(run) else { throw Rejection.superseded }
+            desktop.showOpened()
         case .openURL(let url):
+            desktop.showOpening(url, app: nil)
             try await desktop.openURL(url) {
                 try gate.start(run: run, sink: sink, $0)
                 notePost()
             }
             guard gate.isCurrent(run) else { throw Rejection.superseded }
+            desktop.showOpened()
         case .click(_, _, let kind):
             switch kind {
             case .left: try post(.click(points[0], count: 1), run: run)
@@ -804,21 +832,32 @@ struct StepContext {
         case .scroll(_, _, let direction, let amount):
             try await scroll(points[0], lines: direction == .down ? amount : -amount, run: run)
             desktop.showArrival(clicked: false)
-        case .key(let chord): try post(.key(chord), run: run)
-        case .type(let text): try await type(text, target: target, run: run)
-        case .listApps, .inspect, .askUser, .note, .rewriteNotes, .answer, .done, .finish, .cancelCurrentTask, .ifSaid: break // the brain's own
+        case .key(let chord):
+            desktop.showKeys(in: target.element)
+            try post(.key(chord), run: run)
+        case .type(let text):
+            desktop.showKeys(in: target.element)
+            // Again at the end, so that it stays for as long as a long text takes.
+            defer { desktop.showKeys(in: target.element) }
+            try await type(text, target: target, run: run)
+        case .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .done, .finish, .cancelCurrentTask, .ifSaid,
+             .mark, .draw, .clearMarks, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: break // the brain's own
         }
     }
 
     private var heldAt = CGPoint.zero
 
-    /// The user sees where Cue goes instead of things happening out of nowhere. Follows the clock, so a slow moment makes it
-    /// jump ahead and never take longer.
+    /// The user sees where Cue goes instead of things happening out of nowhere.
     private func glide(to goal: CGPoint, run: Int) async throws {
         guard let start = desktop.pointer() else { return }
         let glide = Glide(from: start, to: goal), began = nowMs()
+        var time = 0.0, last = began
         while true {
-            let time = (nowMs() - began) / 1000, point = glide.point(at: time)
+            // A slow moment may not swallow the way: it goes on from where it was, unless that would take too long.
+            let now = nowMs()
+            time = now - began > 350 ? glide.seconds : time + min((now - last) / 1000, 0.02)
+            last = now
+            let point = glide.point(at: time)
             // Not counted as something sent: only getting there has done nothing yet.
             try gate.post(.move(point), run: run, sink: sink)
             desktop.show(pointer: point)
@@ -967,6 +1006,42 @@ struct StepContext {
     public func show(pointer: CGPoint) { halo.move(to: pointer) }
     public func showArrival(clicked: Bool) { halo.arrive(clicked: clicked) }
 
+    private lazy var frameLight = FrameLight()
+    public func showKeys(in field: ElementRef?) {
+        let screen = display()
+        // Some apps name the whole page as the field, or a place outside the screen. The window says as much then.
+        if let field, let frame = LiveAccessibility.frame(of: field), frame.width > 8, frame.height > 8, screen.contains(frame),
+           frame.width * frame.height < screen.width * screen.height / 2 { return frameLight.show(frame) }
+        showOpened()
+    }
+    private lazy var canvas = MarkCanvas()
+    public func draw(_ mark: Mark) { canvas.draw(mark) }
+    public func clearMarks() { canvas.clear() }
+
+    /// From the pointer to the window that is about to come up, while it is being opened. It costs no time.
+    public func showOpening(_ url: URL?, app: String?) {
+        let target = url.flatMap(Self.browser(for:)) ?? app.flatMap(Self.findApp)
+        let running = target.flatMap { target in NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == target.standardizedFileURL } }
+        guard let pointer = pointer(), frontApp()?.pid != running?.processIdentifier || running == nil else { return }
+        let screen = display()
+        // A window that is not there yet will most likely come up in the middle.
+        let window = running.flatMap { app in windows().first { $0.pid == app.processIdentifier && $0.layer == 0 && $0.bounds.width > 200 }?.bounds }
+            ?? screen.insetBy(dx: screen.width * 0.2, dy: screen.height * 0.18)
+        frameLight.fly(from: pointer, to: window)
+    }
+
+    /// The browser the user is in, also when it is not the default one.
+    private static func browser(for page: URL) -> URL? {
+        let browsers = NSWorkspace.shared.urlsForApplications(toOpen: page).map(\.standardizedFileURL)
+        let front = NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL
+        return front.flatMap { browsers.contains($0) ? $0 : nil } ?? NSWorkspace.shared.urlForApplication(toOpen: page)
+    }
+
+    public func showOpened() {
+        guard let front = frontApp()?.pid, let window = windows().first(where: { $0.pid == front && $0.layer == 0 }) else { return }
+        frameLight.show(window.bounds)
+    }
+
     public func target(at point: CGPoint) -> LiveTarget { LiveAccessibility.target(at: point) }
     public func focus() -> LiveTarget { LiveAccessibility.focus() }
     public func focusedElement() -> ElementRef? { LiveAccessibility.focusedElement() }
@@ -1006,10 +1081,7 @@ struct StepContext {
     }
 
     public func openURL(_ page: URL, commit: (() -> Void) throws -> Void) async throws {
-        // The browser the user is in, also when it is not the default one.
-        let browsers = NSWorkspace.shared.urlsForApplications(toOpen: page).map(\.standardizedFileURL)
-        let front = NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL
-        guard let browser = front.flatMap({ browsers.contains($0) ? $0 : nil }) ?? NSWorkspace.shared.urlForApplication(toOpen: page) else {
+        guard let browser = Self.browser(for: page) else {
             throw Refusal(code: "open_failed", message: "this Mac has no web browser", reason: .inputFailed)
         }
         if LiveHardLines.isBlocked(bundleID: Bundle(url: browser)?.bundleIdentifier) {

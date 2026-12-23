@@ -19,6 +19,9 @@
 - **Works while you talk.** With Local Whisper each thing is done as you say it, and likely next steps are ready before you ask.
 - **Works in any app.** It uses the screen, the mouse and the keyboard, so your apps need no plug-ins.
 - **Reads and answers.** Ask it to summarize a page. It scrolls, takes notes and shows the answer on screen.
+- **Draws on your screen.** Ask what matters on a page or where a button is: it highlights the very words, circles them or draws an arrow. Nothing in the app changes, and the marks go when you scroll or click.
+- **Carries things.** “Take a screenshot and send it to Sam”: pictures, selected text and files wait on a shelf in memory and are pasted where you want them, without a file in between. Your own clipboard comes back afterwards.
+- **Takes notes.** “Log this” writes what you say to a file on your Mac.
 - **Changes course.** Speak or type a correction while it works. **Esc** stops it at once.
 
 ## Choose who does the thinking

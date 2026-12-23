@@ -24,6 +24,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The island follows the screen: from the edge with a wide notch, a small pill around the camera on newer screens. It opens and closes at the full frame rate, and Settings unfolds from it.
 - With Local Whisper the words are usually ready when the talk key is let go of.
 - New words no longer wait for the answer to the ones before: up to two requests go ahead of it.
+- Cue draws on the screen: it highlights, underlines or circles the exact words, and points at things with an arrow and a few words.
+- A shelf for screenshots, selections and text on their way into another app. Nothing is saved to a folder, and the clipboard is given back.
+- An answer that is ready before the talk key is let go of is shown. It used to be lost.
+- “Log this” writes what you say to your notes, a file on your Mac: **Show Notes** in the menu.
+- Typing, keys and opening something are shown too, with a soft outline. It runs from the pointer to a window that comes up.
 - The pointer glides to what it clicks with a light around it, a click shows a ring, and scrolling is smooth.
 - On a ChatGPT plan tasks start without first trying a connection that OpenAI refuses, and send fewer old screenshots.
 - The look at the result after a task no longer sends the earlier pictures again.

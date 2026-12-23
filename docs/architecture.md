@@ -49,6 +49,11 @@ flowchart TD
 - `PointerHalo` is a click-through window at the level of the pointer. It is in no picture and in none of the window checks.
 - A scroll is sent as up to 16 small ones that add up to the same lines.
 
+### Marks and the shelf
+
+- `mark` finds words with `TextFinder` (Vision, on this Mac) and `draw` takes a region. `MarkCanvas` shows both in a click-through window that is in no picture. They go when Cue or the user clicks or scrolls, the app changes, the task is stopped, or after two minutes. The first exact reading in a process takes up to half a minute, so it is prepared at the start of a session and a quick reader does the work until then.
+- `Shelf` holds up to 12 things in memory until the session ends. `put` and `keep_selection` run as cmd+v and cmd+c with every check of a shortcut. The clipboard is given back after 1.5 seconds, unless the user has copied something meanwhile. What a password manager marks as concealed is not kept. `shelf_file` writes a temporary file, only for windows that take nothing else, and it is deleted with the shelf.
+
 ### Speech while the work goes on
 
 With Local Whisper nothing waits for the end of a sentence.
