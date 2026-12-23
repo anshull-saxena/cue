@@ -393,7 +393,28 @@ public struct Sent: Sendable {
         switch command {
         case .clearMarks:
             desktop.clearMarks()
+            drawn = []
             return (true, "done")
+        case .sketch(let sketch):
+            if !desktop.hasSketches { drawn = [] }
+            let scale = geometry.display.width / geometry.pixels.width
+            desktop.draw(sketch.mapped(scale: scale) { CGPoint(x: geometry.display.minX + $0.x * scale, y: geometry.display.minY + $0.y * geometry.display.height / geometry.pixels.height) })
+            return (true, "drawn, it stays")
+        case .readText(let region):
+            if LiveHardLines.isBlocked(bundleID: desktop.frontApp()?.bundleID) { return (false, "this app is off limits") }
+            let lines = await findLines(now).filter { line in region.map { $0.contains(CGPoint(x: line.box.midX, y: line.box.midY)) } ?? true }
+            let blocks = TextFinder.blocks(lines)
+            pieces = (now, TextFinder.colors(of: blocks, in: now))
+            guard !blocks.isEmpty else { return (false, "no words were found there") }
+            return (true, "these are the pieces, for over:\n" + String(blocks.enumerated().map { "\($0 + 1): \($1.text)" }.joined(separator: "\n").prefix(9000)))
+        case .over(let number, let text):
+            guard let pieces else { return (false, "use read_text first") }
+            if executor.hasChangedMuch(since: pieces.frame) { return (false, "not shown, the screen has changed; use read_text again") }
+            guard pieces.blocks.indices.contains(number - 1) else { return (false, "there is no piece \(number)") }
+            let (block, paper, ink) = pieces.blocks[number - 1]
+            guard let place = place(block.box) else { return (false, "that is outside the image") }
+            desktop.cover(Patch(place: place, text: text, line: block.line * geometry.display.height / geometry.pixels.height, paper: paper, ink: ink))
+            return (true, "shown over it")
         case .draw(let style, let region, let text):
             if executor.hasChangedMuch(since: frame) { return (false, "not drawn, the screen has changed; look at the new image") }
             guard let place = place(region) else { return (false, "that is outside the image") }
@@ -426,6 +447,16 @@ public struct Sent: Sendable {
         }
     }
     private var readFrame: LiveFrame?
+    /// The pieces of text the model was given numbers for, with the colors around them.
+    private var pieces: (frame: LiveFrame, blocks: [(block: TextFinder.Block, paper: Ink, ink: Ink)])?
+    /// What it has drawn freely, in its own words: it does not see its drawings in the picture.
+    private var drawn: [String] = []
+    private var drawnBlock: String? {
+        guard !drawn.isEmpty, desktop.hasSketches else { return nil }
+        var kept: [String] = [], length = 0
+        for line in drawn.reversed() where length + line.count < 6000 { kept.insert(line, at: 0); length += line.count }
+        return "You have drawn this on the screen and it is still there. It is not in the image, but the user sees it:\n" + kept.joined(separator: "\n")
+    }
     private var markedFor: String?
 
     /// Nothing is left to do for what was said so far. Waits for more, or for the end of it.
@@ -512,8 +543,8 @@ public struct Sent: Sendable {
         ledger = interrupted?.ledger ?? Ledger()
         taskCount += 1
         taskEnded = false
-        // The answer they belong to goes now as well.
-        desktop.clearMarks()
+        // The answer they belong to goes now as well. A drawing or a game goes on.
+        desktop.clearHints()
         taskLog = log?.task(taskCount)
         let start = pending.first.map { $0.sent?.at ?? $0.at } ?? nowMs()
         var fields: [String: Any] = ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": false]
@@ -1083,7 +1114,7 @@ public struct Sent: Sendable {
             } catch { request.focus += " The part you asked for could not be shown." }
         }
         if !isAhead { closeUp = nil }
-        request.notes = [ledger.notesBlock, shelf.block].compactMap { $0 }.joined(separator: "\n\n")
+        request.notes = [ledger.notesBlock, shelf.block, drawnBlock].compactMap { $0 }.joined(separator: "\n\n")
         if request.notes?.isEmpty == true { request.notes = nil }
         request.earlier = profile.maxImages > 1 && !isAhead ? earlierScreens.see(frame, app: front?.bundleID) : []
         // Over HTTPS every picture goes out again with every request, and big ones have waited up to eight seconds for an answer.
@@ -1326,23 +1357,25 @@ public struct Sent: Sendable {
                     break
                 }
                 continue
-            case .mark, .draw, .clearMarks, .keepPicture, .keepText, .shelfFile, .volume:
+            case .mark, .draw, .sketch, .readText, .over, .clearMarks, .keepPicture, .keepText, .shelfFile, .volume:
                 commands += 1
                 if step.verb == "keep_picture" || step.verb == "volume" { emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing)) } else { marks += 1 }
                 // Marks that were made for other words only stand in the way of the new ones.
                 switch step.command {
-                case .mark, .draw:
+                case .mark, .draw, .over:
                     let words = "\(taskCount) \(talk?.used ?? "")"
-                    if markedFor != words { desktop.clearMarks() }
+                    if markedFor != words { desktop.clearHints() }
                     markedFor = words
                 default: break
                 }
                 let (isOk, message) = await show(step.command, on: frame)
                 if isOk { acted = true }
+                if isOk, case .sketch = step.command { drawn.append(line.trimmingCharacters(in: .whitespaces)) }
                 log?.write("shown", ["name": step.name, "confirmed": isOk])
                 recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded, "result": isOk ? "ok" : "refused"])
                 results.append("\(step.name): \(message)")
                 if case .shelfFile = step.command { break }
+                if case .readText = step.command { break }
                 noted = step.name == "keep_text"
                 continue
             case .saveNote(let text):

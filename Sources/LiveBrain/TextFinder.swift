@@ -70,4 +70,70 @@ enum TextFinder {
         let hit = all[best.at..<(best.at + wanted.count)]
         return Dictionary(grouping: hit, by: \.line).sorted { $0.key < $1.key }.map { _, words in words.dropFirst().reduce(words[0].box) { $0.union($1.box) } }
     }
+
+    // MARK: Pieces
+
+    /// Lines that read on from one to the next: a paragraph, a heading, a button.
+    struct Block: Equatable, Sendable {
+        var text: String, box: CGRect
+        /// How high one line is.
+        var line: CGFloat
+        fileprivate var last: CGRect
+    }
+    static let mostBlocks = 80
+
+    static func blocks(_ lines: [Line]) -> [Block] {
+        var blocks: [Block] = []
+        for line in lines.sorted(by: { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }) where line.text.contains(where: \.isLetter) && line.box.height > 0 {
+            let high = line.box.height
+            // The same letters, right below, and beginning at the same edge.
+            if let index = blocks.lastIndex(where: { block in
+                let gap = line.box.minY - block.last.maxY
+                return gap > -high * 0.4 && gap < high * 0.75 && abs(block.last.height - high) < high * 0.3 && abs(block.box.minX - line.box.minX) < high * 1.2
+            }) {
+                blocks[index].text += " " + line.text
+                blocks[index].box = blocks[index].box.union(line.box)
+                blocks[index].line = max(blocks[index].line, high)
+                blocks[index].last = line.box
+            } else { blocks.append(Block(text: line.text, box: line.box, line: high, last: line.box)) }
+        }
+        return Array(blocks.prefix(mostBlocks))
+    }
+
+    /// The color a piece stands on, and that of its letters.
+    static func colors(of blocks: [Block], in frame: LiveFrame) -> [(block: Block, paper: Ink, ink: Ink)] {
+        let image = frame.picture(), scale = image.map { CGFloat($0.width) / frame.geometry.pixels.width } ?? 1
+        return blocks.map { block in
+            let box = block.box.insetBy(dx: -2, dy: -2)
+            let cut = image?.cropping(to: CGRect(x: box.minX * scale, y: box.minY * scale, width: box.width * scale, height: box.height * scale).integral)
+            let (paper, ink) = cut.flatMap(colors) ?? (Ink(red: 1, green: 1, blue: 1), Ink("black")!)
+            return (block, paper, ink)
+        }
+    }
+
+    /// What is there most is the paper. What differs from it most, and is not a speck, is the ink.
+    static func colors(of image: CGImage) -> (paper: Ink, ink: Ink)? {
+        let width = min(160, image.width), height = min(80, image.height)
+        guard width > 0, height > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var buckets: [Int: (count: Int, red: Int, green: Int, blue: Int)] = [:]
+        for index in 0..<(width * height) {
+            let (r, g, b) = (Int(data[index * 4]), Int(data[index * 4 + 1]), Int(data[index * 4 + 2])), key = (r >> 4) * 256 + (g >> 4) * 16 + (b >> 4)
+            let old = buckets[key] ?? (0, 0, 0, 0)
+            buckets[key] = (old.count + 1, old.red + r, old.green + g, old.blue + b)
+        }
+        func ink(_ sum: (count: Int, red: Int, green: Int, blue: Int)) -> Ink {
+            Ink(red: Double(sum.red) / Double(sum.count) / 255, green: Double(sum.green) / Double(sum.count) / 255, blue: Double(sum.blue) / Double(sum.count) / 255)
+        }
+        guard let most = buckets.values.max(by: { $0.count < $1.count }) else { return nil }
+        let paper = ink(most)
+        func apart(_ a: Ink) -> Double { abs(a.red - paper.red) + abs(a.green - paper.green) + abs(a.blue - paper.blue) }
+        let letters = buckets.values.filter { $0.count * 250 >= width * height }.map(ink).max { apart($0) < apart($1) }
+        // Too close to read: plain black or white then.
+        guard let letters, apart(letters) > 0.7 else { return (paper, Ink(paper.light > 0.5 ? "black" : "white")!) }
+        return (paper, letters)
+    }
 }

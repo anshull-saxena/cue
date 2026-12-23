@@ -47,6 +47,7 @@ import XCTest
             "click", "drag", "scroll", "type", "key", "open_app", "wait", "move", "hold", "release",
             "list_apps", "inspect", "note", "notes_rewrite", "answer", "ask_user", "done", "finish",
             "cancel_current_task", "open_url", "if_said", "save_note", "mark", "draw", "clear_marks", "volume",
+            "pen", "stamp", "write", "read_text", "over",
             "keep_picture", "keep_selection", "keep_text", "put", "shelf_file",
         ]
         XCTAssertEqual(options.profile.allowedCommands, expectedCommands)
@@ -63,7 +64,7 @@ import XCTest
         XCTAssertEqual(reasoning, ["effort": "low"])
 
         let instructions = try XCTUnwrap(body["instructions"] as? String)
-        XCTAssertTrue(instructions.hasPrefix("You operate a Mac for the user, quickly and quietly."))
+        XCTAssertTrue(instructions.contains("You operate a Mac for the user, quickly and quietly."))
         XCTAssertTrue(instructions.contains("Coordinates are pixels of that image, origin at the top left. Aim at the center of the target."))
         XCTAssertFalse(instructions.contains("0 to 1000"))
         XCTAssertTrue(instructions.contains("At most 6 lines"))

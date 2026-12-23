@@ -203,6 +203,14 @@ extension LiveCommand {
         case .draw(let style, let rect, let text): return ["style": style.rawValue, "x": rect.minX, "y": rect.minY, "w": rect.width, "h": rect.height, "text": text]
         case .keepPicture(_, let name), .keepSelection(let name), .keepText(_, let name), .put(let name), .shelfFile(let name): return ["name": name]
         case .clearMarks: return [:]
+        case .sketch(let sketch):
+            switch sketch.content {
+            case .path(let moves, _, _): return ["kind": "path", "moves": moves.count]
+            case .stamp(let what, let spots): return ["kind": what, "count": spots.count]
+            case .words(let text, _, _): return ["kind": "words", "text": text]
+            }
+        case .readText(let region): return region.map { ["x": $0.minX, "y": $0.minY, "w": $0.width, "h": $0.height] } ?? [:]
+        case .over(let piece, let text): return ["piece": piece, "text": text]
         case .volume(let change): return ["change": change.description]
         case .answer(let text, let at): return at.map { ["text": text, "x": $0.x, "y": $0.y] } ?? ["text": text]
         case .finish(let status, let remark): return ["status": status.rawValue, "remark": remark]

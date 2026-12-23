@@ -16,6 +16,8 @@ public struct Mark: Equatable, Sendable {
     /// What an answer should not cover, in global display points with the origin at the top left of the main display.
     public static var taken: [CGRect] { canvas.taken }
     public static func clear() { canvas.clear() }
+    /// What belongs to an answer. What was drawn freely stays.
+    public static func clearHints() { canvas.clear(onlyHints: true) }
 }
 
 /// Draws the marks. Takes no clicks, is in no picture the model gets, and changes nothing in the app below.
@@ -23,13 +25,17 @@ public struct Mark: Equatable, Sendable {
     private final class Flipped: NSView { override var isFlipped: Bool { true } }
     let panel: NSPanel
     private let view = Flipped()
-    private(set) var count = 0
+    private(set) var count = 0, sketches = 0
+    /// Free drawings and marks go at different times.
+    private let hints = CALayer(), free = CALayer()
+    /// When the pen is done with what it draws now: strokes come one after the other.
+    private var penIsFree = 0.0
     private var labels: [CGRect] = [], marked: [CGRect] = []
     var taken: [CGRect] { labels + marked }
     private var watches: [Any] = [], appWatch: NSObjectProtocol?, expiry: Task<Void, Never>?
     private let color = PointerHalo.color
     /// The user may read for a while, but nothing stays forever.
-    static let longest = 120.0
+    static let longest = 120.0, longestSketch = 900.0
 
     init() {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -40,6 +46,8 @@ public struct Mark: Equatable, Sendable {
         panel.setAccessibilityElement(false)
         view.wantsLayer = true
         panel.contentView = view
+        view.layer?.addSublayer(free)
+        view.layer?.addSublayer(hints)
     }
 
     func draw(_ mark: Mark, isShown: Bool = true) {
@@ -51,10 +59,118 @@ public struct Mark: Equatable, Sendable {
         for place in mark.places { add(mark.style, place, after: order) }
         if !mark.text.isEmpty, let last = mark.places.last { label(mark.text, at: last, style: mark.style, after: order) }
         count += 1
-        guard isShown else { return }
+        if isShown { show() }
+    }
+
+    private func show() {
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         watch()
+    }
+
+    // MARK: Free drawing
+
+    func draw(_ sketch: Sketch, isShown: Bool = true) {
+        guard let main = NSScreen.screens.first else { return }
+        if panel.frame != main.frame { panel.setFrame(main.frame, display: false) }
+        let now = CACurrentMediaTime(), color = sketch.color.cgColor
+        var wait = max(0, penIsFree - now)
+        // A long drawing gets a quicker pen, so that nobody waits for it.
+        let hurry = wait > 1.6 ? 0.25 : 1.0
+        func pen(_ path: CGPath, width: CGFloat, filled: Bool, seconds: Double, in parent: CALayer? = nil) {
+            let layer = CAShapeLayer()
+            (layer.path, layer.strokeColor, layer.lineWidth, layer.lineCap, layer.lineJoin) = (path, color, width, .round, .round)
+            layer.fillColor = filled ? color : nil
+            (layer.shadowColor, layer.shadowOpacity, layer.shadowRadius, layer.shadowOffset) = (NSColor.black.cgColor, 0.3, 2.5, CGSize(width: 0, height: 1))
+            animate(layer, "strokeEnd", from: 0, after: wait, takes: seconds)
+            if filled { animate(layer, "fillColor", from: NSColor.clear.cgColor, after: wait + seconds * 0.7, takes: 0.25) }
+            (parent ?? free).addSublayer(layer)
+        }
+        switch sketch.content {
+        case .path(let moves, let width, let filled):
+            let path = Sketch.path(moves), box = path.boundingBoxOfPath, seconds = min(0.8, max(0.15, (box.width + box.height) / 1500)) * hurry
+            pen(path, width: width, filled: filled, seconds: seconds)
+            wait += seconds * 0.8
+        case .stamp(let what, let spots):
+            for spot in spots {
+                let layer: CALayer, box = CGRect(x: spot.center.x - spot.size / 2, y: spot.center.y - spot.size / 2, width: spot.size, height: spot.size)
+                if Sketch.shapes.contains(what) {
+                    let (path, isFilled) = Sketch.shape(what, size: spot.size)
+                    var toBox = CGAffineTransform(translationX: spot.size / 2, y: spot.size / 2)
+                    let centered = path.copy(using: &toBox) ?? path
+                    layer = CALayer()
+                    layer.frame = box
+                    if isFilled {
+                        let shape = CAShapeLayer()
+                        (shape.path, shape.fillColor, shape.shadowColor, shape.shadowOpacity, shape.shadowRadius, shape.shadowOffset) = (centered, color, NSColor.black.cgColor, 0.3, 3, CGSize(width: 0, height: 1))
+                        layer.addSublayer(shape)
+                        pop(layer, after: wait)
+                    } else { pen(centered, width: max(4, spot.size * 0.1), filled: false, seconds: 0.3 * hurry, in: layer) }
+                } else {
+                    let text = CATextLayer()
+                    (text.string, text.contentsScale) = (NSAttributedString(string: what, attributes: [.font: NSFont.systemFont(ofSize: spot.size * 0.82)]), scale)
+                    (text.frame, text.alignmentMode) = (box.insetBy(dx: -spot.size * 0.15, dy: 0), .center)
+                    layer = text
+                    pop(layer, after: wait)
+                }
+                free.addSublayer(layer)
+                wait += 0.07 * hurry
+            }
+        case .words(let text, let at, let size):
+            let font = NSFont(name: "ChalkboardSE-Bold", size: size * 0.86) ?? .systemFont(ofSize: size * 0.86, weight: .bold)
+            // Readable on anything: an edge of the opposite lightness.
+            let words = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: color) ?? .orange])
+            let fit = words.boundingRect(with: CGSize(width: max(80, main.frame.width - at.x - 12), height: main.frame.height), options: [.usesLineFragmentOrigin, .usesFontLeading]).size
+            let layer = CATextLayer()
+            layer.frame = CGRect(x: at.x, y: at.y - size * 0.15, width: ceil(fit.width) + 4, height: ceil(fit.height) + 4)
+            (layer.string, layer.isWrapped, layer.contentsScale) = (words, true, scale)
+            (layer.shadowColor, layer.shadowOpacity, layer.shadowRadius, layer.shadowOffset) = (sketch.color.light > 0.6 ? NSColor.black.cgColor : NSColor.white.cgColor, 0.9, 2, .zero)
+            wipe(layer, after: wait, takes: min(0.6, 0.12 + Double(text.count) * 0.02) * hurry)
+            free.addSublayer(layer)
+            wait += 0.12 * hurry
+        }
+        penIsFree = now + wait
+        sketches += 1
+        if isShown { show() }
+    }
+
+    /// Other words over the ones on the page, as if a marker ran along and left them behind.
+    func cover(_ patch: Patch, isShown: Bool = true) {
+        guard let main = NSScreen.screens.first else { return }
+        if panel.frame != main.frame { panel.setFrame(main.frame, display: false) }
+        let place = patch.place.insetBy(dx: -4, dy: -2), room = CGSize(width: place.width - 6, height: place.height)
+        let (font, height) = Patch.fit(patch.text, in: room, line: patch.line)
+        let paper = CALayer(), words = CATextLayer(), glow = CALayer()
+        paper.frame = CGRect(x: place.minX, y: place.minY, width: place.width, height: height + 2)
+        (paper.backgroundColor, paper.cornerRadius) = (patch.paper.cgColor, 3)
+        let style = NSMutableParagraphStyle()
+        style.baseWritingDirection = .natural
+        style.alignment = .natural
+        words.string = NSAttributedString(string: patch.text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: patch.ink.cgColor) ?? .black, .paragraphStyle: style])
+        (words.isWrapped, words.contentsScale, words.alignmentMode) = (true, scale, .natural)
+        words.frame = CGRect(x: 4, y: 1, width: room.width + 2, height: height)
+        // A moment of highlighter, so that it is seen that something is new here.
+        (glow.frame, glow.backgroundColor, glow.opacity, glow.cornerRadius) = (paper.bounds, NSColor(srgbRed: 1, green: 0.8, blue: 0.1, alpha: 0.5).cgColor, 0, 3)
+        let after = Double(count % 40) * 0.05
+        animate(glow, "opacity", from: 1, after: after + 0.15, takes: 0.9)
+        paper.addSublayer(words)
+        paper.addSublayer(glow)
+        wipe(paper, after: after, takes: 0.3)
+        hints.addSublayer(paper)
+        count += 1
+        if isShown { show() }
+    }
+
+    private var scale: CGFloat { NSScreen.screens.first?.backingScaleFactor ?? 2 }
+
+    /// From left to right.
+    private func wipe(_ layer: CALayer, after delay: Double, takes seconds: Double) {
+        let mask = CAShapeLayer(), path = CGMutablePath(), box = layer.bounds.insetBy(dx: -6, dy: -6)
+        path.move(to: CGPoint(x: box.minX, y: box.midY))
+        path.addLine(to: CGPoint(x: box.maxX, y: box.midY))
+        (mask.path, mask.strokeColor, mask.lineWidth, mask.fillColor) = (path, NSColor.black.cgColor, box.height, nil)
+        animate(mask, "strokeEnd", from: 0, after: delay, takes: seconds)
+        layer.mask = mask
     }
 
     // MARK: Shapes
@@ -65,7 +181,7 @@ public struct Mark: Equatable, Sendable {
         (layer.lineCap, layer.lineJoin) = (.round, .round)
         (layer.shadowColor, layer.shadowOpacity, layer.shadowRadius, layer.shadowOffset) = (NSColor.black.cgColor, 0.35, 3, CGSize(width: 0, height: 1))
         animate(layer, "strokeEnd", from: 0, after: delay, takes: seconds)
-        view.layer?.addSublayer(layer)
+        hints.addSublayer(layer)
     }
 
     private func animate(_ layer: CALayer, _ key: String, from: Any, after delay: Double, takes seconds: Double) {
@@ -85,7 +201,7 @@ public struct Mark: Equatable, Sendable {
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
             (pen.path, pen.strokeColor, pen.lineWidth, pen.fillColor) = (path, NSColor(srgbRed: 1, green: 0.8, blue: 0.1, alpha: 0.42).cgColor, rect.height, nil)
             animate(pen, "strokeEnd", from: 0, after: delay, takes: 0.32)
-            view.layer?.addSublayer(pen)
+            hints.addSublayer(pen)
         case .circle:
             // Like by hand: a little open, and past its beginning.
             let rect = place.insetBy(dx: -max(10, place.width * 0.12), dy: -max(8, place.height * 0.22)), path = CGMutablePath()
@@ -167,11 +283,11 @@ public struct Mark: Equatable, Sendable {
                 (dot.path, dot.fillColor) = (CGPath(ellipseIn: dot.bounds, transform: nil), bubble.fillColor)
                 (dot.shadowColor, dot.shadowOpacity, dot.shadowRadius, dot.shadowOffset) = (NSColor.black.cgColor, 0.38, 4, CGSize(width: 0, height: 1))
                 pop(dot, after: delay + 0.1 + Double(index) * 0.05)
-                view.layer?.addSublayer(dot)
+                hints.addSublayer(dot)
             }
         }
         pop(bubble, after: delay + 0.22)
-        view.layer?.addSublayer(bubble)
+        hints.addSublayer(bubble)
     }
 
     private func pop(_ layer: CALayer, after delay: Double) {
@@ -188,7 +304,7 @@ public struct Mark: Equatable, Sendable {
     private func watch() {
         expiry?.cancel()
         expiry = Task { [weak self] in
-            guard (try? await Task.sleep(nanoseconds: UInt64(Self.longest * 1e9))) != nil else { return }
+            guard (try? await Task.sleep(nanoseconds: UInt64((self?.sketches ?? 0 > 0 ? Self.longestSketch : Self.longest) * 1e9))) != nil else { return }
             self?.clear()
         }
         guard watches.isEmpty else { return }
@@ -201,20 +317,27 @@ public struct Mark: Equatable, Sendable {
         }
     }
 
-    func clear() {
-        guard count > 0 else { return }
+    /// `onlyHints` leaves what was drawn freely, for a game or a picture that goes on.
+    func clear(onlyHints: Bool = false) {
+        guard count > 0 || (!onlyHints && sketches > 0) else { return }
+        var old = hints.sublayers ?? []
         (count, labels, marked) = (0, [], [])
-        expiry?.cancel()
-        watches.forEach(NSEvent.removeMonitor)
-        watches = []
-        if let appWatch { NSWorkspace.shared.notificationCenter.removeObserver(appWatch) }
-        appWatch = nil
-        let old = view.layer?.sublayers ?? []
+        if !onlyHints {
+            old += free.sublayers ?? []
+            (sketches, penIsFree) = (0, 0)
+        }
+        if sketches == 0 {
+            expiry?.cancel()
+            watches.forEach(NSEvent.removeMonitor)
+            watches = []
+            if let appWatch { NSWorkspace.shared.notificationCenter.removeObserver(appWatch) }
+            appWatch = nil
+        }
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.18)
         CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated {
             old.forEach { $0.removeFromSuperlayer() }
-            if self?.count == 0 { self?.panel.orderOut(nil) }
+            if self?.count == 0, self?.sketches == 0 { self?.panel.orderOut(nil) }
         } }
         old.forEach { $0.opacity = 0 }
         CATransaction.commit()

@@ -338,7 +338,7 @@ final class BubblePanel: NSPanel {
 
     private func close() {
         closedRun = model.hud.run
-        ScreenMarks.clear()
+        ScreenMarks.clearHints()
         update(hud: model.hud, live: model.mode == .live)
     }
 

@@ -81,7 +81,12 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     var openings: [String] = [], marks: [Mark] = [], cleared = 0
     func showOpening(_ url: URL?, app: String?) { openings.append(url?.absoluteString ?? app ?? "") }
     func draw(_ mark: Mark) { marks.append(mark) }
-    func clearMarks() { cleared += 1; marks = [] }
+    var drawings: [Sketch] = [], patches: [Patch] = []
+    func draw(_ sketch: Sketch) { drawings.append(sketch) }
+    func cover(_ patch: Patch) { patches.append(patch) }
+    func clearHints() { cleared += 1; (marks, patches) = ([], []) }
+    func clearMarks() { clearHints(); drawings = [] }
+    var hasSketches: Bool { !drawings.isEmpty }
     var volumes: [VolumeChange] = []
     func setVolume(_ change: VolumeChange) -> Int? { volumes.append(change); return 50 }
 

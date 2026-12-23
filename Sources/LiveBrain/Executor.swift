@@ -225,7 +225,14 @@ public final class LiveGate: @unchecked Sendable {
     /// Before an app or a page comes to the front, so the eye can follow.
     func showOpening(_ url: URL?, app: String?)
     func draw(_ mark: Mark)
+    func draw(_ sketch: Sketch)
+    func cover(_ patch: Patch)
+    /// Marks and covered words, which belong to what was asked before. What was drawn freely stays.
+    func clearHints()
+    /// Everything.
     func clearMarks()
+    /// Something drawn freely is still there: the user may have cleared it.
+    var hasSketches: Bool { get }
     /// The volume from then on, 0 to 100, or nil where it cannot be set.
     func setVolume(_ change: VolumeChange) -> Int?
 }
@@ -244,7 +251,11 @@ public extension LiveDesktop {
     func showOpened() {}
     func showOpening(_ url: URL?, app: String?) {}
     func draw(_ mark: Mark) {}
+    func draw(_ sketch: Sketch) {}
+    func cover(_ patch: Patch) {}
+    func clearHints() { clearMarks() }
     func clearMarks() {}
+    var hasSketches: Bool { false }
     func setVolume(_ change: VolumeChange) -> Int? { nil }
 }
 
@@ -844,7 +855,7 @@ struct StepContext {
             defer { desktop.showKeys(in: target.element) }
             try await type(text, target: target, run: run)
         case .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .done, .finish, .cancelCurrentTask, .ifSaid,
-             .mark, .draw, .clearMarks, .volume, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: break // the brain's own
+             .mark, .draw, .sketch, .readText, .over, .clearMarks, .volume, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: break // the brain's own
         }
     }
 
@@ -1018,7 +1029,11 @@ struct StepContext {
         showOpened()
     }
     public func draw(_ mark: Mark) { ScreenMarks.canvas.draw(mark) }
+    public func draw(_ sketch: Sketch) { ScreenMarks.canvas.draw(sketch) }
+    public func cover(_ patch: Patch) { ScreenMarks.canvas.cover(patch) }
+    public func clearHints() { ScreenMarks.clearHints() }
     public func clearMarks() { ScreenMarks.clear() }
+    public var hasSketches: Bool { ScreenMarks.canvas.sketches > 0 }
     public func setVolume(_ change: VolumeChange) -> Int? { SystemVolume.set(change) }
 
     /// From the pointer to the window that is about to come up, while it is being opened. It costs no time.
