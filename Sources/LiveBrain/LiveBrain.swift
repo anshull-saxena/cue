@@ -152,6 +152,7 @@ public struct Sent: Sendable {
         case .chatCompletions: socket = nil
         }
         let defaultSession = LiveAPI.session(for: provider)
+        handshake = provider.usesPlan && reader == nil ? defaultSession : nil
         self.reader = reader ?? { request, log, first, line in
             switch provider.wireFormat {
             case .responses:
@@ -182,7 +183,7 @@ public struct Sent: Sendable {
     public func start() {
         guard loop == nil else { return }
         log?.write("session_started", ["build": BuildInfo.revision])
-        socket?.open()
+        openConnection()
         loop = Task { [weak self] in await self?.runLoop() }
     }
 
@@ -190,7 +191,20 @@ public struct Sent: Sendable {
 
     /// The user is about to give a task. Connects again if the connection is gone, so that Send does not wait for the
     /// handshake. Sends nothing and touches no task.
-    public func openConnection() { socket?.open() }
+    public func openConnection() { if let socket { socket.open() } else { shakeHands() } }
+
+    /// Without a socket, the next request finds a connection that is already open. Carries no key and no content; the answer
+    /// does not matter.
+    private func shakeHands() {
+        guard let handshake, nowMs() - lastHandshake > 20_000, let url = URL(string: options.baseURL + "/responses") else { return }
+        lastHandshake = nowMs()
+        var request = URLRequest(url: url)
+        (request.httpMethod, request.timeoutInterval) = ("HEAD", 5)
+        handshake.dataTask(with: request).resume()
+    }
+    /// Only on a plan, and never with a reader of a test.
+    private let handshake: URLSession?
+    private var lastHandshake = -Double.infinity
 
     /// Typed text, or a voice transcript that is already final.
     public func submit(_ text: String) {
@@ -360,7 +374,7 @@ public struct Sent: Sendable {
     /// has used yet are void from here on; the returned ticket belongs to the typed words.
     public func holdForTyping() -> Int {
         guard let ticket = gate.replaceSpeech(held: true) else { return gate.ticket }
-        socket?.open()
+        openConnection()
         (pending, talk) = ([], nil)
         holdForSpeech(ticket: ticket)
         return ticket
@@ -946,6 +960,8 @@ public struct Sent: Sendable {
         closeUp = nil
         request.notes = ledger.notesBlock
         request.earlier = profile.maxImages > 1 ? earlierScreens.see(frame, app: front?.bundleID) : []
+        // Over HTTPS every picture goes out again with every request, and big ones have waited up to eight seconds for an answer.
+        if profile.maxImages > 1, socket == nil || socketFailed { request.earlier = request.earlier.suffix(1) }
         // A scroll that moved nothing is how the model learns that it reached the end.
         if let old = scrolledFrom, !old.signature.isEmpty, !frame.signature.isEmpty, !frame.differsMaterially(from: old) {
             request.focus += " The screen did not change after your last scroll: you may be at the end of it."

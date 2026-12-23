@@ -53,6 +53,30 @@ private final class SentRequests: @unchecked Sendable {
         return brain
     }
 
+    /// Over HTTPS all pictures go out again each time, so only the newest of the earlier ones does.
+    func testOnlyOneEarlierScreenGoesAlongOverHTTPS() async throws {
+        let frames = frames, desktop = desktop
+        let brain = try start { number, first, line in
+            first()
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    desktop.front = (42, "com.example.app\(number)")
+                    frames.latest = makeFrame(id: number + 1, signature: [UInt8](repeating: UInt8(number % 6 * 40), count: 2560))
+                }
+            }
+            line(number < 5 ? "wait 50" : "done")
+        }
+        defer { brain.shutdown() }
+        _ = await run(brain)
+        let pictures = sent.bodies.map { body in
+            (body["input"] as? [[String: Any]] ?? []).reduce(0) { sum, message in
+                sum + (message["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "input_image" }.count
+            }
+        }
+        XCTAssertEqual(pictures.first, 1)
+        XCTAssertEqual(pictures.max(), 2, "\(pictures)")
+    }
+
     private func run(_ brain: LiveBrain, line: UInt = #line) async -> LabEvent? {
         let before = events.events.count
         brain.submit("Save the report")

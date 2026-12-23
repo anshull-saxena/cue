@@ -41,7 +41,7 @@ The Keychain item is readable only while the Mac is unlocked, is never synced, a
 - `store: false` and `stream: true`; no `service_tier`, `max_output_tokens` or anything else the preview leaves out.
 - No warm-up requests. Opening the connection carries no content.
 - `PlanRequest` takes a fresh token for each request. It repeats once with a new token after a refusal and up to twice after a `503`, and never once some of the reply is there.
-- Within a task the WebSocket sends only what is new. OpenAI documents continuation on a plan but no address for it, so the app uses that of the Responses API and goes on over HTTPS with the whole context when it is refused.
+- Tasks go over HTTPS, with the whole context each time. OpenAI documents continuation on a plan but no address for it, and the one of the Responses API refused it in every session. `PlanResponsesSocket` stays for the day it does not. An empty `HEAD` without a key opens the connection ahead of the first request, and at most one earlier screen goes along.
 - `ProviderConfig` drops any API key for this provider, and the app does not read one from the Keychain. There is no path from here to a paid key.
 
 A change of the account ends the session, which stops the task, voids pending input and releases a held mouse button.

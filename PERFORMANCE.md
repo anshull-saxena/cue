@@ -52,6 +52,13 @@ A sentence of 11.7 seconds, “Open up my Google Chrome, and on Google Chrome op
 
 It takes 10 requests where one was enough before, which uses more of a plan or costs more with a key. `WorkAlongTests.testWhatIsDoneBeforeTheUserHasFinished` measures it.
 
+## Real tasks on a ChatGPT plan
+
+From the timing logs of two sessions, version 9eae77f, GPT-6.2 Sol at low effort, 13 answered requests:
+
+- Finding out that the plan refuses the WebSocket took 0.3 and 1.8 seconds at the first request. It is no longer tried.
+- Requests up to 350 KB waited 0.9 to 1.6 seconds until OpenAI accepted them, bigger ones 1.6 to 7.3. The size is mostly earlier screenshots, so now one goes along at most, instead of three. That size is the cause is likely, not proven, and the gain is not measured yet.
+
 ## Measure again
 
 `Task History > Show Steps` shows the times of each task. For Whisper alone, run `testRealWhisper` as described in [ARCHITECTURE.md](ARCHITECTURE.md#tests).

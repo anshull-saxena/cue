@@ -178,9 +178,8 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         let sink = EventSink(), log = try? LiveRunLog()
         let recorder = SessionRecorder(toggle: recording, trace: log?.path, build: BuildInfo.revision, model: config.model)
         let connect: (@Sendable () throws -> any ResponsesChannel)?
-        if config.provider.usesPlan, let tokens {
-            connect = { PlanResponsesSocket(tokens: tokens) }
-        } else if config.provider.usesWebSocket {
+        // A plan's requests are refused there every time, and each session paid for finding that out again.
+        if config.provider.usesWebSocket, !config.provider.usesPlan {
             connect = { try ResponsesSocket(apiKey: key) }
         } else {
             connect = nil
