@@ -22,6 +22,7 @@ Open Voice Cursor keeps a single native macOS app built around `LiveBrain`, Open
 - `Sources/SkySteerApp` owns setup, the menu bar, the start and end of Execute, the capsule, and task history UI.
 - `Sources/LiveBrain` owns OpenAI Responses requests (WebSocket with HTTPS fallback), Claude Messages requests (message threads), local OpenAI-compatible Chat Completions requests and vision check, connection warm-up, action-line parser, action ledger, screen and target checks, and input gate. Inspect the assembled request and streamed output when changing model behavior.
 - `Sources/Providers` handles provider configuration and coordinate conversion, local Chat Completions SSE parsing, OpenAI model verification, the limit on how often a warm-up may be sent, and OpenAI Realtime speech transcription.
+- `Sources/Providers/ChatGPT` signs in with ChatGPT and keeps the tokens, and `Sources/Providers/Whisper` runs the speech helper of `Helper/`; see [ARCHITECTURE.md](ARCHITECTURE.md).
 - `Sources/MacDesktop` handles macOS permissions, monitoring of takeover and the talk key (an event tap that passes every event on unchanged, so it needs Accessibility, not Input Monitoring), and real input.
 - `Sources/SkySteerCore` contains shared contracts and safety policy.
 - `Tests` mirrors the packages. Use a focused test first, then run the offline gates below. Package with `--skip-cli` for an app smoke check. Packaging does not test the UI.

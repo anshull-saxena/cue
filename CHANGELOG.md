@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **ChatGPT Subscription** provider in **Connect a Model**: tasks run on your ChatGPT plan through OpenAI's Sign in with ChatGPT for open-source apps, without an API key. The models are those your account lists, and a used-up plan ends the task instead of turning to another way of paying. **Task History** shows tokens and no dollars for these tasks. See [README-CHATGPT.md](README-CHATGPT.md).
+- **Speech** in Settings: Local Whisper recognizes speech on this Mac, with a choice of model, languages, microphone, voice pickup and speed. It is always used with ChatGPT Subscription and can be chosen with every other provider, including **Local model**, which had no voice before.
+- `Scripts/install-chatgpt.sh` and `Scripts/update-chatgpt.sh` install a copy with its own identity in `~/Applications`. `Scripts/package.sh` bundles the speech helper (`SKIP_WHISPER=1` leaves it out), takes `APP_NAME` and `BUNDLE_ID`, and uses an installed Xcode when the Command Line Tools cannot build SwiftUI.
+
 - The bubble under the capsule, and the **Answer** bubble, say what a task cost when it ends, stops or asks a question, with the same estimate as **Task History**; clicking the amount opens it. Without a known price they show tokens. **Done** now stays for 5 seconds instead of 2.
 - **Task History** is shorter: tasks are grouped by day with one line each, which says when, how it ended and the cost. Everything else is inside the row, and timings, cached tokens and the step timeline are behind **Show Steps**.
 - Right-clicking or Control-clicking the capsule opens the menu of the menu-bar icon, which a full menu bar can hide.
