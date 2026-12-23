@@ -346,7 +346,9 @@ class HUDPanel: NSPanel {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if state.typing, state.text.isEmpty { state.typing = false }
+        guard state.typing, state.text.isEmpty else { return }
+        state.typing = false
+        panel.allowsKey = false
     }
 }
 
@@ -526,7 +528,7 @@ struct HUDView: View {
 
     private func cueBadge(_ viewModel: HUDPresentation) -> some View {
         ZStack(alignment: .topTrailing) {
-            CueMark(mood: viewModel.showsLiveControls ? viewModel.cueMood : .resting, size: 20)
+            CueMark(mood: viewModel.showsLiveControls ? viewModel.cueMood : .resting, size: 20, isStill: viewModel.activity == .voiceBars(listening: false, holding: false))
                 .opacity(viewModel.showsLiveControls ? 1 : 0.5)
             if viewModel.showsRecordingDot {
                 Circle()
@@ -545,11 +547,7 @@ struct HUDView: View {
     private func activityView(_ activity: HUDActivityKind) -> some View {
         switch activity {
         case .voiceBars(let listening, let holding):
-            HUDVoiceBars(
-                level: listening ? model.audioLevel : 0,
-                listening: listening,
-                tint: holding ? Theme.signal : Theme.accent
-            )
+            MeteredBars(meter: model.meter, listening: listening, tint: holding ? Theme.signal : Theme.accent)
         case .loadingDots(let tone):
             HUDLoadingDots(tint: HUDStyle.toneColor(tone))
         }

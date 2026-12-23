@@ -4,6 +4,11 @@ import LiveBrain
 import Providers
 import CueCore
 
+/// How loud the microphone is right now.
+@MainActor final class AudioMeter: ObservableObject {
+    @Published fileprivate(set) var level: Double = 0
+}
+
 /// App state. A session is always Execute: it starts only when the user presses Start Now, and every start or end
 /// begins a new generation, so anything from an older one is dropped.
 @MainActor final class AppModel: ObservableObject {
@@ -34,7 +39,12 @@ import CueCore
     /// Records subsequent tasks locally while turned on. Stays as the user left it, off until then.
     @Published private(set) var isRecording: Bool
     /// Live microphone RMS level (0...1) while listening.
-    @Published private(set) var audioLevel: Double = 0
+    /// Changes many times a second, so only the bars follow it and nothing else is drawn again.
+    let meter = AudioMeter()
+    private(set) var audioLevel: Double {
+        get { meter.level }
+        set { if meter.level != newValue { meter.level = newValue } }
+    }
     /// Whether the user is actively speaking or a spoken utterance is being transcribed.
     @Published private(set) var voiceActivity: VoiceActivity = .idle
 
@@ -506,6 +516,8 @@ import CueCore
         // Also drops a start that is still waiting for a permission.
         attempt += 1
         unheard = false
+        // A session that is still opening would otherwise run after the user said stop.
+        guard !starting else { return endSession() }
         guard live != nil else { return }
         live?.stop()
         hud.stoppedByUser()

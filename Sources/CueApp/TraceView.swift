@@ -323,7 +323,7 @@ enum TraceText {
                 } else if event.flag("dry_run") == true { add(event, "Previewed \(verb)") } else if event.inputMs == nil {
                     add(event, "Ran \(verb), but the log does not confirm real input")
                 } else {
-                    add(event, "Did \(verb)", at: event.number("posted_ms").map { $0 - event.number("t_ms")! + event.ms })
+                    add(event, "Did \(verb)", at: event.number("posted_ms").flatMap { posted in event.number("t_ms").map { posted - $0 + event.ms } })
                 }
             case "command_refused":
                 add(event, "Did not do \(verb): \(reason)" + (event.inputMs == nil ? "" : ", after part of it was sent"))

@@ -42,7 +42,7 @@ enum ClaudeAPI {
             return text.allSatisfy(\.isWhitespace) ? nil : ["type": "text", "text": text]
         }
         guard let url = part["image_url"] as? String, url.hasPrefix("data:"), let comma = url.firstIndex(of: ","),
-              let type = url.dropFirst(5).split(separator: ";").first else { return nil }
+              let type = url[..<comma].dropFirst(5).split(separator: ";", maxSplits: 1).first else { return nil }
         return ["type": "image", "source": ["type": "base64", "media_type": String(type), "data": String(url[url.index(after: comma)...])]]
     }
 
@@ -84,9 +84,11 @@ enum ClaudeAPI {
         var reply = ClaudeReply(), rest = Data()
         for try await chunk in chunks {
             rest.append(chunk)
-            while let end = rest.firstIndex(of: 0x0A) {
-                let line = rest[rest.startIndex..<end]
-                rest = Data(rest[rest.index(after: end)...])
+            var from = rest.startIndex
+            defer { rest = Data(rest[from...]) }
+            while let end = rest[from...].firstIndex(of: 0x0A) {
+                let line = rest[from..<end]
+                from = rest.index(after: end)
                 guard line.starts(with: Data("data:".utf8)),
                       let event = (try? JSONSerialization.jsonObject(with: line.dropFirst(5))) as? [String: Any] else { continue }
                 try Task.checkCancellation()

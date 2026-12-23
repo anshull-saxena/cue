@@ -464,7 +464,16 @@ actor VoiceEngine {
         }
     }
 
-    private var pace: TimeInterval { !isIdle ? max(options.tick, 0.005) : ready ? options.pingEvery : options.readyTimeout }
+    private var pace: TimeInterval {
+        guard !isIdle else { return ready ? options.pingEvery : options.readyTimeout }
+        // The end of the hold and of the tail are known, so neither waits for the next round.
+        let now = clock()
+        var next = options.tick
+        if let releasedAt { next = min(next, releasedAt + options.releaseTail - now) } else if withheld != nil {
+            next = min(next, max(pressedAt + options.holdAfter, microphoneOpenedAt + Self.cancelGrace) - now)
+        }
+        return max(next, 0.005)
+    }
 
     private func openMicrophone() throws {
         let stream = try audio.start()

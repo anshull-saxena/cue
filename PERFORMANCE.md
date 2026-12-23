@@ -20,7 +20,8 @@ The time is from the end of the sound to the text. "Languages" is **English and 
 - "VS Code खोलो और login function में bug fix करो" came out with Turbo in every speed, apart from capitals.
 - One mistake was the same in all: "pull request" in a Hinglish sentence became "full request".
 - Silence and noise are recognized as such in 6 to 9 ms, without asking Whisper.
-- Loading takes 0.5 to 0.7 seconds, and took 4 seconds the very first time, while macOS prepared the GPU code. It happens when a session starts, not with the first sentence.
+- Loading takes 0.3 seconds once macOS has the model in memory, 0.7 when it has not, and took 4 seconds the very first time, while macOS prepared the GPU code. It happens while a session starts, not with the first sentence.
+- The first sentence of a session takes as long as the next ones, 0.15 seconds for a short command. It took 0.36 seconds before the warm-up used the size of a short command.
 - The talk key adds 150 ms after the release, so the last word is whole.
 
 **Fast** looks at a shorter window than the 30 seconds Whisper is made for. That is where the time goes for a short command, and the words were nearly the same.
@@ -31,6 +32,10 @@ The time is from the end of the sound to the text. "Languages" is **English and 
 - Speech is found on the CPU by a very small model, so nothing uses the GPU between sentences.
 - Within a task one WebSocket stays open and sends only what is new; commands run while the reply is still coming. 
 - No request is sent only to warm up on a ChatGPT plan.
+- When a session starts, the screen capture, the connection and the speech model are opened together, not one after the other.
+- The end of a push-to-talk sentence is timed exactly. It was looked for every 50 ms before.
+- The sound level redraws only the bars. The island holds still while nothing happens, and is opaque, so macOS has no blur to compute.
+- A local server that refuses a field of the request gets the picture twice once, not on every turn.
 - Outside a session no microphone, connection or helper is running.
 
 ## Measure again

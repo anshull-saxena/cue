@@ -1,5 +1,6 @@
 import AppKit
 import CueCore
+import os
 import SwiftUI
 
 /// The colors, type, spaces and corners every Cue view shares, each color with its light and dark value.
@@ -47,6 +48,17 @@ enum Theme {
 
     /// The same font for measuring. Without the bundled files it is the font of the system.
     static func nsFont(_ size: CGFloat, _ weight: NSFont.Weight = .regular, _ family: Family = .text) -> NSFont {
+        let key = FontKey(size: size, weight: weight.rawValue, family: family)
+        if let font = fonts.withLockUnchecked({ $0[key] }) { return font }
+        let font = makeFont(size, weight, family)
+        fonts.withLockUnchecked { $0[key] = font }
+        return font
+    }
+
+    private struct FontKey: Hashable { let size: CGFloat, weight: CGFloat, family: Family }
+    private static let fonts = OSAllocatedUnfairLock<[FontKey: NSFont]>(uncheckedState: [:])
+
+    private static func makeFont(_ size: CGFloat, _ weight: NSFont.Weight, _ family: Family) -> NSFont {
         guard hasFonts else {
             return family == .mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
         }

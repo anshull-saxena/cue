@@ -59,7 +59,7 @@ struct HUDVoiceBars: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !listening && !isSettling)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !listening && !isSettling)) { timeline in
             let now = timeline.date.timeIntervalSinceReferenceDate
             let phase = now.truncatingRemainder(dividingBy: 3_600)
             let rise = CGFloat(riseValue(at: now))
@@ -160,7 +160,7 @@ struct HUDLoadingDots: View {
             if reduceMotion {
                 dots(lit: nil)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0.01), by: 0.25)) { context in
                     let time = context.date.timeIntervalSinceReferenceDate
                     dots(lit: Self.litDot(head: time.truncatingRemainder(dividingBy: 1) * 4))
                 }
@@ -179,4 +179,13 @@ struct HUDLoadingDots: View {
             }
         }
     }
+}
+
+/// The bars with the level of the microphone. The only view that is drawn again for each piece of sound.
+struct MeteredBars: View {
+    @ObservedObject var meter: AudioMeter
+    let listening: Bool
+    let tint: Color
+
+    var body: some View { HUDVoiceBars(level: listening ? meter.level : 0, listening: listening, tint: tint) }
 }

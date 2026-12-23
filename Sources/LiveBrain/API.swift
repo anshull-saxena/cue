@@ -105,7 +105,7 @@ enum LiveAPI {
         request.timeoutInterval = options.provider.requestTimeout
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
         return request
     }
 
@@ -206,7 +206,7 @@ enum LiveAPI {
         ]
         messages.append(["role": "user", "content": screenParts])
         messages = mergedTurns(messages)
-        return [
+        var body: [String: Any] = [
             "model": options.model,
             "messages": messages,
             "stream": true,
@@ -216,6 +216,8 @@ enum LiveAPI {
             // Without any thought some models explain in prose instead of answering with a command.
             "reasoning_effort": "low",
         ]
+        if EffortMemory.isRefused(EffortMemory.key(options.provider.endpoint, model: options.model)) { body["reasoning_effort"] = nil }
+        return body
     }
 
     /// The same request with another `reasoning_effort`, or without the field. Nil when that would change nothing or none was sent.
@@ -224,7 +226,7 @@ enum LiveAPI {
               var body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let sent = body["reasoning_effort"] as? String, sent != effort else { return nil }
         body["reasoning_effort"] = effort
-        guard let stripped = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        guard let stripped = try? JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes) else { return nil }
         var request = request
         request.httpBody = stripped
         return request
@@ -241,7 +243,7 @@ enum LiveAPI {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
         return request
     }
 
@@ -331,7 +333,12 @@ enum LiveAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 400 || status == 422, let plain = with(reasoningEffort: nil, request) {
             try Task.checkCancellation()
-            return try await readChatOnce(plain, localAddress: localAddress, log: log, session: session, onFirst: onFirst, onLine: onLine)
+            try await readChatOnce(plain, localAddress: localAddress, log: log, session: session, onFirst: onFirst, onLine: onLine)
+            // It answered, so the field was what it refused.
+            if let model = plain.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["model"] as? String {
+                EffortMemory.markRefused(EffortMemory.key(request.url, model: model))
+            }
+            return
         }
         guard status == 200 else {
             var body = Data()

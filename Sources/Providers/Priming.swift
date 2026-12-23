@@ -41,3 +41,15 @@ package enum PrimeThrottle {
         return true
     }
 }
+
+/// Remembers which local model took a request only without `reasoning_effort`, so the picture is not uploaded twice every turn.
+/// Forgotten when Cue quits, as another server may be there next time.
+package enum EffortMemory {
+    private static let lock = NSLock()
+    private static var refused: Set<String> = []
+
+    package static func key(_ url: URL?, model: String) -> String { "\(url?.absoluteString ?? "")|\(model)" }
+    package static func markRefused(_ key: String) { lock.withLock { _ = refused.insert(key) } }
+    package static func isRefused(_ key: String) -> Bool { lock.withLock { refused.contains(key) } }
+    package static func reset() { lock.withLock { refused = [] } }
+}

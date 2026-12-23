@@ -132,9 +132,13 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         if config.provider.usesPlan, tokens == nil { throw ProviderError.signInRequired }
         let gate = LiveGate()
         let screen = Self.screen(closing: gate, onFailure: callbacks.onCaptureStopped)
-        do { try await screen.start() } catch {
-            await screen.stop()
-            throw error
+        // Loading the speech model and starting to capture take longest, and neither needs the other.
+        if let engine = speech?.engine, Permissions.mayUseMicrophone {
+            Task.detached {
+                await engine.retain()
+                try? await engine.prepare()
+                await engine.release()
+            }
         }
         let sink = EventSink(), log = try? LiveRunLog()
         let recorder = SessionRecorder(toggle: recording, trace: log?.path, build: BuildInfo.revision, model: config.model)
@@ -149,6 +153,13 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(capsule: capsule),
                               sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
                               connect: connect, recorder: recorder, tokens: tokens)
+        // Sends nothing. It only shakes hands with the provider meanwhile.
+        brain.openConnection()
+        do { try await screen.start() } catch {
+            brain.shutdown()
+            await screen.stop()
+            throw error
+        }
         let box = WeakBrain(brain)
         let bridge = LiveBridge(gate: brain.gate) { work in
             DispatchQueue.main.async { MainActor.assumeIsolated { if let brain = box.brain { work(brain) } } }
@@ -156,6 +167,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         // No real input until the takeover monitor is listening and has seen the user.
         let takeover = Takeover()
         do { try takeover.start(target: bridge, sink: sink, talkKey: talkKey) } catch {
+            brain.shutdown()
             await screen.stop()
             throw error
         }

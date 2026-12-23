@@ -16,6 +16,8 @@ enum CueMood: Equatable {
 struct CueMark: View {
     let mood: CueMood
     var size: CGFloat = 24
+    /// Nothing is going on, so the mark holds still and the Mac can sleep between frames.
+    var isStill = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The square everything below is drawn in.
@@ -24,7 +26,7 @@ struct CueMark: View {
 
     var body: some View {
         Group {
-            if mood == .resting || reduceMotion {
+            if mood == .resting || isStill || reduceMotion {
                 canvas(time: nil)
             } else {
                 TimelineView(.animation(minimumInterval: 1 / Self.framesPerSecond)) { timeline in

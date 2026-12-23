@@ -15,3 +15,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Hold a key to talk or press it twice for hands-free, type a task, correct it while it runs, and stop it with **Esc**.
 - **Task History** with times, tokens and estimated costs, and an off-by-default recording of sessions for review.
 - `Scripts/install.sh` and `Scripts/update.sh`.
+
+### Changed
+
+- Sessions start faster, and the first spoken sentence is recognized as fast as the ones after it. See [PERFORMANCE.md](PERFORMANCE.md).
+
+### Fixed
+
+- **Stop** while a session is still opening keeps it from running.
+- **Task History** no longer crashes on a damaged log line, and keeps what a task used when it is paused.
+- The capsule gives up the keyboard when you click elsewhere with nothing typed.

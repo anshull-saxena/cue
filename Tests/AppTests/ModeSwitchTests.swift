@@ -43,6 +43,22 @@ import CueCore
         XCTAssertEqual(model.mode, .idle)
     }
 
+    func testStopWhileTheSessionOpensKeepsItFromRunning() async {
+        let backend = FakeBackend(grants: .execute)
+        let model = await connectedModel(backend)
+        backend.holdLive = true
+        let starting = Task { await model.startExecute() }
+        while !backend.isHoldingLive { await Task.yield() }
+        model.stop()
+        backend.releaseLive()
+        await starting.value
+        XCTAssertEqual(backend.runs[0].shutdowns, 1)
+        XCTAssertFalse(model.hasLive || model.starting)
+        backend.holdLive = false
+        await model.startExecute()
+        XCTAssertTrue(model.hasLive, "it can be started again")
+    }
+
     /// The task, the microphone and the session are three things, each with its own way to end.
     func testTakingOverOrStoppingATaskLeavesTheMicrophoneAlone() async {
         let backend = FakeBackend(grants: .executeAndTalk)

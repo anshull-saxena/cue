@@ -86,7 +86,10 @@ struct HUDState: Equatable {
             set(.checking, event.verb.map { "Checking \($0) against the live screen" })
         case .rejected:
             guard let reason = event.reason else { return set(.planning) }
-            if reason.isPause { return set(.paused, reason.userText) }
+            if reason.isPause {
+                set(.paused, reason.userText)
+                break
+            }
             set(reason.isStale ? .blocked : .planning, reason.userText)
         case .posted:
             set(.planning, event.verb.map { "Sent \($0). Looking again" })

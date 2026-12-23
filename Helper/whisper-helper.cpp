@@ -292,6 +292,8 @@ int main(int argc, char ** argv) {
         params.n_threads = threads;
         params.language = "en";
         params.max_tokens = 1;
+        // As for a short command. The language of the first sentence is then found with this size too, not with 30 seconds.
+        params.audio_ctx = 512;
         params.temperature_inc = 0;
         params.no_context = true;
         whisper_full(whisper, params, quiet.data(), int(quiet.size()));

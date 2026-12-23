@@ -1,4 +1,5 @@
 import CueCore
+import LiveBrain
 import SwiftUI
 import XCTest
 @testable import CueApp
@@ -47,6 +48,27 @@ import XCTest
         XCTAssertTrue(state.reached, "a short slip off the edge does not close it")
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertFalse(state.reached)
+    }
+
+    /// Sound comes many times a second. Only the bars follow it, so the island and the settings are not drawn again.
+    func testTheSoundLevelChangesNothingButTheMeter() async {
+        let model = await connectedModel(FakeBackend(grants: .executeAndTalk))
+        await model.startExecute()
+        await model.toggleTalk()
+        var drawn = 0, metered = 0
+        let watches = [model.objectWillChange.sink { drawn += 1 }, model.meter.objectWillChange.sink { metered += 1 }]
+        for step in 1...20 { model.receiveAudioLevel(Double(step) / 40, generation: model.generation) }
+        XCTAssertEqual([drawn, metered], [0, 20])
+        XCTAssertEqual(model.audioLevel, 0.5)
+        withExtendedLifetime(watches) {}
+    }
+
+    func testWhatATaskUsedIsKeptWhenItIsPaused() {
+        var hud = HUDState(), event = LabEvent(.rejected, run: 1, reason: .takeoverEscape)
+        event.usage = TaskUsage(input: 10, dollars: 0.01)
+        hud.apply(event)
+        XCTAssertEqual(hud.phase, .paused)
+        XCTAssertNotNil(hud.usage)
     }
 
     func testAPeekEndsByItself() async throws {

@@ -68,7 +68,8 @@ struct HUDHoverCursorArea: NSViewRepresentable {
             addTrackingArea(
                 NSTrackingArea(
                     rect: .zero,
-                    options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                    options: pointingHand ? [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+                        : [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                     owner: self
                 )
             )

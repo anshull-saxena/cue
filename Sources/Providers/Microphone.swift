@@ -25,6 +25,8 @@ public final class Microphone: AudioSource, @unchecked Sendable {
 
     private let lock = NSLock()
     private let restarts = DispatchQueue(label: "io.github.anshull-saxena.cue.microphone")
+    /// Some devices take a fifth of a second to close. Whoever stops listening need not wait for it, but the next start does.
+    private let closing = DispatchQueue(label: "io.github.anshull-saxena.cue.microphone.close", qos: .userInitiated)
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
     private var continuation: AsyncStream<Data>.Continuation?
@@ -42,6 +44,8 @@ public final class Microphone: AudioSource, @unchecked Sendable {
 
     public func start() throws -> AsyncStream<Data> {
         let session = end()
+        // Two engines never use the device at once.
+        closing.sync {}
         // Bounded: if the consumer falls behind, the oldest audio is dropped rather than piling up.
         let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(200))
         let engine = AVAudioEngine()
@@ -84,7 +88,7 @@ public final class Microphone: AudioSource, @unchecked Sendable {
         lock.unlock()
         continuation?.finish()
         if let observer { NotificationCenter.default.removeObserver(observer) }
-        Self.close(engine)
+        if let engine { closing.async { Self.close(engine) } }
         return session
     }
 

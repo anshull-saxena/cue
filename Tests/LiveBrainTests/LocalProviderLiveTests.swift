@@ -12,6 +12,7 @@ import XCTest
 
     override func setUp() async throws {
         TierMemory.reset()
+        EffortMemory.reset()
         LocalStubProtocol.reset()
         logFolder = FileManager.default.temporaryDirectory.appendingPathComponent("local-trace-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: logFolder, withIntermediateDirectories: true)
@@ -19,6 +20,7 @@ import XCTest
 
     override func tearDown() async throws {
         TierMemory.reset()
+        EffortMemory.reset()
         LocalStubProtocol.reset()
         try? FileManager.default.removeItem(atPath: logFolder)
     }
@@ -389,6 +391,24 @@ import XCTest
             }
             XCTAssertEqual(requests, count)
         }
+    }
+
+    /// The picture is large, so a server that refuses the field gets it twice once, not on every turn.
+    func testARefusedFieldIsLeftOutFromThenOnForThatModelOnly() async throws {
+        let options = LiveOptions(config: ProviderConfig(provider: .local(port: 8080), model: "local-vl"))
+        func body(_ options: LiveOptions) -> [String: Any] { LiveAPI.chatBody(options: options, history: [], frame: makeFrame(id: 1)) }
+        LocalStubProtocol.handler = { _, _ in .http(400, "no") }
+        try? await LiveAPI.readChat(try LiveAPI.chatRequest(options: options, body: body(options)), log: nil, session: stubSession(), onFirst: {}, onLine: { _ in })
+        XCTAssertNotNil(body(options)["reasoning_effort"], "refused either way, so it was not the field")
+
+        LocalStubProtocol.handler = { _, data in
+            let sent = (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any] ?? [:]
+            guard sent["reasoning_effort"] == nil else { return .http(400, "unknown field") }
+            return .http(200, #"data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"# + "\n\ndata: [DONE]\n\n")
+        }
+        try await LiveAPI.readChat(try LiveAPI.chatRequest(options: options, body: body(options)), log: nil, session: stubSession(), onFirst: {}, onLine: { _ in })
+        XCTAssertNil(body(options)["reasoning_effort"])
+        XCTAssertNotNil(body(LiveOptions(config: ProviderConfig(provider: .local(port: 8080), model: "other")))["reasoning_effort"])
     }
 
     func testReadChatAsksOnceMoreWithoutThinkingWhenAReplyIsCutOff() async throws {
