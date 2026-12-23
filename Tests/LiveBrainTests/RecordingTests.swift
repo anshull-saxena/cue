@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
+import Providers
 import SkySteerCore
 import XCTest
 @testable import LiveBrain
@@ -440,6 +441,32 @@ import XCTest
         XCTAssertEqual(reply["processed_lines"] as? Int, 1)
         XCTAssertEqual(reply["stream_complete"] as? Bool, true)
         XCTAssertNil(reply["cancelled"])
+    }
+
+    /// A local reply in the form of a tool call clicks once, and the recording keeps what the model wrote.
+    func testLocalToolCallRunsAsOneCommandAndIsRecordedAsItCame() async throws {
+        let toggle = RecordingSwitch()
+        toggle.isOn = true
+        let log = try LiveRunLog(folder: traces)
+        let recorder = SessionRecorder(toggle: toggle, folder: recordings, trace: log.path)
+        let events = Collector(), calls = Counter(), sink = RecordingSink()
+        let reply = ["I will click it.<tool_call>", "<function=click>", "<parameter=point>", "[100, 60]", "</parameter>", "</function>", "</tool_call>"]
+        let options = LiveOptions(config: ProviderConfig(provider: .local(port: 8080), model: "local-vl", coordinates: .pixels))
+        let brain = LiveBrain(options: options, key: "", frames: FakeFrames(makeFrame(id: 1)),
+                              desktop: FakeDesktop(), sink: sink, log: log, onEvent: { events.add($0) },
+                              reader: { _, _, first, line in
+            first()
+            for text in calls.next() == 1 ? reply : ["done"] { line(text) }
+        }, recorder: recorder)
+        brain.start()
+        brain.submit("Click it")
+        _ = await waitUntil { !brain.isTaskOpen && events.saidDone() }
+        brain.shutdown()
+
+        XCTAssertEqual(sink.actions, [.click(CGPoint(x: 100, y: 60), count: 1)])
+        let recorded = try readJSONLines(try XCTUnwrap(recorder.path) + "/events.jsonl")
+        let kept = try XCTUnwrap(recorded.first { $0["event"] as? String == "model_reply" && $0["request"] as? Int == 1 })
+        XCTAssertEqual(kept["lines"] as? [String], reply)
     }
 
     func testModelReplyKeepsAllReceivedLinesAndMarksCancelledOnTakeoverAfterStreamFinished() async throws {

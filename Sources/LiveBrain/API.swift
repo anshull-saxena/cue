@@ -139,8 +139,10 @@ enum LiveAPI {
                 ?? (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
             guard !text.isEmpty else { continue }
             if item["role"] as? String == "assistant" {
-                lines += text.split(separator: "\n").map { "You ran: " + withoutPoint(String($0)) }
-                awaitsResult = true
+                // Prose and unreadable commands never ran. Shown again, they would teach the model to write more of them.
+                let ran = text.split(separator: "\n").map(String.init).filter { (try? Step(line: $0)) != nil }
+                lines += ran.map { "You ran: " + withoutPoint($0) }
+                awaitsResult = !ran.isEmpty
             } else if awaitsResult, text.hasPrefix("Results:\n") {
                 let results = text.dropFirst("Results:\n".count).split(separator: "\n").map { line -> Substring in
                     // "#1 click: sent" reads as "click: sent": the number counts lines of a reply the model no longer sees.
@@ -170,8 +172,9 @@ enum LiveAPI {
 
     static func chatBody(options: LiveOptions, history: [[String: Any]], frame: LiveFrame, focus: String = "") -> [String: Any] {
         let profile = options.profile
+        let size = frame.geometry.pixels
         var messages: [[String: Any]] = [
-            ["role": "system", "content": profile.instructions],
+            ["role": "system", "content": LivePrompt.localInstructions(coordinates: profile.coordinates, size: size)],
         ]
         for item in profile.sendsTaskLog ? [["role": "user", "content": taskLog(history)]] : history {
             guard let role = item["role"] as? String else { continue }
@@ -193,7 +196,6 @@ enum LiveAPI {
                 if !converted.isEmpty { messages.append(["role": role, "content": converted]) }
             }
         }
-        let size = frame.geometry.pixels
         // With 0 to 1000 coordinates the pixel size would only invite the model to mix the two units.
         let caption = profile.coordinates == .thousandths
             ? "Current screen:" : "Current screen, \(Int(size.width)) x \(Int(size.height)) pixels:"
@@ -209,7 +211,22 @@ enum LiveAPI {
             "stream": true,
             "temperature": 0,
             "max_tokens": ChatCompletionsParser.maxTokens,
+            // Servers count thinking toward `max_tokens`, so an unlimited thought can use it all up before the command.
+            // Without any thought some models explain in prose instead of answering with a command.
+            "reasoning_effort": "low",
         ]
+    }
+
+    /// The same request with another `reasoning_effort`, or without the field. Nil when that would change nothing or none was sent.
+    static func with(reasoningEffort effort: String?, _ request: URLRequest) -> URLRequest? {
+        guard let data = request.httpBody,
+              var body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let sent = body["reasoning_effort"] as? String, sent != effort else { return nil }
+        body["reasoning_effort"] = effort
+        guard let stripped = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        var request = request
+        request.httpBody = stripped
+        return request
     }
 
     /// Builds a stateless streaming POST to the provider's Chat Completions endpoint without any `Authorization` header.
@@ -278,11 +295,28 @@ enum LiveAPI {
 
     private static let maxChatOutputBytes = 256 * 1024
 
-    /// Streams one Chat Completions SSE reply and hands each complete line through `LiveLineAssembler`.
-    /// Truncation (`finish_reason == "length"`), HTTP errors, refused connections, and early EOF throw `ProviderError`.
+    /// Reads one Chat Completions reply. A model can think in circles until the reply is cut off. None of it was handed over
+    /// then, so the same turn is asked once more without thinking before it fails.
     static func readChat(_ request: URLRequest, localAddress: String? = nil, log: LiveRunLog?,
                          session: URLSession = localSession, onFirst: @escaping @Sendable () -> Void,
                          onLine: (String) -> Void) async throws {
+        do {
+            try await readChatOnce(request, localAddress: localAddress, log: log, session: session, onFirst: onFirst, onLine: onLine)
+        } catch ProviderError.invalidResponse(cutOff) {
+            guard let brief = with(reasoningEffort: "none", request) else { throw ProviderError.invalidResponse(cutOff) }
+            try Task.checkCancellation()
+            try await readChatOnce(brief, localAddress: localAddress, log: log, session: session, onFirst: onFirst, onLine: onLine)
+        }
+    }
+
+    private static let cutOff = "The reply was cut off."
+
+    /// Reads one Chat Completions SSE reply and hands over its lines, as they came, once it is complete.
+    /// A request refused as invalid (400 or 422) is sent once more without `reasoning_effort`; nothing was answered then.
+    /// Truncation (`finish_reason == "length"`), HTTP errors, refused connections, and early EOF throw `ProviderError`.
+    private static func readChatOnce(_ request: URLRequest, localAddress: String?, log: LiveRunLog?,
+                                     session: URLSession, onFirst: @escaping @Sendable () -> Void,
+                                     onLine: (String) -> Void) async throws {
         var sent: [String: Any] = ["transport": "http", "chained": false, "body_bytes": request.httpBody?.count ?? 0]
         if let host = request.url?.host { sent["host"] = host }
         log?.write("request_sent", sent)
@@ -294,6 +328,10 @@ enum LiveAPI {
             throw ProviderError.from(error, cancelled: Task.isCancelled, localAddress: localAddress)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 400 || status == 422, let plain = with(reasoningEffort: nil, request) {
+            try Task.checkCancellation()
+            return try await readChatOnce(plain, localAddress: localAddress, log: log, session: session, onFirst: onFirst, onLine: onLine)
+        }
         guard status == 200 else {
             var body = Data()
             do {
@@ -308,11 +346,18 @@ enum LiveAPI {
 
         var parser = ChatCompletionsParser()
         var assembler = LiveLineAssembler()
-        var thinking = ThinkFilter()
+        var lines: [String] = []
         var hasOutput = false
         var totalBytes = 0
         var finishReason: String?
         var usage: ChatTokenUsage?
+
+        /// Lines of a reply that is cut off must not be mixed with those of the next one, so they wait for the end.
+        func finish() throws {
+            if finishReason == "length" { throw ProviderError.invalidResponse(cutOff) }
+            (lines + assembler.flush()).forEach(onLine)
+            log?.write("response_done", Self.chatTokenFields(usage))
+        }
 
         func handle(_ events: [ChatCompletionsParser.Event]) throws -> Bool {
             for event in events {
@@ -327,17 +372,13 @@ enum LiveAPI {
                         onFirst()
                         hasOutput = true
                     }
-                    thinking.keep(assembler.push(text)).forEach(onLine)
+                    lines += assembler.push(text)
                 case .finished(let reason):
                     finishReason = reason
                 case .usage(let counts):
                     usage = counts
                 case .done:
-                    if finishReason == "length" {
-                        throw ProviderError.invalidResponse("The reply was cut off.")
-                    }
-                    thinking.keep(assembler.flush()).forEach(onLine)
-                    log?.write("response_done", Self.chatTokenFields(usage))
+                    try finish()
                     return true
                 }
             }
@@ -362,15 +403,8 @@ enum LiveAPI {
             throw ProviderError.from(error, cancelled: Task.isCancelled)
         }
         try Task.checkCancellation()
-        if let finishReason {
-            if finishReason == "length" {
-                throw ProviderError.invalidResponse("The reply was cut off.")
-            }
-            thinking.keep(assembler.flush()).forEach(onLine)
-            log?.write("response_done", Self.chatTokenFields(usage))
-            return
-        }
-        throw ProviderError.streamEnded
+        guard finishReason != nil else { throw ProviderError.streamEnded }
+        try finish()
     }
 
     private static func chatTokenFields(_ usage: ChatTokenUsage?) -> [String: Any] {
@@ -439,16 +473,89 @@ struct LiveReply {
     }
 }
 
-/// Drops a model's thinking from a chat reply. Some servers put `<think>…</think>` into the reply text itself, and a
-/// line in there that reads like a command must never run. A line that opens or closes the block is dropped whole.
-struct ThinkFilter {
-    private var inside = false
-
-    mutating func keep(_ lines: [String]) -> [String] {
-        lines.filter { line in
-            let opens = line.contains("<think>"), closes = line.contains("</think>")
-            defer { inside = closes ? false : (inside || opens) }
-            return !(inside || opens || closes)
+/// Reads the whole reply of a local model. Many are trained to call tools and slip back into that form, or put brackets around
+/// a point, although the prompt asks for a plain line. What such a reply says beyond doubt becomes that plain line; it then
+/// passes the same parser and checks as any other. Nothing is guessed: a missing, extra or unclear value is refused.
+enum LocalReply {
+    static func lines(_ raw: [String]) -> [String] {
+        let text = withoutThinking(raw.joined(separator: "\n"))
+        guard text.contains("<tool_call>") else {
+            return text.split(separator: "\n").map { plainClick(String($0)) }
         }
+        // An unreadable call is refused as a whole, so that no line of its values can run as a command.
+        return [toolCall(text) ?? "<tool_call>"]
+    }
+
+    /// Some servers put a model's thinking into the reply text, and a line in there that reads like a command must never run.
+    /// The opening tag can be missing, because it was part of the prompt: everything before the last closing tag is thinking.
+    static func withoutThinking(_ text: String) -> String {
+        let answer = text.range(of: "</think>", options: .backwards).map { text[$0.upperBound...] } ?? text[...]
+        return String(answer.range(of: "<think>").map { answer[..<$0.lowerBound] } ?? answer)
+    }
+
+    /// The command line of a reply with exactly one call and no command beside it, such as
+    /// `<tool_call><function=click><parameter=point>[500, 986]</parameter></function></tool_call>`.
+    static func toolCall(_ text: String) -> String? {
+        let parts = text.components(separatedBy: "<tool_call>")
+        guard parts.count == 2 else { return nil }
+        let call = parts[1].components(separatedBy: "</tool_call>")
+        let around = [parts[0]] + call.dropFirst()
+        guard !around.contains(where: { $0.split(separator: "\n").contains { (try? Step(line: plainClick(String($0)))) != nil } }),
+              let head = call[0].prefixMatch(of: #/\s*<function[=\s]\s*([a-z_]+)/#), call[0].matches(of: #/<function/#).count == 1 else { return nil }
+        let name = String(head.1), rest = call[0][head.range.upperBound...]
+        guard LiveProfile.localCommands.contains(name) else { return nil }
+        let values = rest.matches(of: #/(?s)<parameter=([^>]*)>\n?(.*?)\n?</parameter>/#).map { (name: String($0.1), value: String($0.2)) }
+        // The whole line as one value: <function=click><parameter=command>click 559 94</parameter>
+        if values.count == 1, values[0].name == "command", values[0].value.hasPrefix(name) {
+            return values[0].value.contains("\n") ? nil : plainClick(values[0].value)
+        }
+        switch name {
+        case "click":
+            return click(rest, values)
+        case "done", "cancel_current_task":
+            return name
+        case "finish":
+            return values.isEmpty ? nil : "finish " + values.map(\.value).joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
+        default:
+            guard values.count == 1 else { return nil }
+            return "\(name) " + values[0].value.replacingOccurrences(of: "\n", with: "\\n")
+        }
+    }
+
+    private static func click(_ rest: Substring, _ values: [(name: String, value: String)]) -> String? {
+        func numbers(_ text: some StringProtocol) -> [String] {
+            String(text).matches(of: #/[\w.\-]+/#).map { String($0.0) }.filter { $0.contains(where: \.isNumber) }
+        }
+        let all = numbers(rest)
+        guard all.count == 2, all.allSatisfy({ $0.allSatisfy { ("0"..."9").contains($0) } }) else { return nil }
+        let point: [String]
+        if let x = values.first(where: { $0.name == "x" }), let y = values.first(where: { $0.name == "y" }) {
+            // In whichever order they were written.
+            point = numbers(x.value) + numbers(y.value)
+            guard numbers(x.value).count == 1, point.count == 2 else { return nil }
+        } else {
+            // Both in one place: one value, right after the command, or one as the name of the other. Two numbers from
+            // different values need not be a point.
+            guard values.filter({ !numbers($0.name + " " + $0.value).isEmpty }).count <= 1 else { return nil }
+            point = all
+        }
+        var line = ["click"] + point
+        for (name, value) in values where numbers(name + " " + value).isEmpty {
+            let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ["left", "right", "double"].contains(value) {
+                line.append(value)
+            } else if ["kind", "button", "type", "click_type"].contains(name) { return nil }
+        }
+        // Two kinds are one value too many for the parser.
+        return line.joined(separator: " ")
+    }
+
+    /// "click <389, 640>", "click(389, 640)" or "click 389 640 [left]" without the brackets, and without a label such as
+    /// "action:" in front. Only a click with exactly two whole numbers, and at most a click kind, is rewritten. Every other
+    /// line stays as it is, so typed text keeps its brackets.
+    static func plainClick(_ line: String) -> String {
+        let pattern = #/(?:[:>*\-\s]|[Aa]ction:|[Cc]ommand:)*click\s*[<(\[]?\s*(\d+)\s*(?:[>)\]]\s*,?|,|\s)\s*[<(\[]?\s*(\d+)\s*[>)\]]?(?:\s+[<(\[]?(left|right|double)[>)\]]?)?\s*/#
+        guard let match = line.wholeMatch(of: pattern) else { return line }
+        return (["click", match.1, match.2] + (match.3.map { [$0] } ?? [])).joined(separator: " ")
     }
 }

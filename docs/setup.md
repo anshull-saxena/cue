@@ -76,7 +76,7 @@ The Messages API has no WebSocket. Open Voice Cursor uses [message threads](http
 
 ## Use a local model
 
-**Experimental.** Typed instructions only; voice is off with a local model even if an OpenAI key is saved. Tested with `mlx-vlm` 0.8.5 serving `mlx-community/Qwen3-VL-4B-Instruct-4bit` on a 24 GB Apple M5, where it passes a 10-target click test in 22 s but fails tasks that need planning several steps.
+**Experimental.** Typed instructions only; voice is off with a local model even if an OpenAI key is saved. Tested with `mlx-vlm` 0.8.5 serving `mlx-community/Qwen3-VL-4B-Instruct-4bit` on a 24 GB Apple M5, where it passes a 10-target click test in 22 s but fails tasks that need planning several steps. Also tried with LM Studio serving `qwen/qwen4-35b-a3b` and `qwen/qwen3.8-27b`, which hit about 23 and 27 of 32 targets on real screenshots.
 
 Open Voice Cursor can talk to a local server on this Mac that speaks the OpenAI-compatible streaming Chat Completions API (`POST http://127.0.0.1:<port>/v1/chat/completions`), such as `mlx-vlm`, LM Studio, Ollama, or llama.cpp. Screenshots and instructions are sent directly to the local server you chose on this Mac; Open Voice Cursor never reads an OpenAI key or connects to OpenAI while **Local model** is selected. Because the local server is outside Open Voice Cursor, what that server logs or forwards is controlled by how you configure it.
 
@@ -88,9 +88,11 @@ python -m mlx_vlm.server --model <model> --host 127.0.0.1 --port 8080
 
 2. Open **Settings…**, expand **Connect a Model**, and select **Local model**.
 3. Enter the server **port** (default `8080`) and the exact **model** name your server expects. No API key is needed or sent.
-4. Choose **Check Model** (this sends a synthetic test image to your local server with a 300-second timeout and automatically finds whether the model answers in image pixels or 0–1000 coordinates), then choose **Start Now**.
+4. Choose **Check Model** (this sends up to six synthetic test images to your local server, each with a 300-second timeout, and finds whether the model clicks better in 0–1000 coordinates or in image pixels), then choose **Start Now**.
 
 With **Local model**, tasks are typing-only, send only the current screenshot, run one command per turn (`click`, `key`, `type`, `wait`, `done`, `finish`, `ask_user`, `cancel_current_task`), skip warm-up requests, and stop after 40 turns.
+
+Replies are capped at 1000 tokens, and servers count a model's thinking toward that. Open Voice Cursor asks for little thinking (`reasoning_effort: "low"`), and leaves the field out if the server refuses it. A reply that is cut off is asked for once more without thinking. If **Check Model** says the reply was cut off, the server or model ignores that request: limit thinking in the server, or load a model that thinks less. **Check Model** only tests clicks on a plain picture, so a model that passes can still miss small targets on a real screen.
 
 For scripted runs, set these defaults before launch (**Check Model** is still needed after each launch):
 
@@ -184,7 +186,7 @@ Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They
 To review what a task saw and did, turn on **Record Sessions for Review** in the menu bar. It is off by default, stays on across restarts once you turn it on, until you turn it off, and never uploads anything. While it is on, a small red dot marks the cloud icon on the capsule during a session. Turning it on affects only subsequent sessions or tasks; turning it off lets events already queued finish writing and records nothing new after that.
 
 - **Location and permissions:** Each recorded session creates a `0700` folder at `~/Library/Logs/SkySteer/recordings/<session>/` with `0600` files.
-- **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw `model_reply` entries with every received line in `lines`/`text`, `processed_lines`, `stream_complete`, and optional `cancelled`/`failure`, `line_rejected` entries, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Earlier screenshots that a request sends again are files already saved with the request that first sent them. Audio, API keys, request headers, and environment variables are never recorded.
+- **What is saved:** `meta.json` (build revision, model, and matching trace filename), `events.jsonl` (typed or final spoken instructions, mid-task additions, requests, raw `model_reply` entries with every received line in `lines`/`text` (a local reply that was cut off is left out), `processed_lines`, `stream_complete`, and optional `cancelled`/`failure`, `line_rejected` entries, commands with full arguments and outcomes, notes, answers, `ask_user` questions and replies, and task outcomes), and the exact JPEG bytes uploaded on each request (plus any full-resolution `inspect` crop). Earlier screenshots that a request sends again are files already saved with the request that first sent them. Audio, API keys, request headers, and environment variables are never recorded.
 - **Passwords:** Even when typing into a password field is refused, the attempted text stays in `command.args.text` and `model_reply`, and any password you speak or type yourself stays in the recorded instruction text. Do not enter or speak passwords while recording is on.
 - **Disk space:** Roughly 170 KB per model request (one JPEG per request), plus a small JSONL log.
 - **How to delete:** Choose **Show Recordings in Finder** from the menu bar and delete individual session folders or the entire `recordings` folder.
