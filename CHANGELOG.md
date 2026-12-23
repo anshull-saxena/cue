@@ -19,9 +19,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Sessions start faster, and the first spoken sentence is recognized as fast as the ones after it. See [PERFORMANCE.md](PERFORMANCE.md).
+- The island follows the screen: from the edge with a wide notch, a small pill around the camera on newer screens. It opens and closes at the full frame rate, and Settings unfolds from it.
+- With Local Whisper the words are usually ready when the talk key is let go of.
+- The look at the result after a task no longer sends the earlier pictures again.
 
 ### Fixed
 
 - **Stop** while a session is still opening keeps it from running.
 - **Task History** no longer crashes on a damaged log line, and keeps what a task used when it is paused.
+- The island jumped down and to the side while it moved.
 - The capsule gives up the keyboard when you click elsewhere with nothing typed.

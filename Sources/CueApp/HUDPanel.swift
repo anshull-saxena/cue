@@ -10,8 +10,10 @@ enum HUDLayout {
     static let openWidth: CGFloat = 376
     static let margin: CGFloat = 8
     static let minSize = CGSize(width: 60, height: 32)
+    /// The most an open island needs: five lines, a button and the row above them.
+    static let openHeight: CGFloat = 300
     /// Transparent room around the card so its shadow is never clipped.
-    static let shadowInsets = EdgeInsets(top: 4, leading: 18, bottom: 20, trailing: 18)
+    static let shadowInsets = EdgeInsets(top: 5, leading: 18, bottom: 20, trailing: 18)
 
     static func insets(attached: Bool) -> EdgeInsets {
         var insets = shadowInsets
@@ -36,9 +38,14 @@ enum HUDLayout {
 }
 
 /// Non-activating panel. It only accepts key status while the user is typing a task.
+///
+/// Its frame never changes while the island in it moves: it takes the room for the movement first, and trims itself to
+/// the island once that is at rest. Clicks around the island go to the app below, as macOS sends none to clear pixels.
 class HUDPanel: NSPanel {
     var allowsKey = false
     var place: ((CGSize) -> CGRect)?
+    /// How large the island is at rest, with the room for its shadow.
+    var rest: (() -> CGSize)?
 
     /// What a right-click or Control-click opens.
     var clickMenu: (() -> NSMenu?)?
@@ -62,40 +69,32 @@ class HUDPanel: NSPanel {
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 
-    private var closing: DispatchWorkItem?
-    /// What the content asked for, also while the window is kept larger.
-    private var wanted: CGSize?
+    private var settling: DispatchWorkItem?
 
-    /// The same size at the place it belongs now.
-    func replace() { setFrame(CGRect(origin: frame.origin, size: wanted ?? frame.size), display: true) }
-
-    // Every resize, including ones the hosting controller makes as content grows, keeps the edge it hangs from fixed.
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
-        closing?.cancel()
-        closing = nil
-        wanted = frameRect.size
-        guard let place else { return super.setFrame(frameRect, display: flag) }
-        let target = place(frameRect.size)
-        let kept = place(CGSize(width: max(target.width, frame.width), height: max(target.height, frame.height)))
-        guard isVisible, kept != target, kept.size == frame.size else { return super.setFrame(target, display: flag) }
-        super.setFrame(kept, display: flag)
-        let work = DispatchWorkItem { [weak self] in self?.finishClosing(target.size) }
-        closing = work
+    /// Call before anything in it moves. `room` is the most the movement can need.
+    func makeRoom(_ room: CGSize) {
+        settling?.cancel()
+        put(CGSize(width: max(room.width, frame.width), height: max(room.height, frame.height)))
+        let work = DispatchWorkItem { [weak self] in
+            self?.settling = nil
+            self?.trim()
+        }
+        settling = work
         DispatchQueue.main.asyncAfter(deadline: .now() + IslandMotion.settle, execute: work)
     }
 
-    private func finishClosing(_ size: CGSize) {
-        closing = nil
-        guard let place else { return }
-        super.setFrame(place(size), display: true)
+    /// To the size of what it shows, at the place it belongs now. During a movement only the place counts.
+    func trim() { put(settling == nil ? rest?() ?? frame.size : frame.size) }
+
+    private func put(_ size: CGSize) {
+        guard let target = place?(size), target != frame else { return }
+        setFrame(target, display: true)
+        // Its new middle counts from now on, so that is no part of the movement that follows.
+        contentView?.layoutSubtreeIfNeeded()
     }
 
     /// The menu bar is no limit: the island hangs from the top edge of the screen.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-
-    override func setFrame(_ frameRect: NSRect, display displayFlag: Bool, animate animateFlag: Bool) {
-        super.setFrame(place?(frameRect.size) ?? frameRect, display: displayFlag, animate: animateFlag)
-    }
 }
 
 @MainActor final class HUDController: ObservableObject {
@@ -114,6 +113,10 @@ class HUDPanel: NSPanel {
     @Published var notch: Notch?
     /// It moved to the bottom, out of the way of the model's pointer.
     @Published var atBottom = false
+    /// What the island shows. Nil without a window, for one in a test: it then shows the newest state at once.
+    @Published var look: IslandLook?
+    /// The size of the island at rest, without the room around it. Read by the window, so nothing is drawn again for it.
+    var islandSize = CGSize(width: 220, height: 36)
     /// Open for a moment by itself, to show the words it heard or how to begin.
     @Published private(set) var peeking = false
     /// Open because the user pointed at it or clicked it.
@@ -208,12 +211,20 @@ class HUDPanel: NSPanel {
                                                          cancel: { [weak self] in self?.cancelTyping() },
                                                          start: { [weak self] in self?.start() },
                                                          history: history))
-        host.sizingOptions = [.preferredContentSize]
+        // Only the panel decides its size. The menu bar is no edge to keep away from.
+        host.sizingOptions = []
+        host.safeAreaRegions = []
         panel.contentViewController = host
-        bubble = AnswerBubbleController(model: model, state: state, history: history) { [weak self] in self?.panel.frame ?? .zero }
+        panel.rest = { [weak self] in self?.restSize ?? .zero }
+        bubble = AnswerBubbleController(model: model, state: state, history: history) { [weak self] in
+            guard let self else { return .zero }
+            return panel.place?(restSize) ?? panel.frame
+        }
         updateScreen()
-        let maxPanelWidth = HUDLayout.maxWidth + HUDLayout.shadowInsets.leading + HUDLayout.shadowInsets.trailing
-        panel.setContentSize(host.sizeThatFits(in: CGSize(width: maxPanelWidth, height: state.maxHeight)))
+        refreshLook()
+        panel.makeRoom(room(for: .compact))
+        host.view.layoutSubtreeIfNeeded()
+        model.objectWillChange.merge(with: state.objectWillChange).sink { [weak self] _ in self?.refreshSoon() }.store(in: &watches)
 
         // Off is a state of the capsule, not its absence: without it nothing on screen would lead back to Cue.
         model.$mode.combineLatest(state.$typing, state.$setupInFront).receive(on: RunLoop.main)
@@ -244,6 +255,46 @@ class HUDPanel: NSPanel {
             .store(in: &watches)
     }
 
+    // MARK: Movement
+
+    private var refreshing = false
+
+    /// Once for all changes of this moment, after they are made.
+    private func refreshSoon() {
+        guard !refreshing else { return }
+        refreshing = true
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshing = false
+            self?.refreshLook()
+        }
+    }
+
+    /// Room first, then the movement, so the window never changes under it.
+    private func refreshLook() {
+        let next = IslandLook.of(model, state)
+        guard let last = state.look else { return state.look = next }
+        guard next != last else { return }
+        let size: IslandSize = last.size == .open || next.size == .open ? .open : .compact
+        // Around a camera the closed island has one size for as long as a session runs. Elsewhere it is as wide as its words.
+        let widens = state.notch?.isPill == true && last.presentation.showsLiveControls != next.presentation.showsLiveControls
+        if size == .open || widens || state.notch == nil || atBottom { panel.makeRoom(room(for: size)) }
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(still ? nil : next.size == .open ? IslandMotion.open : IslandMotion.close) { state.look = next }
+    }
+
+    private func room(for size: IslandSize) -> CGSize {
+        padded(CGSize(width: max(HUDLayout.openWidth, state.notch?.compactWidth(live: true) ?? 0) + 2 * IslandShape.flare,
+                      height: size == .open ? HUDLayout.openHeight : max(HUDStyle.rowHeight, state.notch?.strip ?? 0)))
+    }
+
+    private var restSize: CGSize { padded(state.islandSize) }
+
+    /// Whole and even, so the middle stays on the same pixel whatever the size.
+    private func padded(_ size: CGSize) -> CGSize {
+        let insets = HUDLayout.insets(attached: state.notch?.isPill == false && !atBottom)
+        return CGSize(width: ceil((size.width + insets.leading + insets.trailing) / 2) * 2, height: ceil(size.height + insets.top + insets.bottom))
+    }
+
     /// Type a Task, from the capsule or the menu. Opens the field only; nothing is sent until the user presses Send.
     func typeTask() {
         guard model.canTakeTask else {
@@ -265,6 +316,7 @@ class HUDPanel: NSPanel {
 
     private func beginTyping() {
         state.typing = true
+        refreshLook()
         panel.allowsKey = true
         setVisible(true)
         panel.makeKeyAndOrderFront(nil)
@@ -303,12 +355,13 @@ class HUDPanel: NSPanel {
         guard self.atBottom != atBottom else { return }
         self.atBottom = atBottom
         state.atBottom = atBottom
-        panel.replace()
+        // There it is as wide as its words, so it takes room until its new size is known.
+        panel.makeRoom(room(for: state.look?.size ?? .compact))
     }
 
     private func setVisible(_ visible: Bool) {
         if visible {
-            panel.replace()
+            panel.trim()
             panel.orderFrontRegardless()
         } else {
             state.hoveredControl = nil
@@ -320,7 +373,7 @@ class HUDPanel: NSPanel {
         let notch = Notch(screen: Self.screen)
         if state.notch != notch { state.notch = notch }
         state.maxHeight = HUDLayout.maxContentHeight(in: Self.visible)
-        panel.replace()
+        panel.trim()
     }
 
     private func scheduleDoneDismiss(hud: HUDState, isLive: Bool) {
@@ -361,70 +414,45 @@ struct HUDView: View {
     var start: () -> Void = {}
     var history: () -> Void = {}
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var fieldFocused: Bool
-
-    private var presentation: HUDPresentation {
-        HUDPresentation.make(
-            hud: model.hud,
-            mode: model.mode,
-            starting: model.starting,
-            talking: model.talking,
-            holding: model.holding,
-            talkPending: model.talkPending,
-            microphoneRefused: model.wasRefused(.microphone),
-            voiceAvailable: model.supportsVoice,
-            voiceActivity: model.voiceActivity,
-            isRecording: model.isRecording,
-            notice: model.notice,
-            talkHint: model.talkHint,
-            talkKeyName: model.talkKey.name,
-            typing: hud.typing,
-            answerOpen: hud.answerOpen,
-            doneDismissed: hud.doneDismissed,
-            canContinue: model.canContinue,
-            hovered: hud.hoveredControl
-        )
-    }
 
     private var isBusy: Bool { [.planning, .checking, .blocked].contains(model.hud.phase) }
 
-    /// The notch, while the island hangs from it.
-    private var notch: Notch? { hud.atBottom ? nil : hud.notch }
-
-    private struct Motion: Equatable {
-        let size: IslandSize, bubble: HUDBubbleContent?, typing: Bool, live: Bool
-    }
-
     var body: some View {
-        let viewModel = presentation
-        let size = IslandSize.of(viewModel, busy: isBusy, typing: hud.typing, peeking: hud.peeking, reached: hud.reached)
-        let shape = IslandShape(attached: notch != nil, radius: size == .open ? HUDStyle.openRadius : notch == nil ? HUDStyle.compactHeight / 2 : HUDStyle.notchRadius)
-        VStack(alignment: .leading, spacing: 0) {
+        let look = hud.look ?? IslandLook.of(model, hud)
+        let viewModel = look.presentation, size = look.size
+        let shape = IslandShape(attached: isAttached, radius: size == .open ? HUDStyle.openRadius : notch?.radius ?? HUDStyle.compactHeight / 2)
+        VStack(spacing: 0) {
             if let notch { strip(viewModel, notch: notch, size: size) } else { floatingRow(viewModel, size: size) }
-            if size == .open { opened(viewModel).transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top))) }
+            if size == .open { opened(viewModel, typing: look.typing).frame(width: openWidth).transition(IslandMotion.words) }
         }
-        .frame(width: size == .open ? HUDLayout.openWidth : nil)
-        .padding(.horizontal, notch == nil ? 0 : IslandShape.flare)
+        // The words have their final width at once. The island opens over them, so no line ever breaks anew.
+        .frame(width: size == .open ? openWidth : notch?.compactWidth(live: viewModel.showsLiveControls), alignment: .top)
+        .padding(.horizontal, isAttached ? IslandShape.flare : 0)
         .clipShape(shape)
         .background {
             shape.fill(.black).shadow(color: .black.opacity(size == .open ? 0.35 : 0), radius: 9, y: 5)
                 .contentShape(shape).onTapGesture { hud.reach(true) }
         }
         // Only seen on a dark screen, where black alone has no edge.
-        .overlay { if notch == nil { shape.stroke(HUDStyle.rule, lineWidth: 1) } }
+        .overlay { if !isAttached { shape.stroke(HUDStyle.rule, lineWidth: 1) } }
         .overlay { HUDHoverCursorArea(pointingHand: false) { hud.hover($0, busy: isBusy) } }
-        .animation(reduceMotion ? nil : IslandMotion.spring, value: Motion(size: size, bubble: viewModel.bubble, typing: hud.typing, live: viewModel.showsLiveControls))
-        .padding(HUDLayout.insets(attached: notch != nil))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { hud.islandSize = $0 }
+        .padding(HUDLayout.insets(attached: isAttached))
         .frame(maxHeight: hud.maxHeight, alignment: .top)
         .environment(\.colorScheme, .dark)
         .onDisappear { hud.hoveredControl = nil }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(viewModel.showsLiveControls || model.hud.phase == .failed ? model.hud.title : "Cue Is Off")
         .accessibilityAction(named: "Show Controls") { hud.reach(true) }
-        // The window may be larger for a moment while it closes. The island stays at its edge.
+        // The window is larger while the island moves. The island stays at its edge.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hud.atBottom ? .bottom : .top)
     }
+
+    /// The notch, while the island hangs from it.
+    private var notch: Notch? { hud.atBottom ? nil : hud.notch }
+    private var isAttached: Bool { notch.map { !$0.isPill } ?? false }
+    private var openWidth: CGFloat { max(HUDLayout.openWidth, notch?.compactWidth(live: true) ?? 0) }
 
     private var rule: some View { Rectangle().fill(HUDStyle.rule).frame(height: 1).accessibilityHidden(true) }
 
@@ -433,12 +461,14 @@ struct HUDView: View {
     /// Left and right of the camera. It keeps its place when the island opens.
     private func strip(_ viewModel: HUDPresentation, notch: Notch, size: IslandSize) -> some View {
         HStack(spacing: 0) {
-            cueBadge(viewModel).frame(width: HUDStyle.ear)
-            Spacer(minLength: notch.width)
-            signal(viewModel).frame(width: HUDStyle.ear)
+            cueBadge(viewModel).frame(width: notch.ear)
+            Spacer(minLength: 0)
+            signal(viewModel).frame(width: notch.ear)
         }
-        .frame(width: size == .open ? nil : notch.width + 2 * HUDStyle.ear)
-        .frame(height: notch.height)
+        // Clear of the rounder corners of the open island.
+        .padding(.horizontal, notch.isPill && size == .open ? 9 : 0)
+        .padding(.top, notch.isPill && size == .open ? 4 : 0)
+        .frame(height: notch.strip)
     }
 
     private func floatingRow(_ viewModel: HUDPresentation, size: IslandSize) -> some View {
@@ -447,7 +477,7 @@ struct HUDView: View {
             headline(viewModel)
             if size == .open { Spacer(minLength: 4) }
             signal(viewModel)
-            if size == .open { controls(viewModel).transition(.opacity) }
+            if size == .open { controls(viewModel).transition(IslandMotion.words) }
         }
         .padding(.horizontal, HUDStyle.padding)
         .frame(height: size == .open ? HUDStyle.rowHeight : HUDStyle.compactHeight)
@@ -471,7 +501,7 @@ struct HUDView: View {
     // MARK: Open
 
     @ViewBuilder
-    private func opened(_ viewModel: HUDPresentation) -> some View {
+    private func opened(_ viewModel: HUDPresentation, typing: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if notch != nil {
                 HStack(spacing: 8) {
@@ -481,7 +511,7 @@ struct HUDView: View {
                 }
                 .frame(height: HUDStyle.rowHeight)
             }
-            if hud.typing {
+            if typing {
                 rule
                 composer
             } else if case .status(_, let detail, _, let action, let cost) = viewModel.bubble, detail?.isEmpty == false || action != nil || cost != nil {

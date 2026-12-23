@@ -34,7 +34,7 @@ import CueCore
         XCTAssertNil(controller.windowID, "the user is typing into it")
         model.endSession()
         XCTAssertFalse(controller.atBottom)
-        XCTAssertEqual(panel.frame.minY, top.minY)
+        XCTAssertEqual(panel.frame.maxY, top.maxY)
     }
 
     func testOpensConnectWithoutASession() {

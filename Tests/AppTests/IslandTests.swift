@@ -89,6 +89,25 @@ import XCTest
         XCTAssertNil(hud.heard)
     }
 
+    /// The look follows the screen: from the edge with a wide notch, around the camera where that is a small pill.
+    func testAPillCameraGetsAPillAroundIt() async throws {
+        let pill = Notch(width: 59, height: 40)
+        XCTAssertTrue(pill.isPill)
+        XCTAssertFalse(notch.isPill)
+        XCTAssertEqual([notch.gap, notch.strip], [0, 32])
+        // As far above the camera, which begins 6 points below the edge, as below it.
+        XCTAssertEqual(6 - pill.gap, pill.gap + pill.strip - 40)
+        XCTAssertLessThan(pill.compactWidth(live: false), 115)
+        XCTAssertGreaterThan(pill.compactWidth(live: true) - 2 * pill.ear, 150, "clear of the island of macOS")
+        XCTAssertEqual(notch.compactWidth(live: true), notch.compactWidth(live: false))
+        let model = await connectedModel(FakeBackend(grants: .execute)), hud = HUDController()
+        hud.notch = pill
+        let view = HUDView(model: model, hud: hud, type: {}, submit: {}, cancel: {})
+        XCTAssertEqual(try render(view, name: "pill-off").width, pill.compactWidth(live: false) + 36, accuracy: 1)
+        await model.startExecute()
+        XCTAssertEqual(try render(view, name: "pill-ready").width, pill.compactWidth(live: true) + 36, accuracy: 1)
+    }
+
     func testHangsFromTheTopEdgeOfAScreenWithANotch() {
         let visible = CGRect(x: 0, y: 0, width: 1512, height: 949), top: CGFloat = 982
         for height in [32.0, 180] {
@@ -100,19 +119,29 @@ import XCTest
         XCTAssertEqual(aside.minY, HUDLayout.margin)
     }
 
-    /// The window waits for the closing movement, and ends at the size of the content.
-    func testTheWindowClosesAfterTheIsland() async throws {
-        let panel = ShownPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+    /// The window takes room at once, never changes during a movement, and ends at the size of the island.
+    func testTheWindowKeepsStillWhileTheIslandMoves() async throws {
+        let panel = HUDPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false
-        panel.place = { CGRect(x: 0, y: 500 - $0.height, width: $0.width, height: $0.height) }
-        panel.setFrame(CGRect(x: 0, y: 0, width: 300, height: 200), display: false)
-        panel.setFrame(CGRect(x: 0, y: 0, width: 100, height: 40), display: false)
-        XCTAssertEqual(panel.frame.size, CGSize(width: 300, height: 200))
-        panel.replace()
-        try await Task.sleep(nanoseconds: 700_000_000)
-        XCTAssertEqual(panel.frame, CGRect(x: 0, y: 460, width: 100, height: 40))
-        panel.setFrame(CGRect(x: 0, y: 0, width: 400, height: 90), display: false)
-        XCTAssertEqual(panel.frame.size, CGSize(width: 400, height: 90), "opening never waits")
+        panel.place = { CGRect(x: 200 - $0.width / 2, y: 500 - $0.height, width: $0.width, height: $0.height) }
+        var rest = CGSize(width: 100, height: 40)
+        panel.rest = { rest }
+        panel.trim()
+        XCTAssertEqual(panel.frame, CGRect(x: 150, y: 460, width: 100, height: 40))
+        panel.makeRoom(CGSize(width: 300, height: 200))
+        let room = CGRect(x: 50, y: 300, width: 300, height: 200)
+        rest = CGSize(width: 260, height: 90)
+        for _ in 0..<3 {
+            XCTAssertEqual(panel.frame, room)
+            panel.trim()
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        // Another movement in the middle of the first starts from the same room, also when it needs less.
+        panel.makeRoom(CGSize(width: 100, height: 40))
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(panel.frame, room)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(panel.frame, CGRect(x: 70, y: 410, width: 260, height: 90))
     }
 
     func testDrawsAroundTheNotch() async throws {
@@ -127,7 +156,7 @@ import XCTest
             return try render(view, name: "island-\(name)-plain")
         }
         let off = try draw("off")
-        XCTAssertEqual(off.width, notch.width + 2 * HUDStyle.ear + 2 * IslandShape.flare + 36, accuracy: 1)
+        XCTAssertEqual(off.width, notch.compactWidth(live: false) + 2 * IslandShape.flare + 36, accuracy: 1)
         XCTAssertGreaterThan(try draw("off-reached") { $0.reach(true) }.height, off.height)
         await model.startExecute()
         XCTAssertEqual(try draw("ready"), off, "it does not move when a session starts")
@@ -142,8 +171,4 @@ import XCTest
         model.receive(LabEvent(.finished, run: 3, note: "Done"), generation: model.generation)
         XCTAssertEqual(try draw("done"), off)
     }
-}
-
-private final class ShownPanel: HUDPanel {
-    override var isVisible: Bool { true }
 }

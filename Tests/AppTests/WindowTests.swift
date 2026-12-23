@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 import CueCore
 @testable import CueApp
@@ -15,6 +16,11 @@ import CueCore
             let window = FakeWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
                                     styleMask: [.titled], backing: .buffered, defer: true)
             window.contentViewController = controller
+            opened.append(window)
+            return window
+        }, makeSettings: { [unowned self] view in
+            let window = FakeWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.contentViewController = NSHostingController(rootView: view(SettingsWindow.Fold()))
             opened.append(window)
             return window
         }, openRecordings: { [unowned self] in recordingsRevealed += 1 })

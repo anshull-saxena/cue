@@ -22,6 +22,7 @@ enum CueMain {
     private var items: [Item: NSMenuItem] = [:]
     private let activate: () -> Void
     private let makeWindow: (NSViewController) -> NSWindow
+    private let makeSettings: ((SettingsWindow.Fold) -> SettingsIsland<ConnectView>) -> NSWindow
     private let openRecordings: () -> Void
 
     private enum Item: CaseIterable {
@@ -33,11 +34,13 @@ enum CueMain {
     init(model: AppModel, history: TraceModel? = nil,
          activate: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
          makeWindow: @escaping (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) },
+         makeSettings: @escaping ((SettingsWindow.Fold) -> SettingsIsland<ConnectView>) -> NSWindow = { SettingsWindow($0) },
          openRecordings: (() -> Void)? = nil) {
         self.model = model
         self.history = history ?? TraceModel()
         self.activate = activate
         self.makeWindow = makeWindow
+        self.makeSettings = makeSettings
         self.openRecordings = openRecordings ?? { Self.revealRecordings(at: SessionRecorder.defaultFolder) }
     }
 
@@ -148,9 +151,48 @@ enum CueMain {
 
     // MARK: Windows
 
+    /// Settings unfolds from the island at the top of the screen.
     func showConnect() {
-        show("connect", title: "Connect a Model",
-             ConnectView(model: model, start: { [weak self] in Task { await self?.startFromSetup() } }))
+        activate()
+        if windows["connect"] == nil {
+            let window = makeSettings { [model] fold in
+                SettingsIsland(fold: fold) { [weak self] in
+                    ConnectView(model: model, start: { Task { await self?.startFromSetup() } }, close: fold.close,
+                                room: fold.room, strip: fold.notch?.strip ?? 40)
+                }
+            }
+            (window as? SettingsWindow)?.onFold = { [weak self] in
+                self?.hud?.state.setupInFront = false
+                self?.waitForMac()
+            }
+            window.title = "Connect a Model"
+            window.isReleasedWhenClosed = false
+            window.identifier = NSUserInterfaceItemIdentifier("connect")
+            window.delegate = self
+            windows["connect"] = window
+        }
+        returning?.cancel()
+        (windows["connect"] as? SettingsWindow)?.fold.isLive = model.hasLive
+        if windows["connect"]?.isMiniaturized == true { windows["connect"]?.deminiaturize(nil) }
+        windows["connect"]?.makeKeyAndOrderFront(nil)
+    }
+
+    private var settingsAway: Bool { (windows["connect"] as? SettingsWindow)?.isAway == true }
+    private var returning: Task<Void, Never>?
+
+    /// Settings folds away while macOS asks for a permission. Once it is given, the next step comes back by itself.
+    private func waitForMac() {
+        returning?.cancel()
+        guard settingsAway, Permission.allCases.contains(where: { model.permissions[$0] != true }) else { return }
+        let before = model.permissions
+        returning = Task { [weak self] in
+            for _ in 0..<300 {
+                guard (try? await Task.sleep(nanoseconds: 1_000_000_000)) != nil, let self, settingsAway else { return }
+                await model.refreshPermissions()
+                guard !Task.isCancelled else { return }
+                if Permission.allCases.contains(where: { self.model.permissions[$0] == true && before[$0] != true }) { return showConnect() }
+            }
+        }
     }
 
     /// Setup gets out of the way of the target once Execute runs, and stays to say why when it does not.
@@ -191,12 +233,11 @@ enum CueMain {
         let host = NSHostingController(rootView: view)
         let window = makeWindow(host)
         window.title = title
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        // One surface from edge to edge. The views have their own titles, and setup is as tall as its content.
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        // One surface from edge to edge. The views have their own titles.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.backgroundColor = NSColor(Theme.background)
-        if id != "connect" { window.styleMask.insert(.resizable) }
         window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier(id)
         window.delegate = self
@@ -226,12 +267,16 @@ enum CueMain {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        // Back from the browser or System Settings: go on where the user was.
+        if settingsAway { showConnect() }
         Task { await model.refreshPermissions() }
     }
 
     func windowWillClose(_ notification: Notification) {
         setupLeft(notification)
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
+        // Settings is kept as it is, so it unfolds at once the next time.
+        if window is SettingsWindow { return }
         windows[id] = nil
     }
 }

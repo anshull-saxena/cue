@@ -25,14 +25,10 @@ struct CueMark: View {
     static let framesPerSecond: Double = 30
 
     var body: some View {
-        Group {
-            if mood == .resting || isStill || reduceMotion {
-                canvas(time: nil)
-            } else {
-                TimelineView(.animation(minimumInterval: 1 / Self.framesPerSecond)) { timeline in
-                    canvas(time: timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600))
-                }
-            }
+        let isStill = mood == .resting || isStill || reduceMotion
+        // One view for every mood. Two would fade into each other, each in its own place, while the island moves.
+        TimelineView(.animation(minimumInterval: 1 / Self.framesPerSecond, paused: isStill)) { timeline in
+            canvas(time: isStill ? nil : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)

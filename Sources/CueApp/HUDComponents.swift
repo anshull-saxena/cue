@@ -64,7 +64,8 @@ struct HUDHoverCursorArea: NSViewRepresentable {
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
+            // `inVisibleRect` follows the size by itself, also while the island moves.
+            guard trackingAreas.isEmpty else { return }
             addTrackingArea(
                 NSTrackingArea(
                     rect: .zero,

@@ -22,7 +22,7 @@ The time is from the end of the sound to the text. "Languages" is **English and 
 - Silence and noise are recognized as such in 6 to 9 ms, without asking Whisper.
 - Loading takes 0.3 seconds once macOS has the model in memory, 0.7 when it has not, and took 4 seconds the very first time, while macOS prepared the GPU code. It happens while a session starts, not with the first sentence.
 - The first sentence of a session takes as long as the next ones, 0.15 seconds for a short command. It took 0.36 seconds before the warm-up used the size of a short command.
-- The talk key adds 150 ms after the release, so the last word is whole.
+- The talk key listens 150 ms on after the release, so the last word is whole. Whisper does not wait for that: it starts as soon as you pause, while the key is still down, and its words are used only if nothing more was said. Let go 0.2 seconds after the last word and they are there 0 to 32 ms after the recording ends, instead of 150 to 210, with the same words for eight sentences in English, Hindi and both.
 
 **Fast** looks at a shorter window than the 30 seconds Whisper is made for. That is where the time goes for a short command, and the words were nearly the same.
 
@@ -41,3 +41,10 @@ The time is from the end of the sound to the text. "Languages" is **English and 
 ## Measure again
 
 `Task History > Show Steps` shows the times of each task. For Whisper alone, run `testRealWhisper` as described in [ARCHITECTURE.md](ARCHITECTURE.md#tests).
+
+## The island
+
+Filmed and timed on a 120 Hz screen with `CUE_MOTION=folder swift test --filter IslandMotionTests`, which shows Cue's own window for some seconds:
+
+- It opens and closes at 120 frames a second and never leaves the middle or its edge. Its window makes room before a movement and does not change during it.
+- Settings is built once, in about 0.2 seconds at launch. After that it unfolds within a frame.

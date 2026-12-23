@@ -10,6 +10,11 @@ struct ConnectView: View {
 
     @ObservedObject var model: AppModel
     let start: () -> Void
+    /// Folds it back into the island. Nil in a window of its own.
+    var close: (() -> Void)?
+    var room: CGFloat = .infinity
+    /// The height beside the camera.
+    var strip: CGFloat = 44
     /// What the user has opened or folded by hand, until the step itself moves on.
     @State private var unfolded: [Step: Bool] = [:]
     /// Other was chosen, so the model field shows even while it still holds an offered model.
@@ -20,7 +25,7 @@ struct ConnectView: View {
     static let width: CGFloat = 640
 
     var body: some View {
-        VStack(spacing: 0) {
+        ScrollingMiddle(room: room) {
             header
             ScrollView {
                 VStack(spacing: 0) {
@@ -33,11 +38,10 @@ struct ConnectView: View {
                 .padding(.bottom, Theme.medium)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .fixedSize(horizontal: false, vertical: true)
             footer
         }
         .frame(width: Self.width)
-        .background(Theme.background)
+        .background(close == nil ? Theme.background : .black)
         .foregroundStyle(Theme.text)
         .onChange(of: model.hasRequiredAccess) { unfolded = [:] }
         .onChange(of: model.vision == .passed) { unfolded[.openAI] = nil }
@@ -59,9 +63,15 @@ struct ConnectView: View {
             HStack(spacing: Theme.medium) {
                 CueMark(mood: .resting, size: 26)
                 Text("Cue").font(Theme.title)
+                Spacer()
+                if let close {
+                    HUDIconButton(label: "Close Settings", hint: "Esc does the same.", onHover: { _ in }, action: close) {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(HUDStyle.glyph)
+                    }
+                }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Cue")
+            // Left and right of the camera, as the island has it.
+            .frame(height: close == nil ? nil : max(strip, 40) + 8)
             Text(headline).font(Theme.headline).tracking(-0.9).accessibilityAddTraits(.isHeader)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
