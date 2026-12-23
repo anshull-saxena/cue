@@ -1,6 +1,6 @@
 # Architecture and Task Flow
 
-Open Voice Cursor is a single native Swift macOS menu-bar app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. It uses Apple frameworks and the Swift standard library only, with no third-party Swift packages, no CLI, and no offline demo product.
+Open Voice Cursor is a single native Swift macOS menu-bar app built around `LiveBrain`, OpenAI Responses or Claude Messages tasks, and OpenAI Realtime voice transcription. It uses Apple frameworks and the Swift standard library only, with no third-party Swift packages, no CLI, and no offline demo product.
 
 ## How a task runs
 
@@ -10,7 +10,7 @@ flowchart TD
     V["Talk"] -->|audio| R["OpenAI realtime transcription"]
     R -->|text| C
     M["Main display"] -->|local frames| F["ScreenCaptureKit"]
-    F -->|current screenshot each turn, earlier ones on a fresh context| P["OpenAI Responses API"]
+    F -->|current screenshot each turn, earlier ones on a fresh context| P["OpenAI Responses API or Claude Messages API"]
     C --> P
     P -->|streamed text| L["Parse one action line"]
     L --> G["Check target and local policy"]
@@ -25,6 +25,7 @@ flowchart TD
 ### Streaming and pre-click verification
 
 - `LiveBrain` reads complete action lines as they stream from the OpenAI Responses API. Turns within one task share a WebSocket and send only what is new, falling back to HTTPS when the WebSocket path is unavailable. The WebSocket opens with the session. If it is gone, opening the task field, holding the talk key or turning on hands-free connects again without sending a request.
+- With Claude, `ClaudeThread` takes the place of the WebSocket: a task is a message thread over HTTPS, and each request names the reply it goes on from and sends only what is new. A thread that cannot go on is replaced by a new one with the whole context, and a server that refuses threads gets plain requests.
 - Open Voice Cursor can begin checking one parsed action against the latest local ScreenCaptureKit frame while the model is still streaming the next line.
 - Before clicking, Open Voice Cursor compares the window at the target coordinates and the pixels around the proposed click with what the model saw. If the window changed or enough pixels differ, it drops the click and the rest of that response so the next turn can re-read the screen. Open Voice Cursor's own windows are not in the picture, so they are left out of what the model saw; one that covers the target now still refuses the click.
 - A command runs even when Accessibility cannot read its target or the focused field, and nobody is asked to approve it. The task log marks it `unreadable`. Blocked apps and shortcuts, Open Voice Cursor's own windows, secure input, the display, the windows, the pixels at a click, the app in front and how much of the screen changed are still checked. Whether the keyboard is still in the same field is checked only if that field could be read when the model looked or when an earlier key of the reply was sent. In an app without Accessibility a password field cannot be recognized unless secure input is on. Before typing into a field it cannot read, Open Voice Cursor asks the app once for its accessibility tree and waits up to 0.3 seconds for it.
@@ -64,7 +65,7 @@ flowchart TD
 | Target | Responsibility |
 | --- | --- |
 | `Sources/SkySteerApp` | Setup (`Connect OpenAI`), menu bar, explicit start of Execute, floating capsule, and Task History UI. |
-| `Sources/LiveBrain` | OpenAI Responses requests, WebSocket and HTTPS fallback, connection warm-up, action-line parser, pre-click screen/window/pixel target checks, Accessibility password-field and secure-input checks, action ledger, and input gate. |
+| `Sources/LiveBrain` | OpenAI Responses requests (WebSocket with HTTPS fallback), Claude Messages requests (message threads), connection warm-up, action-line parser, pre-click screen/window/pixel target checks, Accessibility password-field and secure-input checks, action ledger, and input gate. |
 | `Sources/Providers` | OpenAI model verification, warm-up throttling, and OpenAI Realtime voice transcription. |
 | `Sources/MacDesktop` | macOS permissions, takeover monitoring through an event tap that passes every event on unchanged, and `CGEvent` mouse/keyboard synthesis. |
 | `Sources/SkySteerCore` | Shared domain contracts (commands, desktop/window metadata, frames, events, rejections) and static hard-line policy lists (blocked app bundle IDs and the log out and lock screen key chords). |
