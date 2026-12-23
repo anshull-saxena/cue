@@ -40,7 +40,8 @@ import_certificate() {
   security import "$1/cue.p12" -k "$2" -P "$password" -T /usr/bin/codesign >/dev/null
 }
 
-has_certificate() { security find-identity -v -p codesigning | grep -qF "\"${NAME}\""; }
+# Not through a pipe: grep -q ends at the first match, and with pipefail the command it cuts off counts as failed.
+has_certificate() { grep -qF "\"${NAME}\"" <<< "$(security find-identity -v -p codesigning)"; }
 
 # For its test: only the functions.
 [[ "${1:-}" == "--functions" ]] && return 0
@@ -69,7 +70,7 @@ fi
 echo "Building. If macOS asks whether codesign may use the key, choose Always Allow."
 unset CODESIGN_IDENTITY
 Scripts/install.sh --no-open
-if ! codesign -dvv "$APP" 2>&1 | grep -qF "Authority=${NAME}"; then
+if ! grep -qF "Authority=${NAME}" <<< "$(codesign -dvv "$APP" 2>&1)"; then
   echo "Cue was installed, but not signed with \"${NAME}\". Its permissions were left as they are. Run this again and choose Always Allow." >&2
   exit 1
 fi
