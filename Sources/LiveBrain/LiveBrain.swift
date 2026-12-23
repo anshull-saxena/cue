@@ -48,8 +48,8 @@ public struct Sent: Sendable {
     static let maxEmptyReplies = 3
     /// Switches to another app in a row, with nothing done in between, before the model is told so.
     static let maxIdleSwitches = 4
-    /// How long the end of a reply may still take once the rest of it is dropped, in ms. Only on the WebSocket, whose reply
-    /// the next request can go on from.
+    /// How long the end of a reply may still take once the rest of it is dropped, in ms. Only where the next request
+    /// can go on from the reply.
     static let replyTail = 150.0
     /// Refusals that mean the user spoke, stopped or took over, not that the plan failed.
     private static let interruptions: Set<String> = ["superseded", "speaking", "stopped", "cancelled"]
@@ -70,11 +70,11 @@ public struct Sent: Sendable {
     private var taskStartUtterance: Int?, askedQuestion: String?
     private let onEvent: (LabEvent) -> Void
     private let reader: LiveReader
-    /// The session's lasting connection. Nil means HTTPS for every request.
-    private let socket: LiveSocket?
+    /// What lets a request go on from the reply before it. Nil means the whole context over HTTPS for every request.
+    private let socket: (any LiveConnection)?
     /// What the next request may go on from instead of carrying the whole context.
     private var chain: LiveSocket.Chain?
-    /// The socket could not serve this task, so the rest of it stays on HTTPS.
+    /// The socket could not serve this task, so the rest of it sends the whole context over HTTPS.
     private var socketFailed = false
 
     private var history: [[String: Any]] = []
@@ -122,12 +122,17 @@ public struct Sent: Sendable {
 
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
                 gate: LiveGate = LiveGate(), log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
-                connect: (@Sendable () throws -> any ResponsesChannel)? = nil, recorder: SessionRecorder? = nil) {
+                connect: (@Sendable () throws -> any ResponsesChannel)? = nil, transport: (any HTTPTransport)? = nil,
+                recorder: SessionRecorder? = nil) {
         (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
             = (options, key, frames, desktop, gate, log, onEvent)
         self.recorder = recorder
-        socket = options.provider.usesWebSocket ? connect.map { LiveSocket(log: log, connect: $0) } : nil
-        let provider = options.provider
+        let provider = options.provider, transport = transport ?? URLSessionTransport.shared
+        switch provider.wireFormat {
+        case .responses: socket = connect.map { LiveSocket(log: log, connect: $0) }
+        case .messages: socket = ClaudeThread(key: key, transport: transport)
+        case .chatCompletions: socket = nil
+        }
         let defaultSession = LiveAPI.session(for: provider)
         self.reader = reader ?? { request, log, first, line in
             switch provider.wireFormat {
@@ -136,6 +141,11 @@ public struct Sent: Sendable {
             case .chatCompletions:
                 try await LiveAPI.readChat(request, localAddress: provider.destinationAddress, log: log,
                                            session: defaultSession, onFirst: first, onLine: line)
+            case .messages:
+                log?.write("request_sent", ["transport": "http", "host": provider.destinationHost, "chained": false,
+                                            "body_bytes": request.httpBody?.count ?? 0])
+                do { try await ClaudeAPI.read(request, transport: transport, log: log, onFirst: first, onLine: line) } catch
+                    let refused as ClaudeAPI.Refused { throw refused.error }
             }
         }
         executor = Executor(sink: sink, gate: gate, desktop: desktop, frames: frames)
@@ -390,8 +400,12 @@ public struct Sent: Sendable {
     nonisolated static func primeRequest(options: LiveOptions, key: String) throws -> URLRequest {
         var options = options
         options.effort = ReasoningEffort.standard.rawValue
-        let body = LiveAPI.body(options: options, history: [], words: ["role": "user", "content": "Instruction: none yet. Write done."],
-                                frame: SyntheticScreen.frame())
+        let words = ["role": "user", "content": "Instruction: none yet. Write done."]
+        if options.provider.wireFormat == .messages {
+            let input = LiveAPI.input(history: [], words: words, frame: SyntheticScreen.frame())
+            return try ClaudeAPI.request(options: options, key: key, body: ClaudeAPI.body(options: options, input: input))
+        }
+        let body = LiveAPI.body(options: options, history: [], words: words, frame: SyntheticScreen.frame())
         return try LiveAPI.request(options: options, key: key, body: body)
     }
 
@@ -399,29 +413,33 @@ public struct Sent: Sendable {
         guard options.provider.supportsWarmUp else { return }
         guard let request = try? primeRequest(options: options, key: key) else { return }
         Task.detached {
-            let first = await LiveAPI.prime(request)
+            let first = options.provider.wireFormat == .messages ? await ClaudeAPI.prime(request) : await LiveAPI.prime(request)
             log?.write("prime_done", first.map { ["first_output_ms": ($0 * 10).rounded() / 10] } ?? [:])
         }
     }
 
-    /// Runs Check Model for a Chat Completions provider using the same request builder, SSE reader, `<think>` filter,
-    /// line parser, and `VisionMarker` hit test as a real turn. Sends one request with the 0–1000 prompt, evaluates
-    /// the returned click as both image pixels and 0–1000 coordinates, and returns the unique matching unit.
+    /// Runs Check Model with the same request builder, SSE reader, line parser, and `VisionMarker` hit test as a real
+    /// turn. A local model gets the 0–1000 prompt; its click is evaluated as both image pixels and 0–1000 coordinates,
+    /// and the unique matching unit is returned. Claude has to answer in pixels, as in a task.
     @discardableResult
     public nonisolated static func checkVision(config: ProviderConfig, marker: VisionMarker = .randomUnambiguous(),
-                                               session: URLSession? = nil) async throws -> CoordinateSpace {
+                                               session: URLSession? = nil,
+                                               transport: any HTTPTransport = URLSessionTransport.shared) async throws -> CoordinateSpace {
         try config.validate()
         try Task.checkCancellation()
         var options = LiveOptions(config: config)
-        options.coordinates = .thousandths
+        let isClaude = config.provider.wireFormat == .messages
+        if isClaude { options.effort = ReasoningEffort.standard.rawValue } else { options.coordinates = .thousandths }
         let profile = options.profile
         let jpeg = try ImageEncoder.jpeg(marker.frame())
         let size = CGSize(width: marker.width, height: marker.height)
         let frame = LiveFrame(id: 1, jpeg: jpeg, geometry: LiveGeometry(display: CGRect(origin: .zero, size: size), pixels: size),
                               capturedAt: nowMs())
         let history: [[String: Any]] = [["role": "user", "content": "Instruction: \(VisionMarker.task)"]]
-        let body = LiveAPI.chatBody(options: options, history: history, frame: frame)
-        let request = try LiveAPI.chatRequest(options: options, body: body)
+        let request = try isClaude
+            ? ClaudeAPI.request(options: options, key: config.apiKey ?? "",
+                                body: ClaudeAPI.body(options: options, input: LiveAPI.input(history: history, words: nil, frame: frame)))
+            : LiveAPI.chatRequest(options: options, body: LiveAPI.chatBody(options: options, history: history, frame: frame))
         final class LineCollector: @unchecked Sendable {
             private let lock = NSLock()
             private var lines: [String] = []
@@ -430,6 +448,11 @@ public struct Sent: Sendable {
         }
         let collector = LineCollector()
         let readTask = Task {
+            if isClaude {
+                do { try await ClaudeAPI.read(request, transport: transport, log: nil, onFirst: {}, onLine: { collector.add($0) }) } catch
+                    let refused as ClaudeAPI.Refused { throw refused.error }
+                return
+            }
             try await LiveAPI.readChat(request, localAddress: config.provider.destinationAddress, log: nil,
                                        session: session ?? LiveAPI.session(for: config.provider),
                                        onFirst: {}, onLine: { collector.add($0) })
@@ -481,9 +504,9 @@ public struct Sent: Sendable {
         switch (asPixels, asThousandths) {
         case (true, false):
             return .pixels
-        case (false, true):
+        case (false, true) where !isClaude:
             return .thousandths
-        case (false, false):
+        case (false, _):
             throw ProviderError.visionCheckFailed("the click missed the marker")
         case (true, true):
             throw ProviderError.visionCheckFailed("the coordinate unit could not be determined")
@@ -650,7 +673,7 @@ public struct Sent: Sendable {
 
     private func pushBack() {
         pushbacks += 1
-        let offered = OpenAIModel.efforts(for: options.model)
+        let offered = options.provider.efforts(for: options.model)
         if let current = ReasoningEffort(rawValue: effort), let index = offered.firstIndex(of: current), index + 1 < offered.count {
             effort = offered[index + 1].rawValue
         }

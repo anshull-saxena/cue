@@ -67,11 +67,14 @@ public enum WireFormat: String, Equatable, Sendable {
     case responses
     /// OpenAI-compatible stateless streaming Chat Completions (`POST /v1/chat/completions`).
     case chatCompletions
+    /// Anthropic Messages API over streaming HTTPS, continued as message threads that carry only what is new.
+    case messages
 
     public var pathSuffix: String {
         switch self {
         case .responses: return "/responses"
         case .chatCompletions: return "/chat/completions"
+        case .messages: return "/messages"
         }
     }
 }
@@ -80,11 +83,13 @@ public enum WireFormat: String, Equatable, Sendable {
 /// Adding another provider later is a new case here rather than a new code path through the app.
 public enum ModelProvider: Equatable, Sendable {
     public static let openAIBaseURL = "https://api.openai.com/v1"
+    public static let anthropicBaseURL = "https://api.anthropic.com/v1"
     public static let localHost = "127.0.0.1"
     public static let defaultLocalPort = 8080
     public static let validPortRange = 1...65535
 
     case openAI
+    case anthropic
     /// A local OpenAI-compatible Chat Completions server fixed to `http://127.0.0.1:<port>/v1/chat/completions`.
     case local(port: Int = ModelProvider.defaultLocalPort)
 
@@ -92,6 +97,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var id: String {
         switch self {
         case .openAI: return "openai"
+        case .anthropic: return "anthropic"
         case .local: return "local"
         }
     }
@@ -100,6 +106,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var baseURLString: String {
         switch self {
         case .openAI: return Self.openAIBaseURL
+        case .anthropic: return Self.anthropicBaseURL
         case .local(let port): return "http://\(Self.localHost):\(port)/v1"
         }
     }
@@ -107,8 +114,8 @@ public enum ModelProvider: Equatable, Sendable {
     /// Full HTTP endpoint for this provider's wire format, or `nil` when invalid.
     public var endpoint: URL? {
         switch self {
-        case .openAI:
-            return URL(string: Self.openAIBaseURL + wireFormat.pathSuffix)
+        case .openAI, .anthropic:
+            return URL(string: baseURLString + wireFormat.pathSuffix)
         case .local(let port):
             guard Self.validPortRange.contains(port) else { return nil }
             return URL(string: "http://\(Self.localHost):\(port)/v1/chat/completions")
@@ -119,6 +126,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var requiresKey: Bool {
         switch self {
         case .openAI: return true
+        case .anthropic: return true
         case .local: return false
         }
     }
@@ -127,6 +135,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var wireFormat: WireFormat {
         switch self {
         case .openAI: return .responses
+        case .anthropic: return .messages
         case .local: return .chatCompletions
         }
     }
@@ -134,10 +143,11 @@ public enum ModelProvider: Equatable, Sendable {
     /// Whether LiveBrain opens a Responses WebSocket for this provider.
     public var usesWebSocket: Bool { wireFormat == .responses }
 
-    /// Whether the provider accepts `reasoning.effort`.
+    /// Whether the provider lets a task choose how much the model reasons.
     public var supportsReasoning: Bool {
         switch self {
         case .openAI: return true
+        case .anthropic: return true
         case .local: return false
         }
     }
@@ -146,6 +156,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var supportsServiceTier: Bool {
         switch self {
         case .openAI: return true
+        case .anthropic: return false
         case .local: return false
         }
     }
@@ -154,14 +165,16 @@ public enum ModelProvider: Equatable, Sendable {
     public var supportsWarmUp: Bool {
         switch self {
         case .openAI: return true
+        case .anthropic: return true
         case .local: return false
         }
     }
 
-    /// Whether voice transcription is available when this provider is selected.
+    /// Whether voice can be used with this provider. Speech always goes to OpenAI under an OpenAI key, also for Claude.
     public var supportsVoice: Bool {
         switch self {
         case .openAI: return true
+        case .anthropic: return true
         case .local: return false
         }
     }
@@ -170,6 +183,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var isLocal: Bool {
         switch self {
         case .openAI: return false
+        case .anthropic: return false
         case .local: return true
         }
     }
@@ -177,7 +191,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Request timeout in seconds. Local models may need time to load weights.
     public var requestTimeout: TimeInterval {
         switch self {
-        case .openAI: return 60
+        case .openAI, .anthropic: return 60
         case .local: return 300
         }
     }
@@ -186,6 +200,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var destinationHost: String {
         switch self {
         case .openAI: return "api.openai.com"
+        case .anthropic: return "api.anthropic.com"
         case .local: return Self.localHost
         }
     }
@@ -193,7 +208,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Host and port (when non-default) for user-facing notices and disclosures.
     public var destinationAddress: String {
         switch self {
-        case .openAI: return "api.openai.com"
+        case .openAI, .anthropic: return destinationHost
         case .local(let port): return "\(Self.localHost):\(port)"
         }
     }
@@ -201,7 +216,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Checks provider-specific constraints without touching the network.
     public func validate() throws {
         switch self {
-        case .openAI:
+        case .openAI, .anthropic:
             return
         case .local(let port):
             guard Self.validPortRange.contains(port) else {
@@ -231,6 +246,25 @@ public struct OpenAIModel: Sendable, Equatable, Identifiable {
     }
 }
 
+/// The Claude model setup offers.
+public enum ClaudeModel {
+    public static let sonnet = "claude-sonnet-5-6"
+    public static let sonnetName = "Claude Sonnet 5.6"
+    /// Thinking cannot be turned off on Sonnet 5.6, so there is no `none`.
+    public static let efforts: [ReasoningEffort] = [.low, .medium, .high, .xhigh, .max]
+}
+
+extension ModelProvider {
+    /// The efforts a model of this provider may be sent. Empty when the provider takes none.
+    public func efforts(for model: String) -> [ReasoningEffort] {
+        switch self {
+        case .openAI: return OpenAIModel.efforts(for: model)
+        case .anthropic: return ClaudeModel.efforts
+        case .local: return []
+        }
+    }
+}
+
 /// One model connection. Lives in memory only; the key is never part of `description`,
 /// `debugDescription`, mirrors, or any request other than one to a provider that requires it.
 public struct ProviderConfig: Sendable, Equatable {
@@ -254,7 +288,7 @@ public struct ProviderConfig: Sendable, Equatable {
 
     /// Whether the model accepts the effort, so a task is never sent one its model page leaves out.
     public var supportsEffort: Bool {
-        !provider.supportsReasoning || OpenAIModel.efforts(for: model).contains(effort)
+        !provider.supportsReasoning || provider.efforts(for: model).contains(effort)
     }
 
     /// Host that receives pictures and instructions.

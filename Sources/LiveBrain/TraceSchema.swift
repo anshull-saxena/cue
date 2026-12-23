@@ -63,7 +63,7 @@ enum TraceSchema {
     static let words: [String: Set<String>] = [
         "state": Set(ActionRecord.State.allCases.map(\.rawValue)),
         "event": events, "brain": ["live"], "name": Set(CommandSpec.all.map(\.name)), "reason": reasons, "outcome": outcomes,
-        "failure": failures, "transport": ["ws", "http"], "host": ["api.openai.com", "127.0.0.1"],
+        "failure": failures, "transport": ["ws", "http"], "host": ["api.openai.com", "api.anthropic.com", "127.0.0.1"],
         // The tier the server says it used.
         "tier": ["auto", "default", "fast", "flex", "priority", "scale"],
         // Asked for in `request_sent`, reported by the server in `response_done`.

@@ -30,7 +30,24 @@ struct LiveRequest: @unchecked Sendable {
         case .chatCompletions:
             let body = LiveAPI.chatBody(options: options, history: history, frame: frame, focus: focus)
             return try LiveAPI.chatRequest(options: options, body: body)
+        case .messages:
+            return try ClaudeAPI.request(options: options, key: key, body: ClaudeAPI.body(options: options, input: input(chain: nil)))
         }
+    }
+
+    /// What the model has not seen yet: everything, or with a chain only what came after that reply.
+    private func input(chain: LiveSocket.Chain?) -> [[String: Any]] {
+        LiveAPI.input(history: chain.map { Array(history[$0.from...]) } ?? history, words: nil, frame: frame, focus: focus,
+                      detail: detail, notes: chain == nil ? notes : nil, earlier: chain == nil ? earlier : [])
+    }
+
+    /// One request of a Claude message thread. With a chain it carries only what is new since that reply.
+    func thread(chain: LiveSocket.Chain?, key: String) throws -> URLRequest {
+        var body = ClaudeAPI.body(options: options, input: input(chain: chain), includesSystem: chain == nil)
+        body["thread"] = chain.map { ["type": "continue", "previous_message_id": $0.responseID] } ?? ["type": "create"]
+        // Caches each turn for the next one, which reads all pictures so far again. Fixed for the thread, like the effort.
+        body["cache_control"] = ["type": "ephemeral"]
+        return try ClaudeAPI.request(options: options, key: key, body: body, isThread: true)
     }
 
     /// One `response.create`. With a chain it carries only what is new since that reply.
@@ -42,6 +59,24 @@ struct LiveRequest: @unchecked Sendable {
         body["stream_id"] = lane
         body["previous_response_id"] = chain?.responseID
         return try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+    }
+}
+
+/// A connection on which a request can go on from the reply before it, so that it carries only what is new.
+protocol LiveConnection: AnyObject, Sendable {
+    /// Gets ready for a request that is about to come. Sends no content.
+    func open()
+    func close()
+    /// Hands over each complete line as it arrives and returns what the next request may go on from. Throws
+    /// `LiveSocket.Unavailable` when only a plain request with the whole context can help.
+    func respond(_ request: LiveRequest, log: LiveRunLog?, onFirst: () -> Void,
+                 onLine: (String) -> Void) async throws -> LiveSocket.Chain?
+}
+
+extension LiveSocket: LiveConnection {
+    func respond(_ request: LiveRequest, log: LiveRunLog?, onFirst: () -> Void,
+                 onLine: (String) -> Void) async throws -> Chain? {
+        try await respond(request, steering: nil, log: log, onFirst: onFirst, onLine: onLine)
     }
 }
 
@@ -58,6 +93,8 @@ final class LiveSocket: @unchecked Sendable {
         var from = 0
         /// Lines in the reply, to compare with what was run.
         let lines: Int
+        /// Only Claude cannot change it on the way.
+        var effort = ""
     }
 
     /// The socket cannot serve this request and nothing of a reply has come in, so HTTPS may.
@@ -217,7 +254,7 @@ final class LiveSocket: @unchecked Sendable {
     /// Sends one request and hands over each complete line as it arrives. Returns what the next request may go on from.
     /// Sends again only while nothing of a reply has come in, and at most once for each reason.
     /// With `steering`, corrections can go into the running reply. Once one was sent, nothing is sent again.
-    func respond(_ request: LiveRequest, steering: LiveSteering? = nil, log: LiveRunLog?, onFirst: () -> Void,
+    func respond(_ request: LiveRequest, steering: LiveSteering?, log: LiveRunLog?, onFirst: () -> Void,
                  onLine: (String) -> Void) async throws -> Chain? {
         defer { steering?.end() }
         var tried: Set<String> = [], chain = request.chain

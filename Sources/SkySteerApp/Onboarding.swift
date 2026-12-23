@@ -122,29 +122,25 @@ struct ConnectView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(maxWidth: 210, alignment: .leading)
+                        .frame(maxWidth: 270, alignment: .leading)
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, Theme.small)
-                    if model.draft.provider == .openAI {
-                        openAIFields
-                    } else {
-                        localFields
-                    }
+                    if model.draft.provider == .local { localFields } else { keyFields }
                 }
             }
         }
     }
 
     @ViewBuilder
-    private var openAIFields: some View {
+    private var keyFields: some View {
         HStack(spacing: Theme.medium) {
-            SecureField("API key", text: $model.draft.key,
-                        prompt: Text(usesEnvironmentKey ? "Using \(ProviderDraft.environmentName)" : "API key, saved in your Keychain once checked")
+            SecureField("API key", text: $model.draft.chosenKey,
+                        prompt: Text(usesEnvironmentKey ? "Using \(model.draft.keyOwner?.environmentName ?? "")" : "API key, saved in your Keychain once checked")
                             .foregroundStyle(Theme.textMuted))
                 .textFieldStyle(.plain)
                 .focused($keyFocused)
-                .onAppear { keyFocused = model.draft.key.isEmpty && !usesEnvironmentKey }
+                .onAppear { keyFocused = model.draft.chosenKey.isEmpty && !usesEnvironmentKey }
                 .modifier(FieldFrame(isFocused: keyFocused))
             if model.vision != .passed { checkButton }
         }
@@ -154,25 +150,29 @@ struct ConnectView: View {
         }
         HStack(spacing: Theme.medium) {
             Text("Model").font(Theme.body).foregroundStyle(Theme.textSecondary)
-            Picker("Model", selection: modelChoice) {
-                ForEach(OpenAIModel.offered) { Text($0.name).tag($0.id) }
-                Divider()
-                Text("Other…").tag(Self.otherModel)
-            }
-            .labelsHidden()
-            .fixedSize()
-            if typesModel {
-                TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
-                    .textFieldStyle(.plain).font(Theme.body)
+            if model.draft.provider == .anthropic {
+                Text(ClaudeModel.sonnetName).font(Theme.body)
+            } else {
+                Picker("Model", selection: modelChoice) {
+                    ForEach(OpenAIModel.offered) { Text($0.name).tag($0.id) }
+                    Divider()
+                    Text("Other…").tag(Self.otherModel)
+                }
+                .labelsHidden()
+                .fixedSize()
+                if typesModel {
+                    TextField("Model", text: $model.draft.model, prompt: Text("A model that can read images"))
+                        .textFieldStyle(.plain).font(Theme.body)
+                }
             }
             Spacer(minLength: 0)
-            if !model.draft.key.isEmpty { Button("Forget Key", action: model.forgetKey).buttonStyle(PillButtonStyle()) }
+            if !model.draft.chosenKey.isEmpty { Button("Forget Key", action: model.forgetKey).buttonStyle(PillButtonStyle()) }
         }
         .frame(minHeight: 24)
         .padding(.leading, Theme.small)
         HStack(spacing: Theme.medium) {
             Text("Effort").font(Theme.body).foregroundStyle(Theme.textSecondary).fixedSize()
-            // Only what this model's OpenAI page lists, so a task never sends one it rejects.
+            // Only what this model's page lists, so a task never sends one it rejects.
             Picker("Reasoning effort", selection: $model.draft.effort) {
                 ForEach(model.draft.efforts, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -184,6 +184,11 @@ struct ConnectView: View {
             Spacer(minLength: 0)
         }
         .padding(.leading, Theme.small)
+        if model.draft.provider == .anthropic, !model.supportsVoice {
+            Text("Typing only. Voice uses OpenAI: add an OpenAI key under OpenAI to talk.")
+                .font(Theme.caption).foregroundStyle(Theme.textSecondary)
+                .padding(.leading, Theme.small)
+        }
     }
 
     @ViewBuilder
@@ -219,6 +224,8 @@ struct ConnectView: View {
         switch model.draft.provider {
         case .openAI:
             return "\(modelName) · \(model.draft.effort.rawValue)"
+        case .anthropic:
+            return "\(ClaudeModel.sonnetName) · \(model.draft.effort.rawValue)"
         case .local:
             let name = model.draft.localModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return "Local · \(name.isEmpty ? model.draft.destinationAddress : name)"
@@ -247,13 +254,12 @@ struct ConnectView: View {
             .buttonStyle(PillButtonStyle(kind: model.hasRequiredAccess ? .primary : .secondary))
             .keyboardShortcut(.defaultAction)
             .disabled(model.vision == .checking)
-            .accessibilityHint(model.draft.provider == .openAI
-                               ? "Sends a synthetic test image to OpenAI, never your screen."
-                               : "Sends a synthetic test image to http://\(model.draft.destinationAddress), never your screen.")
+            .accessibilityHint("Sends a synthetic test image to \(model.draft.provider == .local ? "http://" : "")"
+                               + "\(model.draft.destinationAddress), never your screen.")
     }
 
     private var usesEnvironmentKey: Bool {
-        model.draft.key.isEmpty && model.draft.resolvedKey(environment: model.environment) != nil
+        model.draft.chosenKey.isEmpty && model.draft.resolvedKey(environment: model.environment) != nil
     }
 
     // MARK: Start
@@ -286,6 +292,10 @@ struct ConnectView: View {
         switch model.draft.provider {
         case .openAI:
             return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(ProviderDraft.host), billed to your key."
+        case .anthropic where model.supportsVoice:
+            return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(model.draft.destinationAddress), what you say to \(ProviderDraft.host), billed to your keys."
+        case .anthropic:
+            return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(model.draft.destinationAddress), billed to your key."
         case .local:
             return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go directly to http://\(model.draft.destinationAddress) on this Mac."
         }

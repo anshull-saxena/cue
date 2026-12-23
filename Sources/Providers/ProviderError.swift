@@ -88,6 +88,9 @@ public enum ProviderError: Error, Equatable, Sendable {
         let text = String(decoding: body.prefix(65_536), as: UTF8.self)
         switch status {
         case 401: return .unauthorized
+        // Anthropic reports a billing problem as 402, and an empty balance also as a plain 400.
+        case 402: return .quotaExceeded
+        case 400 where text.contains("credit balance is too low"): return .quotaExceeded
         case 403: return .forbidden
         case 404: return .modelNotFound
         case 408: return .timeout
@@ -122,7 +125,7 @@ extension ProviderError {
 extension ProviderError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .missingKey: return "No API key is set for OpenAI."
+        case .missingKey: return "No API key is set."
         case .invalidConfig(let why): return why
         case .unauthorized: return "The provider rejected the API key (401)."
         case .forbidden: return "The API key is not allowed to use this model or endpoint (403)."

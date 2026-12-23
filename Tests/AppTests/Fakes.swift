@@ -85,11 +85,13 @@ extension [Permission: Bool] {
     }
 
     /// The Keychain, in memory.
-    var keychain: String?
+    var keys: [KeyOwner: String] = [:]
+    /// The OpenAI key.
+    var keychain: String? { get { keys[.openAI] } set { keys[.openAI] = newValue } }
     private(set) var keyReads = 0
-    func savedKey() -> String? { keyReads += 1; return keychain }
-    func saveKey(_ key: String) { keychain = key }
-    func deleteKey() { keychain = nil }
+    func savedKey(for owner: KeyOwner) -> String? { keyReads += 1; return keys[owner] }
+    func saveKey(_ key: String, for owner: KeyOwner) { keys[owner] = key }
+    func deleteKey(for owner: KeyOwner) { keys[owner] = nil }
 
     var isHoldingLive: Bool { pending != nil }
 

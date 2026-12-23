@@ -73,15 +73,20 @@ import SkySteerCore
         recording.isOn = isRecording
     }
 
-    /// The OpenAI key saved after an earlier Check Model, once at launch when OpenAI is selected.
-    /// Never touches the Keychain when Local is selected. A key typed since then wins.
+    /// The keys saved after an earlier Check Model, once at launch: the one of the chosen provider and, for voice, the
+    /// OpenAI key. Never touches the Keychain when Local is selected. A key typed since then wins.
     func loadSavedKey() {
-        guard draft.provider == .openAI, draft.key.isEmpty, let saved = backend.savedKey() else { return }
-        draft.key = saved
+        guard draft.provider != .local else { return }
+        var loaded = draft
+        if loaded.key.isEmpty, let saved = backend.savedKey(for: .openAI) { loaded.key = saved }
+        if loaded.provider == .anthropic, loaded.claudeKey.isEmpty, let saved = backend.savedKey(for: .anthropic) { loaded.claudeKey = saved }
+        if loaded != draft { draft = loaded }
     }
 
     var environment: [String: String] { backend.environment }
-    var supportsVoice: Bool { draft.supportsVoice }
+    var supportsVoice: Bool { draft.supportsVoice(environment: backend.environment) }
+    /// Why there is no voice, when there is none.
+    var voiceNotice: String { draft.provider == .local ? Self.localVoiceNotice : Self.claudeVoiceNotice }
     var hasLive: Bool { live != nil }
     var canTakeTask: Bool { hasLive }
     /// A session that still works is ended first, so its start is never pressed twice by accident.
@@ -136,8 +141,8 @@ import SkySteerCore
         visionCheck += 1
         attempt += 1
         // The check does not use the effort, so its result still counts and is not paid for twice. One under way is dropped.
-        let effortOnly = draft.provider == .openAI && old.provider == .openAI
-            && draft.key == old.key && draft.model == old.model
+        let effortOnly = draft.provider != .local && draft.provider == old.provider
+            && draft.key == old.key && draft.claudeKey == old.claudeKey && draft.model == old.model
         if !effortOnly || vision == .checking {
             visionTask?.cancel()
             visionTask = nil
@@ -148,7 +153,7 @@ import SkySteerCore
             notice = (effortOnly ? "The reasoning effort changed" : "The model settings changed") + ", so the session ended. "
                 + (vision == .passed ? "Choose Start Now to go on." : "Press Check Model, then Start Now.")
         }
-        if old.provider != .openAI && draft.provider == .openAI { loadSavedKey() }
+        if old.provider != draft.provider { loadSavedKey() }
     }
 
     /// Changing the effort would throw away a check or a start that is under way, which may have cost money already.
@@ -195,10 +200,10 @@ import SkySteerCore
                     detectedLocalCoordinates = detected
                     backend.savedLocalCoordinates = detected.rawValue
                 }
-                // Only a pasted OpenAI key that works is kept; one from the launch environment stays there.
-                if config.provider.requiresKey {
-                    let typed = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !typed.isEmpty, typed == config.apiKey { backend.saveKey(typed) }
+                // Only a pasted key that works is kept; one from the launch environment stays there.
+                if let owner = draft.keyOwner {
+                    let typed = draft.chosenKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !typed.isEmpty, typed == config.apiKey { backend.saveKey(typed, for: owner) }
                 }
                 if config.provider.supportsWarmUp, current == generation { backend.prime(config) }
             } else {
@@ -260,7 +265,7 @@ import SkySteerCore
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveAudioLevel(level, generation: current) } }
             })
         do {
-            let run = try await backend.makeLive(LiveRequest(config: config, recording: recording, talkKey: talkKeySetting, capsule: capsule), callbacks: callbacks)
+            let run = try await backend.makeLive(LiveRequest(config: config, voiceKey: draft.voiceKey(environment: backend.environment), recording: recording, talkKey: talkKeySetting, capsule: capsule), callbacks: callbacks)
             guard current == generation else {
                 await run.shutdown()
                 return false
@@ -317,6 +322,8 @@ import SkySteerCore
 
     nonisolated static let captureNotice = "Screen capture stopped. Choose Start Now to go on."
     nonisolated static let localVoiceNotice = "Voice is not available with a local model. You can still type."
+    nonisolated static let voiceOffHint = "Voice is off with this model. You can still type."
+    nonisolated static let claudeVoiceNotice = "Voice uses OpenAI. Add an OpenAI key under OpenAI in Settings to talk. You can still type."
 
     static func executeNeeds(_ permission: Permission) -> String {
         "Execute needs \(permission.title). Allow Open Voice Cursor in System Settings > Privacy & Security, then choose Start Now again."
@@ -372,11 +379,11 @@ import SkySteerCore
             notice = "Choose Start Now in Settings first. Talk needs a running session."
             return
         }
-        guard draft.supportsVoice else {
-            notice = Self.localVoiceNotice
+        guard supportsVoice else {
+            notice = voiceNotice
             return
         }
-        guard let key = draft.resolvedKey(environment: backend.environment) else {
+        guard let key = draft.voiceKey(environment: backend.environment) else {
             notice = "Talk sends audio to api.openai.com and needs OPENAI_API_KEY. You can still type."
             return
         }
@@ -449,7 +456,7 @@ import SkySteerCore
         case .voice(let status): held(status)
         case .toggleHandsFree: Task { await toggleTalk() }
         case .needsMicrophone: Task { await askForMicrophone(generation: generation) }
-        case .unavailable: notice = Self.localVoiceNotice
+        case .unavailable: notice = voiceNotice
         case .failed(let error): notice = "The microphone could not start: \(Self.describe(error)). You can still type."
         }
     }
@@ -507,8 +514,9 @@ import SkySteerCore
 
     /// The only way a saved key is removed.
     func forgetKey() {
-        draft.key = ""
-        backend.deleteKey()
+        guard let owner = draft.keyOwner else { return }
+        draft.chosenKey = ""
+        backend.deleteKey(for: owner)
     }
 
     // MARK: Callbacks

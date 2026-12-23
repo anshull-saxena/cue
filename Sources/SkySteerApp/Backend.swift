@@ -67,13 +67,15 @@ enum Permission: String, CaseIterable, Identifiable {
 
 struct LiveRequest {
     let config: ProviderConfig
+    /// The OpenAI key speech is sent with, which is never the key of another provider. Nil turns voice off.
+    let voiceKey: String?
     let recording: RecordingSwitch
     let talkKey: TalkKeySetting
     weak var capsule: LiveCapsule?
 
-    init(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(), talkKey: TalkKeySetting = TalkKeySetting(),
+    init(config: ProviderConfig, voiceKey: String? = nil, recording: RecordingSwitch = RecordingSwitch(), talkKey: TalkKeySetting = TalkKeySetting(),
          capsule: LiveCapsule? = nil) {
-        (self.config, self.recording, self.talkKey, self.capsule) = (config, recording, talkKey, capsule)
+        (self.config, self.voiceKey, self.recording, self.talkKey, self.capsule) = (config, voiceKey, recording, talkKey, capsule)
     }
 }
 
@@ -113,9 +115,9 @@ struct LiveCallbacks {
     func prime(_ config: ProviderConfig)
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun
     /// The key saved after an earlier Check Model, if any.
-    func savedKey() -> String?
-    func saveKey(_ key: String)
-    func deleteKey()
+    func savedKey(for owner: KeyOwner) -> String?
+    func saveKey(_ key: String, for owner: KeyOwner)
+    func deleteKey(for owner: KeyOwner)
 }
 
 /// Every warm-up image the app sends goes through here. Each one costs money, so checking the model, starting a
@@ -133,10 +135,10 @@ enum WarmUp {
     let environment: [String: String]
 
     init() {
-        let name = ProviderDraft.environmentName
-        environment = ProcessInfo.processInfo.environment.filter { $0.key == name }
-        // Keep the key in this process only; nothing it starts should inherit it.
-        unsetenv(name)
+        let names = KeyOwner.allCases.map(\.environmentName)
+        environment = ProcessInfo.processInfo.environment.filter { names.contains($0.key) }
+        // Keep the keys in this process only; nothing it starts should inherit them.
+        names.forEach { unsetenv($0) }
     }
 
     var talkKey: TalkKey {
@@ -205,9 +207,9 @@ enum WarmUp {
 
     func isRefused(_ permission: Permission) -> Bool { permission == .microphone && Permissions.isMicrophoneRefused }
 
-    func savedKey() -> String? { KeyStore.load() }
-    func saveKey(_ key: String) { KeyStore.save(key) }
-    func deleteKey() { KeyStore.delete() }
+    func savedKey(for owner: KeyOwner) -> String? { KeyStore.load(owner) }
+    func saveKey(_ key: String, for owner: KeyOwner) { KeyStore.save(key, for: owner) }
+    func deleteKey(for owner: KeyOwner) { KeyStore.delete(owner) }
 
     func openSettings(for permission: Permission) {
         NSWorkspace.shared.open(Permissions.settingsURL(for: permission.access))
@@ -218,7 +220,7 @@ enum WarmUp {
         case .responses:
             try await ProviderFactory.checkVision(config)
             return .pixels
-        case .chatCompletions:
+        case .chatCompletions, .messages:
             return try await LiveBrain.checkVision(config: config)
         }
     }
@@ -230,7 +232,7 @@ enum WarmUp {
     }
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
-        try await LiveBrainRun.make(config: request.config, recording: request.recording, talkKey: request.talkKey,
+        try await LiveBrainRun.make(config: request.config, voiceKey: request.voiceKey, recording: request.recording, talkKey: request.talkKey,
                                     capsule: request.capsule, callbacks: callbacks)
     }
 }

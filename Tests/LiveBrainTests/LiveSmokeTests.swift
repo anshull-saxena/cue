@@ -1,3 +1,4 @@
+import Providers
 import XCTest
 @testable import LiveBrain
 
@@ -23,6 +24,32 @@ final class LiveSmokeTests: XCTestCase {
                      first.value ?? -1, total, lines.count, parsed?.verb ?? "unparsed"))
         XCTAssertNotNil(first.value)
         XCTAssertNotNil(parsed)
+    }
+
+    /// A few real requests in one Claude message thread. Runs only with SKYSTEER_LIVE_SMOKE=1 and ANTHROPIC_API_KEY set.
+    func testClaudeThreadGoesOn() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SKYSTEER_LIVE_SMOKE"] == "1", let key = environment["ANTHROPIC_API_KEY"], !key.isEmpty else {
+            throw XCTSkip("Set SKYSTEER_LIVE_SMOKE=1 and ANTHROPIC_API_KEY to run")
+        }
+        let config = ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet, apiKey: key)
+        try await LiveBrain.checkVision(config: config)
+        let thread = ClaudeThread(key: key), frame = SyntheticScreen.frame()
+        var history: [[String: Any]] = [["role": "user", "content": "Instruction: click the blue button once per image, one line only."]]
+        var chain: LiveSocket.Chain?
+        for turn in 1...4 {
+            let start = nowMs(), first = FirstBox()
+            var lines: [String] = []
+            let before = chain
+            chain = try await thread.respond(LiveRequest(options: LiveOptions(config: config), history: history, frame: frame, chain: chain),
+                                             log: nil, onFirst: { first.mark(nowMs() - start) }) { lines.append($0) }
+            print(String(format: "CLAUDE_SMOKE turn=%d chained=%@ first_delta_ms=%.0f total_ms=%.0f lines=%d first_verb=%@", turn,
+                         before == nil ? "no" : "yes", first.value ?? -1, nowMs() - start, lines.count,
+                         lines.first.flatMap { try? Step(line: $0) }?.verb ?? "unparsed"))
+            XCTAssertNotNil(chain, "the next request can go on from this reply")
+            history += [["role": "assistant", "content": lines.joined(separator: "\n")], ["role": "user", "content": "Results:\n#\(turn) click: sent"]]
+            chain?.from = history.count - 1
+        }
     }
 }
 
