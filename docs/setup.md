@@ -68,7 +68,7 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 2. Paste an Anthropic API key from the [Claude Console](https://platform.claude.com/settings/keys) and choose **Check Model**.
 3. Choose **Start Now**.
 
-Tasks run on Claude Sonnet 5.6 and use the same commands as with OpenAI. Voice always goes to OpenAI: if an OpenAI key is saved, or `OPENAI_API_KEY` is in the launch environment, you can talk as usual; otherwise Claude is typing only.
+Tasks run on Claude Sonnet 5.6, or on Claude Haiku 5.5 if you pick it under **Model**, and use the same commands as with OpenAI. Haiku has a lower price per token and can run with thinking off (**Effort** `none`). Voice always goes to OpenAI: if an OpenAI key is saved, or `OPENAI_API_KEY` is in the launch environment, you can talk as usual; otherwise Claude is typing only.
 
 The Messages API has no WebSocket. Open Voice Cursor uses [message threads](https://platform.claude.com/docs/en/build-with-claude/message-threads) (beta) instead: Anthropic keeps the task's context for a few minutes, and each request sends only what is new. After six pictures, a correction in the middle of a reply, a change of effort or a longer pause, the next request sends the whole context again.
 
@@ -100,7 +100,7 @@ defaults write io.github.withalignai.skysteer localModel my-vision-model
 
 ## Reasoning effort
 
-Set **Effort** under **Connect a Model** (with **OpenAI** or **Claude** selected) in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort` for OpenAI and `output_config.effort` for Claude, and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
+Set **Effort** under **Connect a Model** (with **OpenAI** or **Claude** selected) in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort` for OpenAI and `output_config.effort` for Claude (`none` turns Claude's thinking off with `thinking` instead), and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
 
 | Model | Efforts |
 | --- | --- |
@@ -109,8 +109,9 @@ Set **Effort** under **Connect a Model** (with **OpenAI** or **Claude** selected
 | GPT-6.3 Astra (`gpt-6.3-astra`) | `low`, `medium`, `high`, `xhigh`, `max` |
 | A model typed under **Other…** | `none`, `low` |
 | Claude Sonnet 5.6 (`claude-sonnet-5-6`) | `low`, `medium`, `high`, `xhigh`, `max` |
+| Claude Haiku 5.5 (`claude-haiku-5-5`) | `none`, `low`, `medium`, `high`, `xhigh`, `max` |
 
-`low` is the default. `none` skips reasoning and may make more mistakes on complex tasks; Sol and Astra reject it. Higher values are slower and more careful.
+`low` is the default. `none` skips reasoning and may make more mistakes on complex tasks; Sol, Astra and Claude Sonnet reject it. Higher values are slower and more careful.
 
 The model and effort you choose are remembered for the next launch; the key stays in the Keychain. For scripted runs, set them before launch; **Check Model** is still needed after each launch:
 
@@ -118,6 +119,8 @@ The model and effort you choose are remembered for the next launch; the key stay
 defaults write io.github.withalignai.skysteer model gpt-6.3-astra
 defaults write io.github.withalignai.skysteer effort medium
 ```
+
+For Claude, set `provider` to `anthropic` and `claudeModel` to one of the two Claude IDs above.
 
 Only tasks use this setting. **Check Model** and warm-up requests always send `low`, so passing **Check Model** does not show that a typed model supports `none`. The service tier, screenshot quality, context, and every safety check stay the same.
 
