@@ -1,0 +1,388 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import Providers
+import SkySteerCore
+
+/// Whisper without Whisper: says what it is told to, and hears speech wherever the sound is loud.
+actor FakeEngine: SpeechEngine {
+    private(set) var users = 0, heard: [(samples: Int, request: SpeechRequest)] = [], cancelled = 0
+    private var words: [String?] = [], loadError: WhisperError?, isHeld = false
+    func say(_ words: [String?]) { self.words = words }
+    func failLoading(_ error: WhisperError) { loadError = error }
+    func hold(_ on: Bool) { isHeld = on }
+    func retain() { users += 1 }
+    func release() { users -= 1 }
+    func prepare() throws { if let loadError { throw loadError } }
+    func transcribe(_ samples: [Int16], _ request: SpeechRequest) async throws -> String? {
+        heard.append((samples.count, request))
+        let next = words.isEmpty ? nil : words.removeFirst()
+        while isHeld {
+            do { try await Task.sleep(nanoseconds: 2_000_000) } catch { cancelled += 1; throw error }
+        }
+        if next == "crash" { throw WhisperError.stopped }
+        return next
+    }
+    func speech(in samples: [Int16], stream: UInt32) -> [Float] {
+        stride(from: 0, to: samples.count - 511, by: 512).map { at in
+            samples[at..<(at + 512)].contains { abs(Int($0)) > 2000 } ? 0.95 : 0.02
+        }
+    }
+}
+
+final class LocalSpeechTests: XCTestCase {
+    private let engine = FakeEngine(), audio = FakeAudio(), target = RecordingTarget(), statuses = Recorder<VoiceStatus>()
+
+    private func voice(_ speech: LocalSpeechOptions = .init(), keywords: [String] = []) -> VoiceInput {
+        var options = VoiceOptions()
+        (options.holdAfter, options.releaseTail, options.tick) = (0, 0.02, 0.01)
+        options.keywords = { keywords }
+        let statuses = statuses
+        return VoiceInput(target: target, engine: engine, speech: speech, options: options, audio: audio, onStatus: { statuses.add($0) })
+    }
+
+    private var submitted: [String] { target.calls.compactMap { if case .submit(let text, _, _) = $0 { return text } else { return nil } } }
+
+    private func wait(_ line: UInt = #line, _ condition: () async -> Bool) async {
+        for _ in 0..<600 {
+            if await condition() { return }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTFail("did not happen", line: line)
+    }
+
+    // MARK: Sound
+
+    func testResamplingKeepsSpeechAndDropsWhatWouldFoldBack() {
+        func tone(_ hertz: Double, seconds: Double = 0.5) -> Data {
+            let samples = (0..<Int(24_000 * seconds)).map { Int16(10_000 * sin(2 * .pi * hertz * Double($0) / 24_000)) }
+            return samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        }
+        func loudness(_ samples: [Int16]) -> Double { (samples.dropFirst(200).dropLast(200).map { Double($0) * Double($0) }.reduce(0, +) / Double(samples.count - 400)).squareRoot() }
+        func all(_ pcm: Data) -> [Int16] { var one = Resampler(); return one.process(pcm) + one.finish() }
+        for hertz in [200.0, 1000, 3000, 6000] { XCTAssertEqual(loudness(all(tone(hertz))), 7071, accuracy: 200, "\(hertz) Hz stays") }
+        XCTAssertLessThan(loudness(all(tone(10_500))), 60, "it would sound as 5500 Hz")
+        XCTAssertEqual(Double(all(tone(440)).count), 8000, accuracy: 12)
+        // The pitch is right too: 1000 Hz crosses zero upwards 500 times in half a second.
+        let samples = all(tone(1000))
+        XCTAssertEqual(Double(zip(samples, samples.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count), 500, accuracy: 2)
+    }
+
+    func testPiecesOfAnySizeGiveTheSameSound() {
+        let pcm = pcm(loud: true, seconds: 0.4)
+        var whole = Resampler(), pieces = Resampler(), out: [Int16] = [], at = 0
+        for size in Array(repeating: [1, 7, 960, 2, 333, 4801], count: 40).flatMap({ $0 }) where at < pcm.count {
+            out += pieces.process(pcm.subdata(in: at..<min(pcm.count, at + size)))
+            at += size
+        }
+        XCTAssertGreaterThanOrEqual(at, pcm.count)
+        XCTAssertEqual(out + pieces.finish(), whole.process(pcm) + whole.finish())
+        var silent = Resampler()
+        XCTAssertTrue(silent.process(self.silence).allSatisfy { $0 == 0 })
+    }
+    private var silence: Data { pcm(loud: false, seconds: 0.2) }
+
+    // MARK: The talk key
+
+    func testASentenceHeldIsTranscribedHere() async throws {
+        await engine.say(["VS Code खोलो और login function में bug fix करो"])
+        var speech = LocalSpeechOptions()
+        (speech.request.languages, speech.request.mode) = (["en", "hi"], .accurate)
+        let voice = voice(speech, keywords: ["TextEdit", "Safari"])
+        try await voice.start(continuous: false)
+        audio.feed(loud: true, seconds: 1)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await voice.finishSpeaking()
+        await wait { self.submitted.count == 1 }
+        XCTAssertEqual(submitted, ["VS Code खोलो और login function में bug fix करो"])
+        XCTAssertEqual(target.calls.first, .hold, "input is held before a word is known")
+        let heard = await engine.heard
+        XCTAssertEqual(Double(heard[0].samples), 16_000, accuracy: 100, "a second at 16 kHz")
+        XCTAssertEqual(heard[0].request.languages, ["en", "hi"])
+        XCTAssertEqual(heard[0].request.mode, .accurate)
+        XCTAssertEqual(heard[0].request.prompt, "I am using TextEdit and Safari.")
+        XCTAssertEqual(audio.stops, 1)
+        await voice.abort()
+    }
+
+    func testSilenceIsNoSentence() async throws {
+        await engine.say([nil])
+        let voice = voice()
+        try await voice.start(continuous: false)
+        audio.feed(loud: false, seconds: 0.5)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        await voice.finishSpeaking()
+        await wait { self.target.calls.contains { if case .nothing = $0 { return true } else { return false } } }
+        XCTAssertTrue(submitted.isEmpty)
+        XCTAssertTrue(statuses.all.contains(.unheard))
+        await voice.abort()
+    }
+
+    func testAShortcutIsNeverTranscribed() async throws {
+        let voice = voice()
+        try await voice.start(continuous: false)
+        audio.feed(loud: true, seconds: 0.3)
+        await voice.cancelSpeaking()
+        try await Task.sleep(nanoseconds: 80_000_000)
+        let heard = await engine.heard
+        XCTAssertTrue(heard.isEmpty)
+        XCTAssertTrue(submitted.isEmpty)
+        await voice.abort()
+    }
+
+    func testAnEndedSessionTakesNothingThatComesLate() async throws {
+        await engine.say(["too late"])
+        await engine.hold(true)
+        let voice = voice()
+        try await voice.start(continuous: false)
+        audio.feed(loud: true, seconds: 0.5)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        await voice.finishSpeaking()
+        await wait { await self.engine.heard.count == 1 }
+        await voice.abort()
+        await wait { await self.engine.cancelled == 1 }
+        await engine.hold(false)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(submitted.isEmpty)
+        await wait { await self.engine.users == 0 }
+    }
+
+    // MARK: Hands-free
+
+    /// Sound comes at once here, so the order of the pieces stands for time.
+    func testHandsFreeFindsTheSentencesByItself() async throws {
+        await engine.say(["open the file", "no, the other one"])
+        let voice = voice()
+        try await voice.start(continuous: true)
+        audio.feed(loud: false, seconds: 1)
+        audio.feed(loud: true, seconds: 0.9)
+        // A breath inside a sentence does not end it.
+        audio.feed(loud: false, seconds: 0.4)
+        audio.feed(loud: true, seconds: 0.5)
+        audio.feed(loud: false, seconds: 1.2)
+        await wait { self.submitted.count == 1 }
+        XCTAssertEqual(target.calls.first, .hold)
+        audio.feed(loud: true, seconds: 0.6)
+        audio.feed(loud: false, seconds: 1.2)
+        await wait { self.submitted.count == 2 }
+        XCTAssertEqual(submitted, ["open the file", "no, the other one"])
+        let heard = await engine.heard
+        // Half a second before it was noticed, the sentence with its breath, and the quiet that ended it.
+        XCTAssertEqual(Double(heard[0].samples) / 16_000, 3.0, accuracy: 0.2)
+        await voice.abort()
+    }
+
+    func testAClickOrQuietNeverStartsASentence() async throws {
+        let voice = voice()
+        try await voice.start(continuous: true)
+        for _ in 0..<5 {
+            audio.feed(loud: true, seconds: 0.05)
+            audio.feed(loud: false, seconds: 0.6)
+        }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertFalse(target.calls.contains(.hold))
+        let heard = await engine.heard
+        XCTAssertTrue(heard.isEmpty)
+        await voice.abort()
+    }
+
+    func testNewWordsWhileTheLastAreTranscribedHoldAtOnceAndKeepTheirOrder() async throws {
+        await engine.say(["first", "second"])
+        await engine.hold(true)
+        let voice = voice()
+        try await voice.start(continuous: true)
+        audio.feed(loud: true, seconds: 0.6)
+        audio.feed(loud: false, seconds: 1)
+        await wait { await self.engine.heard.count == 1 }
+        audio.feed(loud: true, seconds: 0.6)
+        await wait { self.target.calls.filter { $0 == .hold }.count == 2 }
+        XCTAssertTrue(submitted.isEmpty)
+        audio.feed(loud: false, seconds: 1)
+        await engine.hold(false)
+        await wait { self.submitted.count == 2 }
+        XCTAssertEqual(submitted, ["first", "second"])
+        await voice.abort()
+    }
+
+    func testTurningHandsFreeOffStillDeliversTheSentenceUnderWay() async throws {
+        await engine.say(["save it"])
+        let voice = voice()
+        try await voice.start(continuous: true)
+        audio.feed(loud: true, seconds: 0.8)
+        await wait { self.target.calls.contains(.hold) }
+        await voice.finishSpeaking()
+        await wait { self.submitted == ["save it"] }
+        await voice.untilOver()
+        await wait { await self.engine.users == 0 }
+    }
+
+    func testPickupDecidesHowSureItHasToBe() async throws {
+        var speech = LocalSpeechOptions()
+        speech.request.threshold = 0.96
+        let voice = voice(speech)
+        try await voice.start(continuous: true)
+        audio.feed(loud: true, seconds: 1)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(target.calls.contains(.hold))
+        await voice.abort()
+    }
+
+    // MARK: Trouble
+
+    func testAMissingModelIsSaidAndACrashLosesOnlyItsSentence() async throws {
+        await engine.failLoading(.notInstalled)
+        let first = voice()
+        try await first.start(continuous: true)
+        await wait { self.statuses.all.contains(.failed) }
+
+        let engine = FakeEngine(), target = RecordingTarget(), audio = FakeAudio()
+        await engine.say(["crash", "open Safari"])
+        let voice = VoiceInput(target: target, engine: engine, speech: .init(), audio: audio, onStatus: { _ in })
+        for expected in [RecordingTarget.Call.stop, .submit("open Safari", stillSpeaking: false, ticket: nil)] {
+            try await voice.start(continuous: false)
+            audio.feed(loud: true, seconds: 0.5)
+            try await Task.sleep(nanoseconds: 350_000_000)
+            await voice.finishSpeaking()
+            await wait {
+                target.calls.contains {
+                    if case .submit(let text, _, _) = $0, case .submit(let wanted, _, _) = expected { return text == wanted }
+                    return $0 == expected
+                }
+            }
+        }
+        await voice.abort()
+    }
+
+    // MARK: The helper
+
+    /// A stand-in for the helper: a shell script that says the bytes it is told to.
+    private func helper(_ script: String) throws -> WhisperEngine.Files {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("helper-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let files = WhisperEngine.Files(helper: folder.appendingPathComponent("helper"), model: folder.appendingPathComponent("model"),
+                                        vad: folder.appendingPathComponent("vad"))
+        try Data("#!/bin/bash\n\(script)\n".utf8).write(to: files.helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: files.helper.path)
+        for file in [files.model, files.vad] { try Data("x".utf8).write(to: file) }
+        return files
+    }
+    private static let ready = #"printf '\x05\x00\x00\x00r\x01\x00\x00\x00'"#
+    private func isRunning(_ id: Int32) -> Bool { kill(id, 0) == 0 }
+
+    func testTheHelperAnswersStaysWarmAndEndsAfterTheLastSession() async throws {
+        // Any request is answered as the first one, with "hi" in English.
+        let answer = #"/usr/bin/head -c 5 >/dev/null; printf '\x0f\x00\x00\x00t\x01\x00\x00\x00\x00\x09\x00\x00\x00\x02enhi'; /bin/cat >/dev/null"#
+        let states = Recorder<WhisperEngine.State>()
+        let engine = WhisperEngine(files: try helper(Self.ready + "; " + answer), linger: 0.1) { states.add($0) }
+        await engine.retain()
+        let text = try await engine.transcribe([1, 2, 3], SpeechRequest()), id = await engine.processID
+        XCTAssertEqual(text, "hi")
+        XCTAssertEqual(states.all, [.loading, .ready])
+        try await engine.prepare()
+        let same = await engine.processID
+        XCTAssertEqual(id, same, "loaded once")
+        await engine.release()
+        await wait { !self.isRunning(id!) }
+        XCTAssertEqual(states.all.last, .off)
+    }
+
+    func testAnotherSessionInTimeKeepsTheHelper() async throws {
+        let engine = WhisperEngine(files: try helper(Self.ready + "; /bin/cat >/dev/null"), linger: 0.15)
+        await engine.retain()
+        try await engine.prepare()
+        let id = await engine.processID
+        await engine.release()
+        await engine.retain()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let still = await engine.processID
+        XCTAssertEqual(still, id)
+        await engine.stop()
+        await wait { !self.isRunning(id!) }
+    }
+
+    func testACrashEndsWhatWaitsAndTheNextUseStartsAnother() async throws {
+        let engine = WhisperEngine(files: try helper(Self.ready + "; /usr/bin/head -c 5 >/dev/null; exit 3"))
+        for _ in 0..<2 {
+            do { _ = try await engine.transcribe([0], SpeechRequest()); XCTFail("answered") } catch { XCTAssertEqual(error as? WhisperError, .stopped) }
+            let state = await engine.state
+            XCTAssertEqual(state, .failed(.stopped))
+        }
+    }
+
+    func testAHelperThatHangsIsKilled() async throws {
+        let engine = WhisperEngine(files: try helper(Self.ready + "; trap '' TERM; while true; do /bin/sleep 0.2; done"), answerLimit: 0.2)
+        try await engine.prepare()
+        let id = await engine.processID
+        do { _ = try await engine.transcribe([0], SpeechRequest()); XCTFail("answered") } catch { XCTAssertEqual(error as? WhisperError, .stopped) }
+        await wait { !self.isRunning(id!) }
+    }
+
+    func testADamagedModelIsNamed() async throws {
+        let engine = WhisperEngine(files: try helper(#"printf '\x06\x00\x00\x00emodel'"#))
+        do { try await engine.prepare(); XCTFail("ready") } catch { XCTAssertEqual(error as? WhisperError, .damaged) }
+        let files = try helper(Self.ready)
+        try FileManager.default.removeItem(at: files.model)
+        do { try await WhisperEngine(files: files).prepare(); XCTFail("ready") } catch { XCTAssertEqual(error as? WhisperError, .notInstalled) }
+        try FileManager.default.removeItem(at: files.helper)
+        do { try await WhisperEngine(files: files).prepare(); XCTFail("ready") } catch { XCTAssertEqual(error as? WhisperError, .noHelper) }
+    }
+
+    func testTheHelperInheritsNoSecrets() async throws {
+        setenv("OPENAI_API_KEY", "sk-secret", 1)
+        defer { unsetenv("OPENAI_API_KEY") }
+        let engine = WhisperEngine(files: try helper("[ -z \"$OPENAI_API_KEY\" ] && \(Self.ready); /bin/cat >/dev/null"), loadLimit: 3)
+        try await engine.prepare()
+        await engine.stop()
+    }
+
+    // MARK: Models
+
+    func testOnlyAFileWithTheRightChecksumIsInstalled() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("models-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = WhisperLibrary(folder: folder), data = Data("weights".utf8), partial = folder.appendingPathComponent("p")
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        func model(_ hash: String) -> WhisperModel { WhisperModel(id: "m", name: "", detail: "", file: "m.bin", bytes: 7, sha256: hash, memoryMB: 0) }
+        try data.write(to: partial)
+        XCTAssertThrowsError(try library.install(model("00"), from: partial)) { XCTAssertEqual($0 as? WhisperError, .checksum) }
+        XCTAssertFalse(library.isInstalled(model(hash)))
+        try library.install(model(hash), from: partial)
+        XCTAssertTrue(library.isInstalled(model(hash)))
+        try Data("cut".utf8).write(to: library.path(model(hash)))
+        XCTAssertFalse(library.isInstalled(model(hash)), "a file of the wrong size is not the model")
+        library.remove(model(hash))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: library.path(model(hash)).path))
+    }
+
+    func testEachModelIsPinned() {
+        for model in WhisperModel.offered {
+            XCTAssertEqual(model.sha256.count, 64)
+            XCTAssertTrue(model.url.absoluteString.hasPrefix("https://huggingface.co/ggerganov/whisper.cpp/resolve/\(WhisperModel.revision)/"))
+        }
+        XCTAssertEqual(WhisperModel.recommended(memory: 24 << 30), .turbo)
+        XCTAssertEqual(WhisperModel.recommended(memory: 4 << 30), .small)
+    }
+
+    /// The real helper and model, only when asked for: SKYSTEER_WHISPER_HELPER, _MODEL, _VAD and _PCM (16 kHz PCM16) name files.
+    func testRealWhisper() async throws {
+        let all = ProcessInfo.processInfo.environment
+        guard let helper = all["SKYSTEER_WHISPER_HELPER"], let model = all["SKYSTEER_WHISPER_MODEL"], let vad = all["SKYSTEER_WHISPER_VAD"],
+              let pcm = all["SKYSTEER_WHISPER_PCM"] else { throw XCTSkip("no helper named") }
+        let engine = WhisperEngine(files: .init(helper: URL(fileURLWithPath: helper), model: URL(fileURLWithPath: model), vad: URL(fileURLWithPath: vad)))
+        let samples = try Data(contentsOf: URL(fileURLWithPath: pcm)).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        let text = try await engine.transcribe(samples, SpeechRequest())
+        XCTAssertFalse((text ?? "").isEmpty)
+        let speech = try await engine.speech(in: samples, stream: 1), quiet = try await engine.speech(in: [Int16](repeating: 0, count: 5120), stream: 2)
+        XCTAssertGreaterThan(speech.max() ?? 0, 0.8)
+        XCTAssertLessThan(quiet.max() ?? 1, 0.2)
+        let task = Task { try await engine.transcribe(samples, SpeechRequest()) }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        task.cancel()
+        do { _ = try await task.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError) }
+        let id = await engine.processID!
+        await engine.stop()
+        await wait { !self.isRunning(id) }
+    }
+}

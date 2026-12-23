@@ -30,8 +30,10 @@ public final class Microphone: AudioSource, @unchecked Sendable {
     private var continuation: AsyncStream<Data>.Continuation?
     /// Changes with every start and stop, so an engine opened meanwhile knows it is no longer wanted.
     private var session = 0
+    /// The microphone to use. Nil follows the one chosen in macOS.
+    private let device: String?
 
-    public init() {}
+    public init(device: String? = nil) { self.device = device }
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -46,7 +48,7 @@ public final class Microphone: AudioSource, @unchecked Sendable {
         // Before the engine starts, so a change while it starts is not missed.
         let observer = watch(engine, session: session)
         do {
-            try Self.open(engine, into: continuation)
+            try Self.open(engine, device: device, into: continuation)
         } catch {
             NotificationCenter.default.removeObserver(observer)
             continuation.finish()
@@ -116,7 +118,7 @@ public final class Microphone: AudioSource, @unchecked Sendable {
         let next = watch(engine, session: session)
         var running = false
         do {
-            try Self.open(engine, into: continuation)
+            try Self.open(engine, device: device, into: continuation)
             // A change may have come while it started.
             running = engine.isRunning
         } catch {}
@@ -139,7 +141,8 @@ public final class Microphone: AudioSource, @unchecked Sendable {
     }
 
     /// Installs the tap and starts the engine. Leaves nothing installed when it throws.
-    private static func open(_ engine: AVAudioEngine, into continuation: AsyncStream<Data>.Continuation) throws {
+    private static func open(_ engine: AVAudioEngine, device: String?, into continuation: AsyncStream<Data>.Continuation) throws {
+        AudioInput.use(device, for: engine)
         let input = engine.inputNode
         let from = input.outputFormat(forBus: 0)
         guard from.sampleRate > 0, from.channelCount > 0,
