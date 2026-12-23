@@ -83,6 +83,6 @@ CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli
 
 Swift and Apple frameworks only; Whisper runs in a helper process of its own. [Architecture](docs/architecture.md) · [ChatGPT and Whisper](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-## Credits
+## About
 
-Cue started from [open-voice-cursor](https://github.com/voice-cursor/open-voice-cursor) by WithAlign AI (MIT). Since then it has gained Sign in with ChatGPT, speech recognition on the Mac, work that starts while you talk, drawing, the shelf and a new interface. AI coding tools were used to build it. Speech runs on [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+Cue is a side project from the makers of [Cleanseal](https://cleanseal.in), a verification loop for production code. AI coding tools were used to build it. Speech runs on [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
