@@ -150,9 +150,9 @@ struct ClaudeReply {
             hand(assembler.flush())
             func count(_ name: String) -> Int { (usage[name] as? NSNumber)?.intValue ?? 0 }
             // `input_tokens` leaves out what the cache took part in; the log counts all of it, as for OpenAI.
-            let read = count("cache_read_input_tokens")
-            log?.write("response_done", ["input_tokens": count("input_tokens") + read + count("cache_creation_input_tokens"),
-                                         "cached_tokens": read, "output_tokens": count("output_tokens")])
+            let read = count("cache_read_input_tokens"), written = count("cache_creation_input_tokens")
+            log?.write("response_done", ["input_tokens": count("input_tokens") + read + written, "cached_tokens": read,
+                                         "cache_write_tokens": written, "output_tokens": count("output_tokens")])
             return true
         case "error":
             switch (event["error"] as? [String: Any])?["type"] as? String {

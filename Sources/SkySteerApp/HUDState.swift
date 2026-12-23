@@ -22,6 +22,8 @@ struct HUDState: Equatable {
     private(set) var detail: String?
     /// Where the answer in `detail` points, in global display points. Only while `phase` is `answered`.
     private(set) var anchor: CGPoint?
+    /// What the task that just ended used. Nil while one runs and when nothing was counted.
+    private(set) var usage: TaskUsage?
     /// Highest run seen. Events from older runs are late and ignored.
     private(set) var run = 0
     /// A Failed or Stopped card that Listening covers while the microphone hears something. Done is not kept: it
@@ -31,6 +33,7 @@ struct HUDState: Equatable {
     private struct Card: Equatable {
         let phase: Phase
         let detail: String?
+        let usage: TaskUsage?
     }
 
     var title: String {
@@ -112,6 +115,7 @@ struct HUDState: Equatable {
             let kind = event.reason == .modelFailed || event.reason == .stuck ? event.note : nil
             set(.failed, kind ?? event.reason?.userText ?? event.note)
         }
+        usage = event.usage
     }
 
     /// Voice status arrives outside the run numbering. Listening covers a Failed or Stopped card while the microphone
@@ -123,12 +127,13 @@ struct HUDState: Equatable {
         guard ![.paused, .asking, .unverified, .noAction, .answered].contains(phase) else { return }
         if listening {
             guard phase != .listening else { return }
-            let card = Self.keptCards.contains(phase) ? Card(phase: phase, detail: detail) : nil
+            let card = Self.keptCards.contains(phase) ? Card(phase: phase, detail: detail, usage: usage) : nil
             set(.listening)
             covered = card
         } else if phase == .listening {
             let card = covered
             set(card?.phase ?? .ready, card?.detail)
+            usage = card?.usage
         }
     }
 
@@ -140,7 +145,10 @@ struct HUDState: Equatable {
     private static let keptCards: [Phase] = [.failed, .stopped]
 
     mutating func stoppedByUser() {
+        // A paused task has already said what it used, and says nothing more when it is stopped for good.
+        let used = usage
         set(.stopped)
+        usage = used
     }
 
     mutating func fail(_ text: String) {
@@ -151,6 +159,7 @@ struct HUDState: Equatable {
         self.phase = phase
         self.detail = detail
         anchor = nil
+        usage = nil
         covered = nil
     }
 }

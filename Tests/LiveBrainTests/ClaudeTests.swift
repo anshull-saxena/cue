@@ -34,7 +34,7 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
     }
 
     static func reply(_ id: String, _ blocks: [[String]], stop: String? = "end_turn") -> Answer {
-        var text = event(["type": "message_start", "message": ["id": id, "usage": ["input_tokens": 5, "cache_read_input_tokens": 20]]])
+        var text = event(["type": "message_start", "message": ["id": id, "usage": ["input_tokens": 5, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 3]]])
             // Thinking looks like a command here and must not run.
             + event(["type": "content_block_start", "index": 0, "content_block": ["type": "thinking", "thinking": ""]])
             + event(["type": "content_block_delta", "index": 0, "delta": ["type": "thinking_delta", "thinking": "click 1 1\n"]])
@@ -81,6 +81,17 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
     }
 
     // MARK: Requests
+
+    func testTheLogCountsTheWholePromptAndWhatWasWrittenToTheCache() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let log = try LiveRunLog(folder: folder), server = ClaudeServer([ClaudeServer.reply("msg_1", [["done"]])])
+        _ = try await ClaudeThread(key: "claude-key", transport: server).respond(request(), log: log, onFirst: {}) { _ in }
+        let text = try String(contentsOfFile: log.path, encoding: .utf8)
+        for field in [#""input_tokens":28"#, #""cached_tokens":20"#, #""cache_write_tokens":3"#, #""output_tokens":7"#] {
+            XCTAssertTrue(text.contains(field), field)
+        }
+    }
 
     func testANewThreadCarriesTheWholeContext() async throws {
         let server = ClaudeServer([ClaudeServer.reply("msg_1", [["cli", "ck 10 20\nwa", "it 100"]])])

@@ -389,18 +389,6 @@ struct PreferencesCard: View {
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 }
 
-private struct Card<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.large) { content }
-            .padding(Theme.large)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(Theme.border))
-    }
-}
-
 private struct FieldFrame: ViewModifier {
     let isFocused: Bool
 

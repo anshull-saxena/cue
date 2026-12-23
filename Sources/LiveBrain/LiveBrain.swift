@@ -293,9 +293,11 @@ public struct Sent: Sendable {
         ledger = interrupted?.ledger ?? Ledger()
         taskCount += 1
         taskEnded = false
-        taskLog = log?.scoped(["task": taskCount])
+        taskLog = log?.task(taskCount)
         let start = pending.first.map { $0.sent?.at ?? $0.at } ?? nowMs()
-        taskLog?.write("task_started", ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": false])
+        var fields: [String: Any] = ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": false]
+        if !options.provider.isLocal { fields["model"] = options.model }
+        taskLog?.write("task_started", fields)
         let answering = interrupted != nil ? askedQuestion : nil
         askedQuestion = nil
         taskStartUtterance = pending.first?.utterance
@@ -1171,6 +1173,8 @@ public struct Sent: Sendable {
         }
         closeTask(outcome, reason: event.reason, failure: failure, note: event.note)
         guard ended.insert(run).inserted else { return }
+        var event = event
+        event.usage = taskLog?.usage
         onEvent(event)
     }
 

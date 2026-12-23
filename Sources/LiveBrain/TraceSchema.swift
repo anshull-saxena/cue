@@ -1,4 +1,5 @@
 import Foundation
+import Providers
 import SkySteerCore
 
 /// Everything a local log line may hold. Writing, reading and exporting all go through here, so a text that is not
@@ -29,7 +30,7 @@ enum TraceSchema {
     static let moments: Set<String> = ["t_ms", "sent_ms", "frame_ms", "ready_ms", "started_ms", "partial_ms", "posted_ms"]
     static let amounts: Set<String> = [
         "wait_ms", "connect_ms", "encode_ms", "body_bytes", "guard_ms", "first_output_ms", "position", "changed_cells", "patch_changed", "text_length", "posts",
-        "input_tokens", "cached_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak", "notes_length",
+        "input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens", "action", "sent", "verified", "not_done", "line", "lines", "streak", "notes_length",
         "alive_ms", "idle_ms", "requests", "earlier_screens", "pushbacks",
     ]
     /// Needed to sort lines into tasks. Never exported.
@@ -61,6 +62,8 @@ enum TraceSchema {
         "empty_reply", "text_only", "no_command",
     ])
     static let words: [String: Set<String>] = [
+        // A model typed by hand is "other": its name is the user's own text.
+        "model": Set(OpenAIModel.offered.map(\.id) + ClaudeModel.offered.map(\.id)),
         "state": Set(ActionRecord.State.allCases.map(\.rawValue)),
         "event": events, "brain": ["live"], "name": Set(CommandSpec.all.map(\.name)), "reason": reasons, "outcome": outcomes,
         "failure": failures, "transport": ["ws", "http"], "host": ["api.openai.com", "api.anthropic.com", "127.0.0.1"],

@@ -1,5 +1,6 @@
 import AppKit
 import LiveBrain
+import Providers
 import SkySteerCore
 import SwiftUI
 
@@ -27,7 +28,7 @@ import SwiftUI
     }
 }
 
-/// Recent tasks, one row each. A row opens to its timeline and the export of that one task.
+/// Recent tasks by day, one line each: when, how it ended and what it cost. The rest is inside the row.
 struct TraceHistoryView: View {
     @ObservedObject var history: TraceModel
     let export: (TraceTask) -> Void
@@ -37,30 +38,47 @@ struct TraceHistoryView: View {
         VStack(alignment: .leading, spacing: 0) {
             if history.tasks.isEmpty {
                 Text(history.loaded ? "No tasks yet. Each task you send is listed here." : "Reading the local log…")
-                    .foregroundStyle(.secondary)
+                    .font(Theme.body).foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(history.tasks) { task in
-                            TraceRow(task: task, isOpen: open.contains(task.id),
-                                     toggle: { if open.remove(task.id) == nil { open.insert(task.id) } }, export: { export(task) })
-                            Divider()
+                    LazyVStack(alignment: .leading, spacing: Theme.wide) {
+                        ForEach(TraceText.days(history.tasks), id: \.title) { day in
+                            VStack(alignment: .leading, spacing: Theme.medium) {
+                                Text(day.title).font(Theme.heading).padding(.leading, Theme.small).accessibilityAddTraits(.isHeader)
+                                Card {
+                                    ForEach(day.tasks) { task in
+                                        if task.id != day.tasks.first?.id { Divider().overlay(Theme.border) }
+                                        TraceRow(task: task, isOpen: open.contains(task.id),
+                                                 toggle: { if open.remove(task.id) == nil { open.insert(task.id) } }, export: { export(task) })
+                                    }
+                                }
+                            }
                         }
                     }
+                    .padding(Theme.edge)
                 }
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 2) {
-                if let problem = history.problem { Text(problem).foregroundStyle(.red) }
-                Label("Kept on this Mac and never uploaded. Holds times, action names and results, not your words or your screen.",
-                      systemImage: "lock")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(10)
+            footer
         }
-        .frame(minWidth: 460, idealWidth: 540, maxWidth: .infinity, minHeight: 320, idealHeight: 520, maxHeight: .infinity)
+        .frame(minWidth: 460, idealWidth: 460, maxWidth: .infinity, minHeight: 320, idealHeight: 520, maxHeight: .infinity)
+        .background(Theme.background)
+        .foregroundStyle(Theme.text)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: Theme.small) {
+            if let problem = history.problem { Text(problem).foregroundStyle(Theme.error) }
+            Text("Stays on this Mac. Costs are estimates.")
+                .foregroundStyle(Theme.textSecondary)
+                .help("Holds no words of yours and no pictures of your screen. " + TraceText.usageNote)
+        }
+        .font(Theme.caption)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, Theme.edge).padding(.vertical, Theme.large)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 }
 
@@ -69,61 +87,60 @@ struct TraceRow: View {
     let isOpen: Bool
     let toggle: () -> Void
     let export: () -> Void
+    @State var showsSteps = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Theme.medium) {
             Button(action: toggle) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        .frame(width: 10)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(TraceText.date(task)).monospacedDigit()
-                            Text(TraceText.mode(task.mode)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text(TraceText.actions(task)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(TraceText.outcome(task)).foregroundStyle(tint).multilineTextAlignment(.trailing)
-                        Text(task.durationMs.map { "Took " + TraceText.seconds($0) } ?? "Length not recorded")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                HStack(spacing: Theme.medium) {
+                    Text(TraceText.time(task)).foregroundStyle(Theme.textSecondary).frame(minWidth: 44, alignment: .leading)
+                    Text(TraceText.result(task)).font(Theme.label).foregroundStyle(tint)
+                    Spacer(minLength: Theme.medium)
+                    if let usage = task.usage { Text(TraceText.amount(usage)) }
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textMuted)
                 }
+                .font(Theme.body).monospacedDigit().lineLimit(1)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(isOpen ? "Hides the timeline." : "Shows the timeline.")
+            .accessibilityHint(isOpen ? "Hides the details." : "Shows the details.")
             if isOpen { details }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if task.isOlderLog {
-                Text("From an older log. Times start after the wait for focus, the date is estimated, and a normal end was not recorded.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: Theme.small) {
+            ForEach(TraceText.details(task), id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: Theme.medium) {
+                Button(showsSteps ? "Hide Steps" : "Show Steps") { showsSteps.toggle() }
+                Button("Export This Task…", action: export)
             }
-            ForEach(Array(TraceText.timeline(task).enumerated()), id: \.offset) { _, line in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(TraceText.seconds(line.ms)).monospacedDigit().foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
-                    Text(line.text).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.caption)
-                .accessibilityElement(children: .combine)
-            }
-            Button("Export This Task…", action: export).controlSize(.small).padding(.top, 4)
+            .buttonStyle(PillButtonStyle())
+            .padding(.vertical, Theme.small)
+            if showsSteps { steps }
         }
-        .padding(.leading, 18)
+        .font(Theme.caption).foregroundStyle(Theme.textSecondary)
     }
 
+    @ViewBuilder private var steps: some View {
+        ForEach(TraceText.numbers(task), id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) }
+        ForEach(Array(TraceText.timeline(task).enumerated()), id: \.offset) { _, line in
+            HStack(alignment: .firstTextBaseline, spacing: Theme.medium) {
+                Text(TraceText.seconds(line.ms)).monospacedDigit().foregroundStyle(Theme.textMuted).frame(width: 56, alignment: .trailing)
+                Text(line.text).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// A stop is mostly the user's own doing, so only what went wrong or is uncertain has a color.
     private var tint: Color {
         switch task.outcome {
-        case .failed: return .red
-        case .stopped, .unverified, .asked: return .orange
-        case .finished, .noAction, .previewed, .running: return .primary
-        case .replaced, .unknown: return .secondary
+        case .failed: return Theme.error
+        case .unverified: return Theme.warning
+        case .finished, .running: return Theme.text
+        case .stopped, .asked, .noAction, .previewed, .replaced, .unknown: return Theme.textSecondary
         }
     }
 }
@@ -134,16 +151,60 @@ enum TraceText {
 
     static func seconds(_ ms: Double) -> String { String(format: "%.2f s", ms / 1000) }
 
-    static func date(_ task: TraceTask) -> String {
-        (task.isOlderLog ? "About " : "") + task.startedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
+    struct Day { let title: String, tasks: [TraceTask] }
+
+    /// Newest first, as the tasks come.
+    static func days(_ tasks: [TraceTask], calendar: Calendar = .current, now: Date = Date()) -> [Day] {
+        Dictionary(grouping: tasks) { calendar.startOfDay(for: $0.startedAt) }.sorted { $0.key > $1.key }.map { day, tasks in
+            let ago = calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: now)).day
+            let isThisYear = calendar.isDate(day, equalTo: now, toGranularity: .year)
+            let date = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            return Day(title: ago == 0 ? "Today" : ago == 1 ? "Yesterday" : day.formatted(isThisYear ? date : date.year()), tasks: tasks)
+        }
     }
 
-    static func mode(_ mode: TraceTask.Mode) -> String {
-        switch mode {
-        case .rehearsal: return "Rehearsal"
-        case .execute: return "Execute"
-        case .unknown: return "Mode not recorded"
+    static func time(_ task: TraceTask) -> String { task.startedAt.formatted(.dateTime.hour().minute()) }
+
+    static func length(_ ms: Double) -> String {
+        let seconds = Int((ms / 1000).rounded())
+        return ms < 9_950 ? String(format: "%.1f s", ms / 1000) : seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min \(seconds % 60) s"
+    }
+
+    /// The words the capsule uses for the same end.
+    static func result(_ task: TraceTask) -> String {
+        switch task.outcome {
+        case .finished: return "Done"
+        case .noAction: return "No Action"
+        case .unverified: return "Not Verified"
+        case .asked: return "Question"
+        case .previewed: return "Previewed"
+        case .failed: return "Failed"
+        case .stopped: return "Stopped"
+        case .replaced: return "Replaced"
+        case .running: return "Running"
+        case .unknown: return "Not Recorded"
         }
+    }
+
+    /// The bare number for the list, whose window says that costs are estimates. A plus sign means at least.
+    static func amount(_ usage: TaskUsage) -> String {
+        short(usage).replacingOccurrences(of: "About ", with: "").replacingOccurrences(of: "Under ", with: "< ")
+            .replacingOccurrences(of: " or more", with: "+")
+    }
+
+    /// What an open row says first: why it ended early, and how much was done.
+    static func details(_ task: TraceTask) -> [String] {
+        let done = task.actionMs.isEmpty ? actions(task) : "\(task.actionMs.count) action\(task.actionMs.count == 1 ? "" : "s")"
+        let tokens = task.usage.map { "\(count($0.input + $0.output)) tokens" }
+        let reason = (task.failure ?? task.reason).map(name).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return [reason, [done, task.durationMs.map(length), tokens].compactMap { $0 }.joined(separator: " · ")].compactMap { $0 }
+    }
+
+    /// What only someone looking into a task needs, above its steps.
+    static func numbers(_ task: TraceTask) -> [String] {
+        [task.actionMs.isEmpty ? nil : actions(task), task.usage.map(usage),
+         task.isOlderLog ? "From an older log. Times start after the wait for focus, the date is estimated, and a normal end was not recorded." : nil]
+            .compactMap { $0 }
     }
 
     static func actions(_ task: TraceTask) -> String {
@@ -157,6 +218,33 @@ enum TraceText {
         var parts = ["First input after \(seconds(first))", "\(task.actionMs.count) action\(task.actionMs.count == 1 ? "" : "s")"]
         if let gap = task.medianGapMs { parts.append("\(seconds(gap)) apart") }
         return parts.joined(separator: " · ")
+    }
+
+    static let usageNote = "Token counts leave out voice, warm-ups and Check Model. "
+        + "Costs are estimates from list prices of \(ModelPrice.asOf)."
+
+    private static func count(_ tokens: Double) -> String { Int(tokens).formatted(.number.locale(Locale(identifier: "en_US"))) }
+
+    /// One line for the capsule: the estimate, or the tokens when there is no price. With requests that were not
+    /// counted it is the least the task used.
+    static func short(_ usage: TaskUsage) -> String {
+        let atLeast = usage.uncounted > 0
+        guard let dollars = usage.dollars else { return "\(count(usage.input + usage.output)) tokens" + (atLeast ? " or more" : "") }
+        let cost = cost(atLeast ? max(dollars, 0.0001) : dollars)
+        return cost.prefix(1).uppercased() + cost.dropFirst() + (atLeast ? " or more" : "")
+    }
+
+    static func usage(_ usage: TaskUsage) -> String {
+        var parts = ["\(count(usage.input)) tokens in" + (usage.cached > 0 ? " (\(count(usage.cached)) cached)" : ""),
+                     "\(count(usage.output)) out"]
+        if let dollars = usage.dollars { parts.append(cost(dollars)) }
+        if usage.uncounted > 0 { parts.append("\(usage.uncounted) request\(usage.uncounted == 1 ? "" : "s") not counted") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// A task on a small model can cost far less than a cent.
+    static func cost(_ dollars: Double) -> String {
+        dollars < 0.0001 ? "under $0.0001" : String(format: dollars < 0.01 ? "about $%.4f" : dollars < 1 ? "about $%.3f" : "about $%.2f", dollars)
     }
 
     static func outcome(_ task: TraceTask) -> String {
@@ -179,7 +267,7 @@ enum TraceText {
         "typing": "you opened the task field", "speechLost": "your words were not understood",
         "noInstruction": "no complete instruction", "cancelledByUser": "you asked to stop", "stuck": "the model could not go on",
         "takeoverDrag": "you dragged", "takeoverScroll": "you scrolled",
-        "cancelled": "cancelled", "declined": "not approved", "listeningLost": "input monitor lost",
+        "cancelled": "cancelled", "declined": "not approved", "listeningLost": "your mouse or keyboard was not seen",
         "superseded": "replaced by a newer task", "modelFailed": "request failed", "maxTurns": "too many turns",
         "invalid": "unreadable command", "streamStalled": "no screen picture",
         "unauthorized": "API key rejected (401)", "forbidden": "key not allowed (403)", "model_not_found": "model not found (404)",
