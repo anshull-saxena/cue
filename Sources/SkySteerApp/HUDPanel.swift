@@ -34,6 +34,25 @@ class HUDPanel: NSPanel {
     var allowsKey = false
     var place: ((CGSize) -> CGRect)?
 
+    /// What a right-click or Control-click opens.
+    var clickMenu: (() -> NSMenu?)?
+    // Not `NSMenu.popUpContextMenu`, which adds items of its own to a menu that the menu bar shows too.
+    var openMenu: (NSMenu, NSPoint, NSView) -> Void = { $0.popUp(positioning: nil, at: $1, in: $2) }
+
+    override func sendEvent(_ event: NSEvent) {
+        let asks = event.type == .rightMouseDown || event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+        guard asks, let view = contentView, !isText(at: event.locationInWindow, in: view), let menu = clickMenu?() else {
+            return super.sendEvent(event)
+        }
+        openMenu(menu, view.convert(event.locationInWindow, from: nil), view)
+    }
+
+    /// The task field keeps its own menu, with Paste.
+    private func isText(at point: NSPoint, in view: NSView) -> Bool {
+        let hit = view.hitTest(view.superview?.convert(point, from: nil) ?? point)
+        return hit is NSText || hit is NSTextField
+    }
+
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 
@@ -77,8 +96,8 @@ class HUDPanel: NSPanel {
     /// The capsule moved to the bottom because the model's pointer needed what was under it at the top.
     private(set) var atBottom = false
 
-    /// `history` opens Task History.
-    init(model: AppModel, connect: @escaping () -> Void, history: @escaping () -> Void = {},
+    /// `history` opens Task History; `menu` is the one of the menu bar, which can be too full to show its icon.
+    init(model: AppModel, connect: @escaping () -> Void, history: @escaping () -> Void = {}, menu: @escaping () -> NSMenu? = { nil },
          doneDisplayDuration: TimeInterval = HUDPanelController.defaultDoneDisplayDuration,
          makePanel: (CGRect, NSWindow.StyleMask) -> HUDPanel = {
              HUDPanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: false)
@@ -101,6 +120,7 @@ class HUDPanel: NSPanel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.setAccessibilityLabel("Open Voice Cursor status")
         panel.delegate = self
+        panel.clickMenu = menu
         panel.place = { [weak self] size in
             let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
                 ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -347,6 +367,7 @@ struct HUDView: View {
             }
         }
         .frame(width: 24, height: 24)
+        .help("Right-click for Task History and Settings.")
     }
 
     @ViewBuilder

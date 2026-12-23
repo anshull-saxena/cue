@@ -51,7 +51,7 @@ enum SkySteerMain {
         item.menu = makeMenu()
         statusItem = item
         hud = HUDPanelController(model: model, connect: { [weak self] in self?.showConnect() },
-                                 history: { [weak self] in self?.showHistory() })
+                                 history: { [weak self] in self?.showHistory() }, menu: { [weak self] in self?.statusItem?.menu })
         model.loadSavedKey()
         showConnect()
     }
