@@ -145,7 +145,10 @@ struct HUDState: Equatable {
     private static let keptCards: [Phase] = [.failed, .stopped]
 
     mutating func stoppedByUser() {
+        // A paused task has already said what it used, and says nothing more when it is stopped for good.
+        let used = usage
         set(.stopped)
+        usage = used
     }
 
     mutating func fail(_ text: String) {

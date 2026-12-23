@@ -218,6 +218,17 @@ final class HUDPresentationTests: XCTestCase {
         uncounted.apply(LabEvent(.finished, run: 1, note: "Done"))
         XCTAssertNil(cost(uncounted))
 
+        // Stopping a paused task for good keeps the amount; a running one has none yet.
+        var paused = HUDState(), pause = LabEvent(.stopped, run: 1, reason: .typing)
+        pause.usage = used
+        paused.apply(pause)
+        paused.stoppedByUser()
+        XCTAssertEqual(paused.phase, .stopped)
+        XCTAssertEqual(cost(paused), "About $0.018")
+        paused.apply(LabEvent(.instruction, run: 2, note: "Open Notes"))
+        paused.stoppedByUser()
+        XCTAssertNil(cost(paused))
+
         // Sound covers a Stopped card; the card comes back whole.
         var covered = HUDState(), stop = LabEvent(.stopped, run: 1, reason: .cancelled)
         stop.usage = used
