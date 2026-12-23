@@ -65,6 +65,21 @@ import XCTest
             model.receive(event, generation: model.generation)
             try draw(model, "execute-\(name)")
         }
+        let ends: [(String, LabEvent, TaskUsage)] = [
+            ("done", LabEvent(.finished, run: 7, note: "Done"), TaskUsage(input: 1, dollars: 0.0183)),
+            ("done-detail", LabEvent(.finished, run: 8, note: "Saved Report.pdf."), TaskUsage(input: 1, dollars: 0.0183)),
+            ("failed", LabEvent(.failed, run: 9, reason: .listeningLost), TaskUsage(input: 1, uncounted: 1, dollars: 0.0183)),
+            ("asking", LabEvent(.asked, run: 10, note: "Which one?"), TaskUsage(input: 1_234_567, output: 890, uncounted: 1)),
+            ("stopped", LabEvent(.stopped, run: 11, reason: .cancelledByUser), TaskUsage(input: 1, uncounted: 1, dollars: 0.0183)),
+        ]
+        for (name, event, usage) in ends {
+            var plain = event
+            model.receive(plain, generation: model.generation)
+            let without = try draw(model, "cost-without")
+            plain.usage = usage
+            model.receive(plain, generation: model.generation)
+            XCTAssertGreaterThan(try draw(model, "cost-\(name)").height, without.height, name)
+        }
         await model.toggleTalk()
         // Hands-free that hears nothing leaves the Stopped card; sound covers it.
         backend.runs.last?.statuses.last?(.listening)
@@ -94,7 +109,7 @@ import XCTest
         try draw(model, "execute-notice")
         model.dismissNotice()
         XCTAssertNil(model.notice)
-        model.receive(LabEvent(.answered, run: 7, note: String(repeating: "A long answer. ", count: 20)), generation: model.generation)
+        model.receive(LabEvent(.answered, run: 12, note: String(repeating: "A long answer. ", count: 20)), generation: model.generation)
         try draw(model, "execute-answered")
     }
 

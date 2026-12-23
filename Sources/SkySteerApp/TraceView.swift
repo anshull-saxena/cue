@@ -168,8 +168,18 @@ enum TraceText {
     static let usageNote = "Token counts leave out voice, warm-ups and Check Model. "
         + "Costs are estimates from list prices of \(ModelPrice.asOf)."
 
-    static func usage(_ usage: TraceUsage) -> String {
-        func count(_ tokens: Double) -> String { Int(tokens).formatted(.number.locale(Locale(identifier: "en_US"))) }
+    private static func count(_ tokens: Double) -> String { Int(tokens).formatted(.number.locale(Locale(identifier: "en_US"))) }
+
+    /// One line for the capsule: the estimate, or the tokens when there is no price. With requests that were not
+    /// counted it is the least the task used.
+    static func short(_ usage: TaskUsage) -> String {
+        let atLeast = usage.uncounted > 0
+        guard let dollars = usage.dollars else { return "\(count(usage.input + usage.output)) tokens" + (atLeast ? " or more" : "") }
+        let cost = cost(atLeast ? max(dollars, 0.0001) : dollars)
+        return cost.prefix(1).uppercased() + cost.dropFirst() + (atLeast ? " or more" : "")
+    }
+
+    static func usage(_ usage: TaskUsage) -> String {
         var parts = ["\(count(usage.input)) tokens in" + (usage.cached > 0 ? " (\(count(usage.cached)) cached)" : ""),
                      "\(count(usage.output)) out"]
         if let dollars = usage.dollars { parts.append(cost(dollars)) }

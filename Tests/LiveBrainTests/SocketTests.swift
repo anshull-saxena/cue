@@ -88,9 +88,29 @@ import SkySteerCore
         let usage = try XCTUnwrap(TraceHistory.load(folder: folder).first?.usage)
         XCTAssertEqual([usage.input, usage.cached, usage.output], [200, 128, 10])
         XCTAssertEqual(try XCTUnwrap(usage.dollars), 2 * 2 * (6 * 1 + 30 * 1.25 + 64 * 0.05 + 5 * 5) / 1e6, accuracy: 1e-12)
+        XCTAssertEqual(events.events.last?.usage, usage, "the capsule gets the amount Task History shows")
+        XCTAssertEqual(events.events.dropLast().compactMap(\.usage), [], "only the end of a task says what it used")
         let text = try String(contentsOfFile: folder + "/" + FileManager.default.contentsOfDirectory(atPath: folder)[0], encoding: .utf8)
         for secret in ["resp-", "lane-", "Save the report"] { XCTAssertFalse(text.contains(secret), secret) }
         XCTAssertTrue(text.contains("socket_opened"))
+    }
+
+    func testAStoppedTaskSaysWhatItUsedAndTheNextOneStartsFromZero() async throws {
+        let brain = try start { request, _ in
+            // The second reply never comes.
+            if request.number != 2 { request.answer(request.number == 1 ? ["click 100 60"] : ["done"]) }
+        }
+        brain.submit("Open the report")
+        let waiting = await waitUntil(5) { self.server.requests.count == 2 }
+        XCTAssertTrue(waiting)
+        brain.stopTask()
+        let stopped = try XCTUnwrap(events.events.last { $0.kind == .stopped }?.usage)
+        XCTAssertEqual([stopped.input, stopped.output], [100, 5])
+        XCTAssertEqual(stopped.uncounted, 1, "the reply that was cut off came without a count")
+        _ = await waitUntil(5) { !brain.isTaskOpen }
+        await run(brain, "Is it open?")
+        let next = try XCTUnwrap(events.events.last?.usage)
+        XCTAssertEqual([next.input, Double(next.uncounted)], [100, 0])
     }
 
     func testQuickExecuteChangesOnlyTheEffortAndKeepsTheChain() async throws {

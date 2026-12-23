@@ -245,7 +245,7 @@ import SkySteerCore
 
     // MARK: Tokens and cost
 
-    private func usage(_ start: String, _ lines: [String]) throws -> TraceUsage? {
+    private func usage(_ start: String, _ lines: [String]) throws -> TaskUsage? {
         try write("20261201-101500-live-12.jsonl",
                   [#"{"event":"task_started","t_ms":1000,"sent_ms":1000,"wall_ms":1800000000000,"dry_run":false,"task":1\#(start)}"#]
                       + lines.map { #"{"t_ms":1100,"task":1,\#($0)}"# })

@@ -62,7 +62,8 @@ class HUDPanel: NSPanel {
 }
 
 @MainActor final class HUDPanelController: NSObject, NSWindowDelegate {
-    nonisolated static let defaultDoneDisplayDuration: TimeInterval = 2.0
+    /// Long enough to read what the task cost and to click it.
+    nonisolated static let defaultDoneDisplayDuration: TimeInterval = 5.0
 
     private let model: AppModel
     private let connect: () -> Void
@@ -76,7 +77,8 @@ class HUDPanel: NSPanel {
     /// The capsule moved to the bottom because the model's pointer needed what was under it at the top.
     private(set) var atBottom = false
 
-    init(model: AppModel, connect: @escaping () -> Void,
+    /// `history` opens Task History.
+    init(model: AppModel, connect: @escaping () -> Void, history: @escaping () -> Void = {},
          doneDisplayDuration: TimeInterval = HUDPanelController.defaultDoneDisplayDuration,
          makePanel: (CGRect, NSWindow.StyleMask) -> HUDPanel = {
              HUDPanel(contentRect: $0, styleMask: $1, backing: .buffered, defer: false)
@@ -107,10 +109,11 @@ class HUDPanel: NSPanel {
         let host = NSHostingController(rootView: HUDView(model: model, hud: state, type: { [weak self] in self?.typeTask() },
                                                          submit: { [weak self] in self?.submit() },
                                                          cancel: { [weak self] in self?.cancelTyping() },
-                                                         start: { [weak self] in self?.start() }))
+                                                         start: { [weak self] in self?.start() },
+                                                         history: history))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
-        bubble = AnswerBubbleController(model: model, state: state) { [weak self] in self?.panel.frame ?? .zero }
+        bubble = AnswerBubbleController(model: model, state: state, history: history) { [weak self] in self?.panel.frame ?? .zero }
         updateMaxHeight()
         let maxPanelWidth = HUDLayout.maxWidth + HUDLayout.shadowInsets.leading + HUDLayout.shadowInsets.trailing
         panel.setContentSize(host.sizeThatFits(in: CGSize(width: maxPanelWidth, height: state.maxHeight)))
@@ -248,6 +251,7 @@ struct HUDView: View {
     let submit: () -> Void
     let cancel: () -> Void
     var start: () -> Void = {}
+    var history: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
     @FocusState private var fieldFocused: Bool
@@ -463,9 +467,9 @@ struct HUDView: View {
                 .hudGlass(in: HUDPillShape())
                 .accessibilityHidden(true)
 
-        case .status(let label, let detail, let tone, let action):
-            let isCompactChip = (detail == nil || detail?.isEmpty == true) && action == nil
-            let contentWidth = Self.statusBubbleWidth(label: label, detail: detail, action: action)
+        case .status(let label, let detail, let tone, let action, let cost):
+            let isCompactChip = (detail == nil || detail?.isEmpty == true) && action == nil && cost == nil
+            let contentWidth = Self.statusBubbleWidth(label: label, detail: detail, action: action, cost: cost)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 6) {
                     Circle()
@@ -490,6 +494,7 @@ struct HUDView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.updatesFrequently)
                 }
+                if let cost { CostButton(text: cost, open: history) }
             }
             .padding(.horizontal, 11)
             .padding(.vertical, isCompactChip ? 5 : 8)
@@ -517,7 +522,7 @@ struct HUDView: View {
         }
     }
 
-    private static func statusBubbleWidth(label: String, detail: String?, action: HUDBubbleAction?) -> CGFloat {
+    private static func statusBubbleWidth(label: String, detail: String?, action: HUDBubbleAction?, cost: String?) -> CGFloat {
         let labelFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         let detailFont = NSFont.systemFont(ofSize: 11.5)
         let labelWidth = ceil((label as NSString).size(withAttributes: [.font: labelFont]).width)
@@ -529,7 +534,10 @@ struct HUDView: View {
         let detailWidth: CGFloat = detail.map {
             ceil(($0 as NSString).size(withAttributes: [.font: detailFont]).width)
         } ?? 0
-        return min(HUDLayout.statusBubbleMaxWidth, max(topWidth, detailWidth) + 24)
+        let costWidth: CGFloat = cost.map {
+            ceil(($0 as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)]).width) + 12
+        } ?? 0
+        return min(HUDLayout.statusBubbleMaxWidth, max(topWidth, detailWidth, costWidth) + 24)
     }
 
     private func setHover(_ control: HUDControl, _ inside: Bool) {
@@ -538,6 +546,27 @@ struct HUDView: View {
         } else if hud.hoveredControl == control {
             hud.hoveredControl = nil
         }
+    }
+}
+
+/// What the task used. Opens Task History, where the rest of it is.
+struct CostButton: View {
+    let text: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 4) {
+                Text(text).font(.system(size: 11.5)).monospacedDigit()
+                Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(Color(nsColor: .systemBlue))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("An estimate from list prices. Opens Task History.")
+        .accessibilityHint("Opens Task History.")
     }
 }
 

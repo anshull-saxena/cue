@@ -66,6 +66,11 @@ import XCTest
         XCTAssertEqual(history.tasks.first?.usage.map(TraceText.usage), "900 tokens in · 12 out")
         XCTAssertEqual([0.00001, 0.00054, 0.0123, 1.234].map(TraceText.cost),
                        ["under $0.0001", "about $0.0005", "about $0.012", "about $1.23"])
+        // The capsule has room for one line, and never states less than what is certain.
+        XCTAssertEqual([TaskUsage(input: 900, output: 12), TaskUsage(input: 52_000, output: 310, uncounted: 1), TaskUsage(input: 1, dollars: 0.0183),
+                        TaskUsage(input: 1, uncounted: 2, dollars: 0.0183), TaskUsage(input: 1, dollars: 0.00001),
+                        TaskUsage(input: 1, uncounted: 1, dollars: 0.00001)].map(TraceText.short),
+                       ["912 tokens", "52,310 tokens or more", "About $0.018", "About $0.018 or more", "Under $0.0001", "About $0.0001 or more"])
     }
 
     func testInputTheLogDoesNotConfirmIsNotShownAsDone() async throws {

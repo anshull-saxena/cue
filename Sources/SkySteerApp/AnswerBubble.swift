@@ -58,6 +58,8 @@ enum BubbleStyle {
     static let paragraphSpacing: CGFloat = 8
     static let radius: CGFloat = 12
     static let padding = EdgeInsets(top: 16, leading: 20, bottom: 18, trailing: 20)
+    /// The line with the cost, under the text.
+    static let footer: CGFloat = 30
     static let close: CGFloat = 24, closeOffset: CGFloat = 10
 
     static func tint(_ scheme: ColorScheme) -> Color {
@@ -78,11 +80,13 @@ enum BubbleStyle {
 
 @MainActor final class BubbleModel: ObservableObject {
     @Published var text = ""
+    /// What the task used, when it was counted.
+    @Published var cost: String?
     /// The pointer is over the card or its close button.
     @Published var hovering = false
 }
 
-/// The answer, paragraph by paragraph, as frosted glass. Nothing else: no title, no buttons until the pointer is over it.
+/// The answer, paragraph by paragraph, as frosted glass. Only the cost is below it: no title, no buttons until the pointer is over it.
 struct AnswerCard: View {
     let text: String
     @Environment(\.colorScheme) private var scheme
@@ -122,6 +126,7 @@ struct AnswerBubbleView: View {
     @ObservedObject var bubble: BubbleModel
     let copy: () -> Void
     let close: () -> Void
+    var history: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var closeHovered = false
@@ -139,21 +144,28 @@ struct AnswerBubbleView: View {
 
     private var card: some View {
         let shape = RoundedRectangle(cornerRadius: BubbleStyle.radius, style: .continuous)
-        return ScrollView {
-            AnswerCard(text: bubble.text)
+        return VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                AnswerCard(text: bubble.text)
+            }
+            .frame(width: BubbleLayout.width)
+            .frame(maxHeight: BubbleLayout.maxTextHeight + BubbleStyle.padding.top + BubbleStyle.padding.bottom)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Answer")
+            .accessibilityValue(bubble.text)
+            .accessibilityAction(named: "Copy", copy)
+            if let cost = bubble.cost {
+                CostButton(text: cost, open: history)
+                    .padding(.leading, BubbleStyle.padding.leading)
+                    .frame(height: BubbleStyle.footer, alignment: .top)
+            }
         }
-        .frame(width: BubbleLayout.width)
-        .frame(maxHeight: BubbleLayout.maxTextHeight + BubbleStyle.padding.top + BubbleStyle.padding.bottom)
-        .fixedSize(horizontal: false, vertical: true)
         .background(BubbleStyle.tint(scheme), in: shape)
         .background(.ultraThinMaterial, in: shape)
         .overlay(shape.strokeBorder(BubbleStyle.ring(scheme), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.22), radius: 12, y: 10)
         .contextMenu { Button("Copy", action: copy) }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Answer")
-        .accessibilityValue(bubble.text)
-        .accessibilityAction(named: "Copy", copy)
     }
 
     private var closeButton: some View {
@@ -222,7 +234,7 @@ final class BubblePanel: NSPanel {
     /// The run whose answer the user closed. It is not shown again.
     private var closedRun: Int?
 
-    init(model: AppModel, state: HUDController, capsule: @escaping () -> CGRect) {
+    init(model: AppModel, state: HUDController, history: @escaping () -> Void, capsule: @escaping () -> CGRect) {
         (self.model, self.state, self.capsule) = (model, state, capsule)
         panel = BubblePanel(contentRect: CGRect(x: 0, y: 0, width: BubbleLayout.width, height: 120),
                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
@@ -236,7 +248,8 @@ final class BubblePanel: NSPanel {
         panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.setAccessibilityLabel("Open Voice Cursor answer")
-        let view = AnswerBubbleView(bubble: bubble, copy: { [weak self] in self?.copy() }, close: { [weak self] in self?.close() })
+        let view = AnswerBubbleView(bubble: bubble, copy: { [weak self] in self?.copy() }, close: { [weak self] in self?.close() },
+                                    history: history)
         panel.contentViewController = NSHostingController(rootView: view)
         model.$hud.combineLatest(model.$mode).receive(on: RunLoop.main)
             .sink { [weak self] hud, mode in self?.update(hud: hud, live: mode == .live) }
@@ -260,12 +273,13 @@ final class BubblePanel: NSPanel {
             state.answerOpen = false
             return
         }
-        show(text, anchor: hud.anchor)
+        show(text, cost: hud.usage.map(TraceText.short), anchor: hud.anchor)
     }
 
-    private func show(_ text: String, anchor: CGPoint?) {
-        bubble.text = text
-        let size = Self.cardSize(text)
+    private func show(_ text: String, cost: String?, anchor: CGPoint?) {
+        (bubble.text, bubble.cost) = (text, cost)
+        var size = Self.cardSize(text)
+        if cost != nil { size.height += BubbleStyle.footer }
         let main = NSScreen.screens.first
         let placement: BubbleLayout.Placement
         if let anchor, let main {
@@ -281,7 +295,7 @@ final class BubblePanel: NSPanel {
         state.answerOpen = true
     }
 
-    /// How big the card is, without the room around it. Long answers stop at the height where they start to scroll.
+    /// How big the text part of the card is, without the room around it. Long answers stop at the height where they start to scroll.
     static func cardSize(_ text: String) -> CGSize {
         let host = NSHostingController(rootView: AnswerCard(text: text))
         let height = host.sizeThatFits(in: CGSize(width: BubbleLayout.width, height: 10_000)).height

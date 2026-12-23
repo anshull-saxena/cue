@@ -82,10 +82,10 @@ import SkySteerCore
     func testDrawsInBothThemesWithTheCloseButtonOnlyOnHover() throws {
         let vim = "In Vim, press **u** to undo your last change and **Ctrl+R** to redo it.\n\n"
             + "To undo several changes at once, type a number first: **5u** undoes the last five."
-        for hovering in [false, true] {
+        for (hovering, cost) in [(false, nil), (true, nil), (false, "About $0.018")] as [(Bool, String?)] {
             for dark in [false, true] {
                 let bubble = BubbleModel()
-                (bubble.text, bubble.hovering) = (vim, hovering)
+                (bubble.text, bubble.hovering, bubble.cost) = (vim, hovering, cost)
                 let view = ZStack {
                     Color(red: 220 / 255, green: 221 / 255, blue: 224 / 255)
                     HStack(spacing: 0) {
@@ -94,7 +94,10 @@ import SkySteerCore
                     }
                     AnswerBubbleView(bubble: bubble, copy: {}, close: {})
                 }
-                let size = try render(view, dark: dark, name: "answer-bubble-\(hovering ? "hover" : "rest")-\(dark ? "dark" : "light")")
+                let size = try render(view, dark: dark, name: "answer-bubble-\(cost != nil ? "cost" : hovering ? "hover" : "rest")-\(dark ? "dark" : "light")")
+                // The window is sized before the card is drawn, so both have to agree on the height.
+                let card = AnswerBubbleController.cardSize(vim).height + (cost == nil ? 0 : BubbleStyle.footer)
+                XCTAssertEqual(size.height, card + BubbleLayout.insets.top + BubbleLayout.insets.bottom, accuracy: 1)
                 XCTAssertEqual(size.width, BubbleLayout.width + BubbleLayout.insets.left + BubbleLayout.insets.right, accuracy: 0.5)
             }
         }

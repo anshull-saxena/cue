@@ -1,4 +1,5 @@
 import Foundation
+import SkySteerCore
 
 /// One JSON object per line under ~/Library/Logs/SkySteer/. `TraceSchema` decides what may be written: numbers, flags
 /// and fixed names only, never keys, audio, pixels, typed text (logged as a length), replies or paths.
@@ -22,7 +23,22 @@ public final class LiveRunLog: @unchecked Sendable {
         func write(_ data: Data) { lock.withLock { try? handle.write(contentsOf: data) } }
     }
 
+    /// The lines of one task that say what it used, kept while it runs.
+    private final class Tally: @unchecked Sendable {
+        private static let counted: Set<String> = ["task_started", "request_sent", "response_done"]
+        private let lock = NSLock()
+        private var events: [TraceEvent] = []
+
+        func take(_ record: [String: TraceValue]) {
+            guard case .word(let name)? = record["event"], Self.counted.contains(name) else { return }
+            lock.withLock { events.append(TraceEvent(name: name, ms: 0, inputMs: nil, fields: record)) }
+        }
+
+        var usage: TaskUsage? { TaskUsage(counting: lock.withLock { events }) }
+    }
+
     private let file: File
+    private let tally: Tally?
     /// The task and request every line of this log belongs to.
     private let scope: [String: Any]
     public var path: String { file.path }
@@ -43,24 +59,31 @@ public final class LiveRunLog: @unchecked Sendable {
             let descriptor = open(path, O_CREAT | O_EXCL | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0o600)
             guard descriptor >= 0 else { continue }
             file = File(handle: FileHandle(fileDescriptor: descriptor, closeOnDealloc: true), path: path)
-            scope = [:]
+            (scope, tally) = ([:], nil)
             return
         }
         throw CommandError(message: "cannot write log")
     }
 
-    private init(file: File, scope: [String: Any]) { (self.file, self.scope) = (file, scope) }
+    private init(file: File, scope: [String: Any], tally: Tally?) { (self.file, self.scope, self.tally) = (file, scope, tally) }
 
     /// The same file, with `fields` on every line. A late line of a cancelled request keeps the task it came from.
-    func scoped(_ fields: [String: Any]) -> LiveRunLog { LiveRunLog(file: file, scope: scope.merging(fields) { $1 }) }
+    func scoped(_ fields: [String: Any]) -> LiveRunLog { LiveRunLog(file: file, scope: scope.merging(fields) { $1 }, tally: tally) }
+
+    /// The log of one task, which also adds up what the task uses.
+    func task(_ number: Int) -> LiveRunLog { LiveRunLog(file: file, scope: scope.merging(["task": number]) { $1 }, tally: Tally()) }
+
+    /// What the task of this log has used so far. Nil outside a task and while nothing is counted.
+    var usage: TaskUsage? { tally?.usage }
 
     /// This process is still writing the log at `path`.
     static func isOpen(_ path: String) -> Bool { File.isOpen(path) }
 
     public func write(_ event: String, at time: Double = nowMs(), _ fields: [String: Any] = [:]) {
         let record = scope.merging(fields) { $1 }.merging(["event": event, "t_ms": (time * 10).rounded() / 10, "brain": "live"]) { $1 }
-        guard let clean = TraceSchema.clean(record)?.mapValues(\.json),
-              var data = try? JSONSerialization.data(withJSONObject: clean, options: .sortedKeys) else { return }
+        guard let clean = TraceSchema.clean(record),
+              var data = try? JSONSerialization.data(withJSONObject: clean.mapValues(\.json), options: .sortedKeys) else { return }
+        tally?.take(clean)
         data.append(0x0A)
         file.write(data)
     }

@@ -15,18 +15,6 @@ public struct TraceEvent: Equatable, Sendable {
     public func flag(_ key: String) -> Bool? { if case .flag(let value)? = fields[key] { return value } else { return nil } }
 }
 
-/// The tokens the provider counted for a task, and what they cost at list price.
-public struct TraceUsage: Equatable, Sendable {
-    /// The whole prompts, with the cached part.
-    public var input = 0.0
-    public var cached = 0.0
-    public var output = 0.0
-    /// Requests without a count, such as one that new words cut off. The provider may bill them all the same.
-    public var uncounted = 0
-    /// US dollars. Nil unless the price of every counted request is known.
-    public var dollars: Double?
-}
-
 /// One task as the local log tells it. What the log does not say stays unknown.
 public struct TraceTask: Identifiable, Equatable, Sendable {
     /// `rehearsal` and `previewed` come only from logs of versions that had a preview mode.
@@ -54,9 +42,21 @@ public struct TraceTask: Identifiable, Equatable, Sendable {
     public var firstActionMs: Double? { actionMs.first }
 
     /// Nil when no reply of the task came with a count.
-    public var usage: TraceUsage? {
+    public var usage: TaskUsage? { TaskUsage(counting: events) }
+
+    /// The usual time from one action to the next.
+    public var medianGapMs: Double? {
+        let gaps = zip(actionMs.dropFirst(), actionMs).map(-).sorted()
+        guard !gaps.isEmpty else { return nil }
+        return gaps.count % 2 == 1 ? gaps[gaps.count / 2] : (gaps[gaps.count / 2 - 1] + gaps[gaps.count / 2]) / 2
+    }
+}
+
+extension TaskUsage {
+    /// Adds up the requests of one task. The capsule and Task History both count this way, so they show the same amount.
+    init?(counting events: [TraceEvent]) {
         let model = events.lazy.compactMap { $0.word("model") }.first
-        var usage = TraceUsage(dollars: 0), open: Set<Double> = [], sent = 0.0, counted = false
+        var usage = TaskUsage(dollars: 0), open: Set<Double> = [], sent = 0.0, counted = false
         for event in events {
             // Older logs do not number their requests, which came one after another.
             if event.name == "request_sent" {
@@ -79,14 +79,8 @@ public struct TraceTask: Identifiable, Equatable, Sendable {
             usage.dollars = usage.dollars.flatMap { total in dollars.map { total + $0 } }
         }
         usage.uncounted = open.count
-        return counted ? usage : nil
-    }
-
-    /// The usual time from one action to the next.
-    public var medianGapMs: Double? {
-        let gaps = zip(actionMs.dropFirst(), actionMs).map(-).sorted()
-        guard !gaps.isEmpty else { return nil }
-        return gaps.count % 2 == 1 ? gaps[gaps.count / 2] : (gaps[gaps.count / 2 - 1] + gaps[gaps.count / 2]) / 2
+        guard counted else { return nil }
+        self = usage
     }
 }
 
