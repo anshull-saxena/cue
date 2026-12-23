@@ -269,12 +269,21 @@ final class ScriptedSocket: TranscriptionSocket, @unchecked Sendable {
     }
 }
 
-private final class ScriptedAudio: AudioSource, @unchecked Sendable {
+final class ScriptedAudio: AudioSource, @unchecked Sendable {
     private let stream: AsyncStream<Data>
     private let input: AsyncStream<Data>.Continuation
     init() { (stream, input) = AsyncStream<Data>.makeStream() }
     func start() throws -> AsyncStream<Data> { stream }
     func stop() { input.finish() }
+    /// 16 kHz sound, as a microphone at 24 kHz has it.
+    func feed(_ sound: ArraySlice<Int16>) {
+        let from = Array(sound)
+        let samples = (0..<from.count * 3 / 2).map { i -> Int16 in
+            let at = Double(i) * 2 / 3, left = Int(at), right = min(left + 1, from.count - 1)
+            return Int16(Double(from[left]) + (Double(from[right]) - Double(from[left])) * (at - Double(left)))
+        }
+        input.yield(samples.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
     /// 50 ms chunks of 24 kHz PCM.
     func feed(loud: Bool, chunks: Int) {
         let samples = (0..<1200).map { Int16(loud ? 8000 * sin(Double($0) / 17) : 0) }

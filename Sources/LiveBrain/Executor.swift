@@ -9,7 +9,7 @@ public final class LiveGate: @unchecked Sendable {
     private var epoch = 0
     private var lastStop = 0
     private var lastDiscard = 0
-    private var speaking = false, closed = false
+    private var speaking = false, listening = false, closed = false
     /// The newest words that were taken to be acted on, from the moment they are taken, so before the main thread hears
     /// of them, until their task ends. Nil when there is nothing a takeover could interrupt.
     private var accepted: Int?
@@ -21,6 +21,17 @@ public final class LiveGate: @unchecked Sendable {
     public func isCurrent(_ ticket: Int) -> Bool { lock.withLock { epoch == ticket } }
     /// The user started speaking; nothing posts until the words arrive or the task stops.
     public var isSpeaking: Bool { lock.withLock { speaking } }
+
+    /// Words are being said while the work goes on. Nothing is held; only Esc, a stop or typed words void them. Returns the
+    /// ticket they belong to, or nil once the session is over.
+    public func listen() -> Int? {
+        lock.withLock {
+            guard !closed else { return nil }
+            listening = true
+            return epoch
+        }
+    }
+    public func endListening() { lock.withLock { listening = false } }
 
     /// A task is open or about to be. Without one, the user's clicks interrupt nothing.
     public var isWorking: Bool { lock.withLock { accepted != nil } }
@@ -59,7 +70,7 @@ public final class LiveGate: @unchecked Sendable {
     /// other input counts only against work, since the user may well click around while dictating. Nil when it
     /// interrupts nothing.
     public func takeOver(escape: Bool) -> Int? {
-        lock.withLock { accepted != nil || (escape && speaking) ? step(held: false, stop: true) : nil }
+        lock.withLock { accepted != nil || (escape && (speaking || listening)) ? step(held: false, stop: true) : nil }
     }
 
     /// Stops because the words of `ticket` were lost, unless a stop or newer input has already replaced them.
@@ -128,7 +139,7 @@ public final class LiveGate: @unchecked Sendable {
     private func step(held: Bool, stop: Bool) -> Int {
         endDrag()
         epoch += 1
-        if stop { (lastStop, accepted) = (epoch, nil) }
+        if stop { (lastStop, accepted, listening) = (epoch, nil, false) }
         speaking = held
         return epoch
     }
@@ -199,6 +210,8 @@ public final class LiveGate: @unchecked Sendable {
     /// Throws a refusal when the app is missing, blocked or did not come to the front. `commit` runs the
     /// launch itself only while the command is still valid.
     func openApp(_ name: String, commit: (() -> Void) throws -> Void) async throws
+    /// The same for a web page. Returns once its browser is in front.
+    func openURL(_ url: URL, commit: (() -> Void) throws -> Void) async throws
     /// The status capsule, which steps aside for the model's own pointer commands. Nil when there is none.
     var capsule: LiveCapsule? { get }
 }
@@ -206,6 +219,9 @@ public final class LiveGate: @unchecked Sendable {
 public extension LiveDesktop {
     /// A desktop without accessibility trees to wake, such as a test's, has nothing to do here.
     func wakeAccessibility(pid: Int32) -> Bool { false }
+    func openURL(_ url: URL, commit: (() -> Void) throws -> Void) async throws {
+        throw Refusal(code: "open_failed", message: "no browser", reason: .inputFailed)
+    }
     var capsule: LiveCapsule? { nil }
 }
 
@@ -250,9 +266,15 @@ extension LiveCommand {
         default: return false
         }
     }
+    var opensApp: Bool {
+        switch self {
+        case .openApp, .openURL: return true
+        default: return false
+        }
+    }
     var sendsInput: Bool {
         switch self {
-        case .click, .drag, .scroll, .type, .key, .openApp, .move, .hold, .release: return true
+        case .click, .drag, .scroll, .type, .key, .openApp, .openURL, .move, .hold, .release: return true
         default: return false
         }
     }
@@ -499,7 +521,7 @@ struct StepContext {
         }
         if command.usesKeyboard { (heldBack, next.front) = (0, .some(desktop.frontApp()?.pid)) } else { next.front = nil }
         next.opening = nil
-        if case .openApp = command, let opened = desktop.frontApp()?.pid, opened != front {
+        if command.opensApp, let opened = desktop.frontApp()?.pid, opened != front {
             // It returns only once the app is in front, and the keys that follow are meant for that app. An app that was in
             // front already has not opened: what changed in it since the picture is news to the model.
             (next.front, next.opening, next.hasSwitchedApp) = (.some(opened), started, true)
@@ -721,6 +743,12 @@ struct StepContext {
                 notePost()
             }
             guard gate.isCurrent(run) else { throw Rejection.superseded }
+        case .openURL(let url):
+            try await desktop.openURL(url) {
+                try gate.start(run: run, sink: sink, $0)
+                notePost()
+            }
+            guard gate.isCurrent(run) else { throw Rejection.superseded }
         case .click(_, _, let kind):
             switch kind {
             case .left: try post(.click(points[0], count: 1), run: run)
@@ -748,7 +776,7 @@ struct StepContext {
             try post(.scroll(points[0], lines: direction == .down ? amount : -amount), run: run)
         case .key(let chord): try post(.key(chord), run: run)
         case .type(let text): try await type(text, target: target, run: run)
-        case .listApps, .inspect, .askUser, .note, .rewriteNotes, .answer, .done, .finish, .cancelCurrentTask: break // the brain's own
+        case .listApps, .inspect, .askUser, .note, .rewriteNotes, .answer, .done, .finish, .cancelCurrentTask, .ifSaid: break // the brain's own
         }
     }
 
@@ -905,15 +933,38 @@ struct StepContext {
         if LiveHardLines.isBlocked(bundleID: Bundle(url: url)?.bundleIdentifier) {
             throw Refusal(code: "blocked_app", message: "this app is off limits", reason: .blockedApp)
         }
+        try await open(url, called: String(name.prefix(40)), commit: commit) { done in
+            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in done(error == nil) }
+        }
+    }
+
+    public func openURL(_ page: URL, commit: (() -> Void) throws -> Void) async throws {
+        // The browser the user is in, also when it is not the default one.
+        let browsers = NSWorkspace.shared.urlsForApplications(toOpen: page).map(\.standardizedFileURL)
+        let front = NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL
+        guard let browser = front.flatMap({ browsers.contains($0) ? $0 : nil }) ?? NSWorkspace.shared.urlForApplication(toOpen: page) else {
+            throw Refusal(code: "open_failed", message: "this Mac has no web browser", reason: .inputFailed)
+        }
+        if LiveHardLines.isBlocked(bundleID: Bundle(url: browser)?.bundleIdentifier) {
+            throw Refusal(code: "blocked_app", message: "this app is off limits", reason: .blockedApp)
+        }
+        try await open(browser, called: "the browser", commit: commit) { done in
+            NSWorkspace.shared.open([page], withApplicationAt: browser, configuration: .init()) { _, error in done(error == nil) }
+        }
+    }
+
+    /// Starts it under the checks of a post, and returns once the app at `url` is in front.
+    private func open(_ url: URL, called name: String, commit: (() -> Void) throws -> Void,
+                      _ start: @escaping (@escaping @Sendable (Bool) -> Void) -> Void) async throws {
         let (results, result) = AsyncStream<Bool>.makeStream()
         try commit {
-            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
-                result.yield(error == nil)
+            start {
+                result.yield($0)
                 result.finish()
             }
         }
         for await opened in results where !opened {
-            throw Refusal(code: "open_failed", message: "could not open \(name.prefix(40))", reason: .inputFailed)
+            throw Refusal(code: "open_failed", message: "could not open \(name)", reason: .inputFailed)
         }
         try Task.checkCancellation()
         // The next command usually types, and until the switch is complete another app still has the keyboard.
@@ -925,8 +976,7 @@ struct StepContext {
         }
         for _ in 0..<150 where !isInFront() { try await Task.sleep(nanoseconds: 10_000_000) }
         guard isInFront() else {
-            throw Refusal(code: "not_in_front", message: "\(name.prefix(40)) did not come to the front yet; look at the new image",
-                          reason: .focusChanged)
+            throw Refusal(code: "not_in_front", message: "\(name) did not come to the front yet; look at the new image", reason: .focusChanged)
         }
     }
 

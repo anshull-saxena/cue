@@ -29,6 +29,9 @@ public protocol SpeechTarget: AnyObject, Sendable {
     func holdForSpeech() -> Int?
     /// The whole sentence. Partial transcripts are only shown; nothing is planned on them.
     @discardableResult func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool
+    /// The words so far of a sentence still being said, in the order of the sentences. A target that takes them works while the
+    /// user speaks.
+    func hear(soFar text: String, ticket: Int?)
     /// Words that began with `ticket` were lost. Whatever runs must not go on by itself, unless something newer has
     /// already replaced them.
     func stop(_ reason: String, ticket: Int?)
@@ -37,6 +40,10 @@ public protocol SpeechTarget: AnyObject, Sendable {
     /// What `heardNothing` let go of goes on, and words have come after all. Holds like `holdForSpeech` and returns the new
     /// ticket. Nil when a stop, typed words or the end of the session have replaced what began with `ticket`.
     func holdAgain(ticket: Int?) -> Int?
+}
+
+public extension SpeechTarget {
+    func hear(soFar text: String, ticket: Int?) {}
 }
 
 public struct VoiceOptions: Sendable {
@@ -897,6 +904,12 @@ actor VoiceEngine {
                 if let ticket = target.holdAgain(ticket: utterances[i].ticket) { utterances[i].ticket = ticket }
             }
             if i == utterances.indices.last { onEvent(.partial(utterances[i].partial)) }
+        case LocalListener.soFar:
+            guard let id = event.item_id, let i = index(for: id), let text = event.transcript else { return onEvent(.droppedLate) }
+            utterances[i].partial = text
+            // Sentences are taken in as they were said, so one that is still being transcribed comes first.
+            if i == utterances.startIndex { target.hear(soFar: text, ticket: utterances[i].ticket) }
+            if i == utterances.indices.last { onEvent(.partial(text)) }
         case prefix + "completed":
             let transcript = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             settle(event.item_id, transcript.isEmpty ? .empty : .text(transcript))

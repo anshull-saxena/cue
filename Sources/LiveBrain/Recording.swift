@@ -191,6 +191,8 @@ extension LiveCommand {
         case .type(let text): return ["text": text]
         case .key(let chord): return ["keys": chord.description]
         case .openApp(let name): return ["name": name]
+        case .openURL(let url): return ["address": url.absoluteString]
+        case .ifSaid(let words, let then): return ["words": words, "then": Step.name(of: then), "args": then.recorded]
         case .wait(let ms): return ["ms": ms]
         case .move(let x, let y), .hold(let x, let y), .release(let x, let y): return ["x": x, "y": y]
         case .inspect(let region):

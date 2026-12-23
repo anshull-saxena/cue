@@ -61,13 +61,13 @@ final class HUDPresentationTests: XCTestCase {
         let thinking = makePresentation(hud: hud, talking: true)
         XCTAssertEqual(thinking.cueMood, .thinking)
         XCTAssertEqual(thinking.activity, .loadingDots(tone: .accent))
-        XCTAssertEqual(thinking.bubble, .status(label: "Thinking", detail: "“Open Notes”", tone: .accent, action: nil))
+        XCTAssertEqual(thinking.bubble, .status(label: "Thinking", detail: nil, tone: .accent, action: nil))
 
         hud.apply(LabEvent(.command, run: 1, turn: 1, verb: "click"))
         let working = makePresentation(hud: hud)
         XCTAssertEqual(working.cueMood, .thinking)
         XCTAssertEqual(working.activity, .loadingDots(tone: .accent))
-        XCTAssertEqual(working.bubble, .status(label: "Working", detail: "Checking click against the live screen", tone: .accent, action: nil))
+        XCTAssertEqual(working.bubble, .status(label: "Working", detail: "Clicking", tone: .accent, action: nil))
 
         hud.apply(LabEvent(.rejected, run: 1, turn: 1, reason: .staleTarget))
         let blocked = makePresentation(hud: hud)
@@ -305,7 +305,7 @@ final class HUDPresentationTests: XCTestCase {
         let activeTask = makePresentation(hud: planning, talking: true, voiceActivity: .speaking)
         XCTAssertEqual(activeTask.cueMood, .thinking)
         XCTAssertEqual(activeTask.activity, .loadingDots(tone: .accent))
-        XCTAssertEqual(activeTask.bubble, .status(label: "Thinking", detail: "“Open Notes”", tone: .accent, action: nil))
+        XCTAssertEqual(activeTask.bubble, .status(label: "Thinking", detail: nil, tone: .accent, action: nil))
     }
 
     @MainActor

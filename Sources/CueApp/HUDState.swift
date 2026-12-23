@@ -64,11 +64,18 @@ struct HUDState: Equatable {
         [.paused, .failed, .unverified].contains(phase)
     }
 
-    /// The words of the task, until it has something newer to say.
-    var heard: String? { phase == .planning && detail?.hasPrefix("“") == true ? detail : nil }
+    /// What it is opening right now. The words of the user are never shown: they know what they said.
+    private(set) var doing: String?
+
+    private static let verbs = [
+        "click": "Clicking", "double_click": "Clicking", "right_click": "Clicking", "drag": "Dragging", "scroll": "Scrolling",
+        "type": "Typing", "key": "Pressing keys", "move": "Pointing", "hold": "Dragging", "release": "Dragging", "wait": "Waiting",
+        "inspect": "Looking closer", "note": "Taking a note",
+    ]
 
     mutating func apply(_ event: LabEvent) {
         if event.run < run { return }
+        if ![.command, .posted].contains(event.kind) { doing = nil }
         if event.run > run {
             run = event.run
         } else if phase == .paused {
@@ -79,11 +86,12 @@ struct HUDState: Equatable {
         case .speechStarted:
             set(.listening)
         case .instruction:
-            set(.planning, event.note.map { "“\($0)”" })
+            set(.planning)
         case .speechEnded, .transcriptFinal, .preparing, .request, .firstDelta:
             set(.planning, phase == .planning ? detail : nil)
         case .command:
-            set(.checking, event.verb.map { "Checking \($0) against the live screen" })
+            set(.checking, event.note ?? event.verb.flatMap { Self.verbs[$0] })
+            if let note = event.note { doing = note }
         case .rejected:
             guard let reason = event.reason else { return set(.planning) }
             if reason.isPause {
@@ -92,7 +100,7 @@ struct HUDState: Equatable {
             }
             set(reason.isStale ? .blocked : .planning, reason.userText)
         case .posted:
-            set(.planning, event.verb.map { "Sent \($0). Looking again" })
+            set(.planning, detail)
         case .waitStarted:
             set(.planning, "Waiting for the screen to settle")
         case .waitEnded:

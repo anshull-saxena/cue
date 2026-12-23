@@ -33,7 +33,8 @@ Cue uses defense-in-depth guardrails to reduce accidental or adversarial actions
 - Hardcoded checks block listed apps (script editors, Keychain, password managers, system authentication dialogs), recognized password fields, and the log out and lock screen shortcuts (`cmd+shift+q`, `cmd+opt+shift+q`, `ctrl+cmd+q`). Other key chords are sent as the model asks. Targets and fields that Accessibility cannot read are not refused: Cue clicks and types there without knowing what they are. In an app without Accessibility a password field cannot be recognized unless secure input is on, so Cue may click it or type into it.
 - **Terminals are not blocked.** The model can open a terminal and run commands with your account's rights, also when text on the screen misled it into doing so.
 - **There is no approval step.** Sending, deleting, buying, dragging and changing System Settings run directly once Execute is on. Nothing local recognizes risky actions.
-- Stopping a task by voice or text depends on transcription and on the model's understanding. Input is held locally from the start of speech, but use `Esc` or **Stop** in the menu bar when it must not depend on either.
+- **With Local Whisper Cue acts while you are still speaking.** A first word that a later one takes back may already have been acted on. The model is told to leave what cannot be undone, such as sending or deleting, until you have finished; nothing on this Mac enforces that.
+- Stopping a task by voice or text depends on transcription and on the model’s understanding. Use `Esc` or **Stop** in the menu bar when it must not depend on either.
 - **Known limits**: a short time-of-check-to-time-of-use (TOCTOU) gap exists between final pre-click verification and macOS delivering the synthetic `CGEvent`.
 
 ### Credentials and Data Boundaries

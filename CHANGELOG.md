@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **ChatGPT Subscription**: tasks run on your ChatGPT plan through OpenAI's Sign in with ChatGPT for open-source apps, without an API key.
 - **Local Whisper**: speech is recognized on this Mac, with a choice of model, languages, microphone, voice pickup and speed.
 - **OpenAI** and **Claude** with your own API key, and an experimental **Local model**.
+- With Local Whisper, Cue works while you speak instead of after: words join the running task, likely next steps are made ready and run the moment you say them, and websites open directly. The island shows what is being done, never a transcript.
 - Hold a key to talk or press it twice for hands-free, type a task, correct it while it runs, and stop it with **Esc**.
 - **Task History** with times, tokens and estimated costs, and an off-by-default recording of sessions for review.
 - `Scripts/install.sh` and `Scripts/update.sh`.

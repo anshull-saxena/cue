@@ -246,9 +246,9 @@ class HUDPanel: NSPanel {
         model.$mode.removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] mode in if mode == .live { self?.state.peek() } else { self?.state.endPeek() } }
             .store(in: &watches)
-        // The words of a task, once, when it takes them in. The run goes on under it, so it closes again by itself.
-        model.$hud.map(\.heard).removeDuplicates().receive(on: RunLoop.main)
-            .sink { [weak self] words in if words != nil { self?.state.peek() } else { self?.state.endPeek() } }
+        // What is being opened, as it happens. It closes again by itself.
+        model.$hud.map(\.doing).removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] doing in if doing != nil { self?.state.peek() } else { self?.state.endPeek() } }
             .store(in: &watches)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.updateScreen() }

@@ -16,6 +16,7 @@
 ## What it does
 
 - **Talk or type.** Hold **Right Command** to speak, or press it twice for hands-free. Mix languages as you like, for example English and Hindi in one sentence.
+- **Works while you talk.** With Local Whisper each thing is done as you say it, and likely next steps are ready before you ask.
 - **Works in any app.** It uses the screen, the mouse and the keyboard, so your apps need no plug-ins.
 - **Reads and answers.** Ask it to summarize a page. It scrolls, takes notes and shows the answer on screen.
 - **Changes course.** Speak or type a correction while it works. **Esc** stops it at once.

@@ -22,6 +22,8 @@ public struct Sent: Sendable {
         var sent: Sent?
         /// The user's Continue, which brings no words.
         var isContinue: Bool { text.isEmpty }
+        /// The beginning of what the user is saying right now, which `talk` holds.
+        var isTalk = false
     }
 
     /// Filled in by the reader before it ends the stream.
@@ -96,6 +98,11 @@ public struct Sent: Sendable {
     private var streaming = false, turnCount = 0, emptyReplies = 0
     private var readerTask: Task<Void, Never>?, running: Task<Outcome, Never>?, loop: Task<Void, Never>?
     private var utterance = 0
+    /// What the user is saying while the work goes on. `isOver` once the last word is in.
+    private struct Talk { var text: String, isOver: Bool, used = "", toldOver = false }
+    private var talk: Talk?
+    /// Ready for what they may say next, on the picture the model has just seen.
+    private var prepared: [Prepared] = []
     private var ended: Set<Int> = []
     private var lastGuardMs: Double?
     /// Whether the open task has done anything, and why its last action was refused. A task whose every
@@ -236,6 +243,99 @@ public struct Sent: Sendable {
         }
     }
 
+    // MARK: Words while the work goes on
+
+    /// All the words so far of what the user is saying. Cancels nothing: the running reply goes on, and the next request
+    /// carries them. The first ones start a task, so it is under way before the user has finished. Dropped when a stop or
+    /// typed words came after `ticket`.
+    public func hear(soFar raw: String, isOver: Bool, ticket: Int) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !gate.isDiscarded(ticket) else { return }
+        // The task these words began has failed. The rest of them alone would mean something else.
+        if !taskOpen, let old = talk, !old.isOver { return talk = isOver ? nil : old }
+        guard !text.isEmpty else {
+            talk?.isOver = isOver
+            return
+        }
+        if var now = talk, !now.isOver {
+            (now.text, now.isOver) = (text, isOver)
+            talk = now
+        } else if taskOpen, let old = talk, old.used != old.text {
+            // Another sentence before the end of the last one was taken in: both count.
+            talk = Talk(text: old.text + " " + text, isOver: isOver, used: old.used)
+        } else {
+            talk = Talk(text: text, isOver: isOver)
+        }
+        log?.write("text_submitted", ["utterance": ticket])
+        guard !taskOpen else { return }
+        guard let next = gate.advance(from: gate.ticket, accept: true) else { return talk = nil }
+        pending = [Words(utterance: next, text: text, at: nowMs(), isTalk: true)]
+        (run, heardAt, speaking, emptyReplies) = (next, next, false, 0)
+        emit(LabEvent(.instruction, run: run))
+        openTask()
+        wake.continuation.yield()
+    }
+
+    /// Nothing more will come of what the user is saying.
+    public func endTalk() { talk?.isOver = true }
+
+    /// The user is still talking, or has said something that no request has carried yet.
+    private var hasMoreToHear: Bool { talk.map { !$0.toldOver } ?? false }
+
+    /// The model always gets all of it: the last words may have changed what the first ones mean. That the user has finished
+    /// is said even when nothing was added, as some things wait for it.
+    private func takeTalk() {
+        guard var now = talk, now.used != now.text || now.isOver && !now.toldOver else { return }
+        let lead = now.used.isEmpty ? "Instruction" : "The user went on. All of it"
+        history.append(["role": "user", "content": now.used == now.text ? "The user has finished speaking and added nothing."
+            : "\(lead), \(now.isOver ? "now complete" : "still being spoken"): \(now.text)"])
+        taskLog?.write("words_used", ["utterance": run, "sent_ms": nowMs(), "typed": false])
+        if now.used.isEmpty { ledger.told(now.text) } else { ledger.retold(now.text) }
+        verifying = false
+        (now.used, now.toldOver) = (now.text, now.isOver)
+        talk = now
+    }
+
+    /// The user has just said the words this was made ready for. It goes the way of every command, with all its checks on
+    /// the screen as it is now. The model hears of it with the next words.
+    private func run(_ ready: Prepared) async {
+        let action = ledger.queue(ready.step.name)
+        emit(LabEvent(.command, run: run, turn: ready.context.turn, frameID: ready.context.frame.id, verb: ready.step.verb, note: ready.step.doing))
+        let task = Task { [executor] in await executor.perform(ready.step, ready.context) }
+        running = task
+        let outcome = await task.value
+        running = nil
+        let state: ActionRecord.State = outcome.ran ? .sent : executor.posted != nil ? .partial : .refused
+        ledger.settle(action, state)
+        interrupted?.ledger = ledger
+        if executor.posted != nil {
+            (lastInputAt, posted) = (nowMs(), true)
+            unseen.append((action, state == .sent ? executor.evidence : .none))
+        }
+        if outcome.ran {
+            acted = true
+            emit(LabEvent(.posted, run: run, turn: ready.context.turn, frameID: ready.context.frame.id, verb: ready.step.verb, changed: outcome.changed))
+        }
+        taskLog?.write("prepared_run", ["name": ready.step.name, "confirmed": outcome.ran])
+        history.append(["role": "user", "content": "Results:\nThey said the words of your if_said, so it ran. #\(action) \(ready.step.name): \(outcome.forModel)"])
+    }
+
+    /// Nothing is left to do for what was said so far. Waits for more, or for the end of it.
+    private func hearOn() async throws {
+        // Should the end of a sentence get lost, the task does not wait for it forever.
+        let started = nowMs()
+        while let talk, !talk.isOver, talk.used == talk.text, pending.isEmpty, !stopRequested {
+            if nowMs() - started > options.longestSilence { return endTalk() }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        // The first of the words a step was made ready for: the rest is probably on its way. Not for long, as it may not be.
+        let since = nowMs()
+        while let talk, !talk.isOver, Talking.isBeginning(prepared, used: talk.used, now: talk.text), nowMs() - since < 700,
+              pending.isEmpty, !stopRequested {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
     /// The end of a sentence that a newer sentence has already interrupted. It becomes part of what the user
     /// asked for, but nothing runs until the newer words arrive.
     public func hearEarlier(text raw: String, ticket: Int, sent: Sent? = nil) {
@@ -261,7 +361,7 @@ public struct Sent: Sendable {
     public func holdForTyping() -> Int {
         guard let ticket = gate.replaceSpeech(held: true) else { return gate.ticket }
         socket?.open()
-        pending = []
+        (pending, talk) = ([], nil)
         holdForSpeech(ticket: ticket)
         return ticket
     }
@@ -371,6 +471,7 @@ public struct Sent: Sendable {
         if stopRequested { pending.forEach { logDropped($0.sent, reason) } }
         let waiting = pending.filter { !$0.isContinue }
         (pending, speaking) = ([], gate.isSpeaking)
+        talk = nil
         guard taskOpen, !stopRequested else {
             // Without the monitor no later task can act either, so this is worth saying even when idle.
             // Words that were dropped before they became a task were the user's doing, and should not just vanish.
@@ -567,6 +668,11 @@ public struct Sent: Sendable {
             closeTask("replaced")
             stopRequested = false
             // Words that came in while the last task was ending start the next one.
+            if pending.isEmpty, let talk, talk.used.isEmpty, let next = gate.advance(from: gate.ticket, accept: true) {
+                pending = [Words(utterance: next, text: talk.text, at: nowMs(), isTalk: true)]
+                (run, heardAt) = (next, next)
+                emit(LabEvent(.instruction, run: run))
+            }
             if pending.isEmpty {
                 taskOpen = false
                 gate.finish(run)
@@ -655,6 +761,14 @@ public struct Sent: Sendable {
                 if stopRequested { break }
                 continue
             }
+            if result.ending != nil { try await hearOn() }
+            if let hit = talk.flatMap({ Talking.confirmed(prepared, used: $0.used, now: $0.text) }), !stopRequested, pending.isEmpty {
+                await run(hit)
+                (lookAt, click) = (lastInputAt.map { $0 + options.settle }, nil)
+            }
+            prepared = []
+            if stopRequested { break }
+            if hasMoreToHear, pending.isEmpty { continue }
             if let ending = result.ending, pending.isEmpty, !stopRequested {
                 // Someone who asks for a hard task wants it tried another way before it is given up.
                 if case .stuck = ending, options.profile.pushesBackOnStuck, !verifying, !mustHold, pushbacks < Self.maxPushbacks {
@@ -789,7 +903,8 @@ public struct Sent: Sendable {
         }
         // New words start from what is on the screen now, not from pictures taken for the old ones.
         if !pending.isEmpty { (earlierScreens, idleSwitches) = (EarlierScreens(), 0) }
-        for (index, words) in pending.enumerated() {
+        takeTalk()
+        for (index, words) in pending.enumerated() where !words.isTalk {
             let continues = words.isContinue
             verifying = false
             let lead = continues ? "The user gives control back: go on with that task."
@@ -990,6 +1105,14 @@ public struct Sent: Sendable {
                 isCancelled = pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
                 recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
                                                               "result": isCancelled ? "cancelled" : "ignored"])
+            case .ifSaid(let words, let then):
+                doneLines += 1
+                // Nothing is made ready for somebody who has finished.
+                if let talk, !talk.isOver, prepared.count < 4 {
+                    prepared.append(Prepared(words: Talking.words(words), step: Step(name: Step.name(of: then), command: then),
+                                             context: StepContext(run: run, turn: turn, frame: frame, windows: windows, front: front?.pid, focus: focus)))
+                }
+                continue
             case .note(let text), .rewriteNotes(let text):
                 commands += 1
                 noted = true
@@ -1069,7 +1192,7 @@ public struct Sent: Sendable {
             // These end the reply: what follows would not know their answer.
             if !step.command.sendsInput, step.name != "wait" { break }
             log?.write("command_ready", at: arrived, ["name": step.name, "frame_ms": frame.capturedAt, "utterance": utterance])
-            emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb))
+            emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing))
             let latest = frames.latest
             let action = step.name == "wait" ? nil : ledger.queue(step.name)
             lastGuardMs = nil

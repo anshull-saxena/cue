@@ -79,14 +79,19 @@ import XCTest
         XCTAssertFalse(state.peeking)
     }
 
-    func testOnlyTheWordsOfTheTaskAreHeard() {
+    /// The user wants to see what is done, not what they have just said.
+    func testItShowsWhatIsDoneAndNeverTheWords() {
         var hud = HUDState()
-        XCTAssertNil(hud.heard)
         hud.apply(LabEvent(.instruction, run: 1, note: "Open Notes"))
-        XCTAssertEqual(hud.heard, "“Open Notes”")
-        hud.apply(LabEvent(.command, run: 1, verb: "click"))
-        hud.apply(LabEvent(.posted, run: 1, verb: "click"))
-        XCTAssertNil(hud.heard)
+        XCTAssertNil(hud.detail)
+        XCTAssertNil(hud.doing)
+        hud.apply(LabEvent(.command, run: 1, verb: "open_app", note: "Opening Notes"))
+        hud.apply(LabEvent(.posted, run: 1, verb: "open_app"))
+        XCTAssertEqual([hud.doing, hud.detail], ["Opening Notes", "Opening Notes"])
+        hud.apply(LabEvent(.command, run: 1, verb: "scroll"))
+        XCTAssertEqual(hud.detail, "Scrolling")
+        hud.apply(LabEvent(.request, run: 1))
+        XCTAssertNil(hud.doing)
     }
 
     /// The look follows the screen: from the edge with a wide notch, around the camera where that is a small pill.

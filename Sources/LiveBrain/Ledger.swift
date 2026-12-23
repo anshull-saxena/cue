@@ -56,6 +56,8 @@ struct Ledger {
     }
 
     mutating func told(_ text: String) { instructions.append(text) }
+    /// The same instruction, now that more of it was said.
+    mutating func retold(_ text: String) { instructions = instructions.dropLast() + [text] }
 
     mutating func queue(_ name: String) -> Int {
         let id = (actions.last?.id ?? 0) + 1

@@ -250,6 +250,10 @@ final class RecordingTarget: SpeechTarget, @unchecked Sendable {
         return self.ticket
     }
 
+    private var soFarStorage: [String] = []
+    var soFar: [String] { lock.withLock { soFarStorage } }
+    func hear(soFar text: String, ticket: Int?) { lock.withLock { soFarStorage.append(text) } }
+
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool {
         lock.lock()
         defer { lock.unlock() }

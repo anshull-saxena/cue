@@ -16,13 +16,22 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     private var onTalk: (@Sendable (TalkGesture) -> Void)?
     private let main: @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void
 
-    init(gate: LiveGate, main: @escaping @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void) {
+    /// Work goes on while the user speaks, and each part of what they say is done as soon as it is clear. Otherwise speech
+    /// holds everything until the sentence is over.
+    private let worksAlong: Bool
+
+    init(gate: LiveGate, worksAlong: Bool = false, main: @escaping @Sendable (@escaping @MainActor (LiveBrain) -> Void) -> Void) {
+        self.worksAlong = worksAlong
         self.gate = gate
         self.main = main
     }
 
     /// Off once the session ends: nothing hands-free hears then can act any more. The talk key has its own microphone.
-    func setHearing(_ on: Bool) { lock.withLock { hearing = on } }
+    func setHearing(_ on: Bool) {
+        lock.withLock { hearing = on }
+        // The end of a sentence cut off with the microphone never comes.
+        if !on, worksAlong { main { $0.endTalk() } }
+    }
 
     var lastStop: Rejection { lock.withLock { stopReason } }
     func note(_ reason: Rejection) { lock.withLock { stopReason = reason } }
@@ -42,6 +51,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     /// Sound without words. What it held goes on, unless a stop, newer words or a closed microphone came first.
     func heardNothing(ticket: Int?) { heardNothing(ticket: ticket, byKey: false) }
     func heardNothing(ticket: Int?, byKey: Bool) {
+        if worksAlong { _ = tell("", isOver: true, ticket: ticket, byKey: byKey); return }
         let released = lock.withLock { byKey || hearing ? ticket.flatMap(gate.release(holding:)) : nil }
         if let released { main { $0.resumeAfterNoise(ticket: released) } }
     }
@@ -67,9 +77,9 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     var speechTicket: Int { gate.ticket }
 
     func holdForSpeech() -> Int? { holdForSpeech(byKey: false) }
-    func holdForSpeech(byKey: Bool) -> Int? { hold(byKey: byKey) { gate.advance(held: true) } }
+    func holdForSpeech(byKey: Bool) -> Int? { worksAlong ? listen(byKey: byKey) : hold(byKey: byKey) { gate.advance(held: true) } }
     func holdAgain(ticket: Int?) -> Int? { holdAgain(ticket: ticket, byKey: false) }
-    func holdAgain(ticket: Int?, byKey: Bool) -> Int? { hold(byKey: byKey) { ticket.flatMap(gate.hold(again:)) } }
+    func holdAgain(ticket: Int?, byKey: Bool) -> Int? { worksAlong ? ticket : hold(byKey: byKey) { ticket.flatMap(gate.hold(again:)) } }
 
     private func hold(byKey: Bool, _ move: () -> Int?) -> Int? {
         let held = lock.withLock { () -> Int? in
@@ -81,8 +91,33 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         return next
     }
 
+    /// The user speaks while the work goes on.
+    private func listen(byKey: Bool) -> Int? {
+        let ticket = lock.withLock { byKey || hearing ? gate.listen() : nil }
+        if ticket != nil { main { $0.openConnection() } }
+        return ticket
+    }
+
+    func hear(soFar text: String, ticket: Int?) { hear(soFar: text, ticket: ticket, byKey: false) }
+    func hear(soFar text: String, ticket: Int?, byKey: Bool) {
+        if worksAlong { tell(text, isOver: false, ticket: ticket, byKey: byKey) }
+    }
+
+    /// False when a stop or typed words have replaced what was said.
+    @discardableResult
+    private func tell(_ text: String, isOver: Bool, ticket: Int?, byKey: Bool) -> Bool {
+        let counts = lock.withLock { () -> Bool in
+            if isOver { gate.endListening() }
+            return (byKey || hearing) && ticket.map { !gate.isDiscarded($0) } ?? false
+        }
+        guard counts, let ticket else { return false }
+        main { $0.hear(soFar: text, isOver: isOver, ticket: ticket) }
+        return true
+    }
+
     func submit(_ text: String, stillSpeaking: Bool, ticket: Int?) -> Bool { submit(text, ticket: ticket, byKey: false) }
     func submit(_ text: String, ticket: Int?, byKey: Bool) -> Bool {
+        if worksAlong { return tell(text, isOver: true, ticket: ticket, byKey: byKey) }
         enum Action { case ignore, earlier(Int), words(Int) }
         let action: Action = lock.withLock {
             guard byKey || hearing, let ticket else { return .ignore }
@@ -161,7 +196,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             throw error
         }
         let box = WeakBrain(brain)
-        let bridge = LiveBridge(gate: brain.gate) { work in
+        let bridge = LiveBridge(gate: brain.gate, worksAlong: speech != nil) { work in
             DispatchQueue.main.async { MainActor.assumeIsolated { if let brain = box.brain { work(brain) } } }
         }
         // No real input until the takeover monitor is listening and has seen the user.
@@ -180,7 +215,9 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         let run = LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover,
                                supportsVoice: supportsVoice) { target, key, status in
             if let speech {
-                return VoiceInput(target: target, engine: speech.engine, speech: speech.options, options: SpeechHints.options(),
+                var along = speech.options
+                along.tellsAlong = true
+                return VoiceInput(target: target, engine: speech.engine, speech: along, options: SpeechHints.options(),
                                   audio: Microphone(device: speech.microphone), onStatus: status, onLevel: onLevel)
             }
             return VoiceInput(target: target, apiKey: key, options: SpeechHints.options(), onStatus: status, onLevel: onLevel)

@@ -188,7 +188,8 @@ final class LocalSpeechTests: XCTestCase {
 
     /// Sound comes at once here, so the order of the pieces stands for time.
     func testHandsFreeFindsTheSentencesByItself() async throws {
-        await engine.say(["open the file", "no, the other one"])
+        // The breath gets a look of its own, which the rest of the sentence replaces.
+        await engine.say(["open", "open the file", "no, the other one"])
         let voice = voice()
         try await voice.start(continuous: true)
         audio.feed(loud: false, seconds: 1)
@@ -204,8 +205,28 @@ final class LocalSpeechTests: XCTestCase {
         await wait { self.submitted.count == 2 }
         XCTAssertEqual(submitted, ["open the file", "no, the other one"])
         let heard = await engine.heard
-        // Half a second before it was noticed, the sentence with its breath, and the quiet that ended it.
-        XCTAssertEqual(Double(heard[0].samples) / 16_000, 3.0, accuracy: 0.2)
+        // Half a second before it was noticed, the sentence with its breath, and the start of the quiet after it.
+        XCTAssertEqual(Double(heard[1].samples) / 16_000, 2.4, accuracy: 0.2)
+        await voice.abort()
+    }
+
+    /// The words so far come while the key is down, and only the certain ones.
+    func testTheWordsSoFarAreToldWhileTheKeyIsHeld() async throws {
+        await engine.say(["open up tea", "open up the", "open up the notes in", "open up the notes and write", "open up the notes and write milk"])
+        var speech = LocalSpeechOptions()
+        speech.tellsAlong = true
+        let voice = voice(speech)
+        try await voice.start(continuous: false)
+        for _ in 0..<4 {
+            audio.feed(loud: true, seconds: 0.35)
+            try await Task.sleep(nanoseconds: 60_000_000)
+        }
+        XCTAssertEqual(submitted, [], "the key is still held")
+        // Two looks in a row agree on these. The last words of each could still have become others.
+        XCTAssertEqual(target.soFar, ["open up the", "open up the notes"])
+        await voice.finishSpeaking()
+        await wait { self.submitted.count == 1 }
+        XCTAssertEqual(submitted, ["open up the notes and write milk"])
         await voice.abort()
     }
 
@@ -400,6 +421,38 @@ final class LocalSpeechTests: XCTestCase {
         }
         XCTAssertEqual(WhisperModel.recommended(memory: 24 << 30), .turbo)
         XCTAssertEqual(WhisperModel.recommended(memory: 4 << 30), .small)
+    }
+
+    /// When each word is handed over while somebody speaks: `CUE_SPEECH=folder CUE_SPEECH_LONG=file.pcm`.
+    func testWhenTheWordsArriveWhileSomebodySpeaks() async throws {
+        let all = ProcessInfo.processInfo.environment
+        guard let folder = all["CUE_SPEECH"].map(URL.init(fileURLWithPath:)), let file = all["CUE_SPEECH_LONG"] else { throw XCTSkip("needs a model") }
+        let engine = WhisperEngine(files: .init(helper: folder.appendingPathComponent("helper"), model: folder.appendingPathComponent("model.bin"),
+                                                vad: folder.appendingPathComponent("vad.bin")))
+        try await engine.prepare()
+        let samples = try Data(contentsOf: URL(fileURLWithPath: file)).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        var options = LocalSpeechOptions()
+        options.request.languages = ["en", "hi"]
+        options.tellsAlong = true
+        let whole = try await engine.transcribe(samples, options.request) ?? ""
+        let inbox = LocalTranscriptionSocket.Inbox(), listener = LocalListener(engine: engine, options: options, inbox: inbox)
+        let started = Date(), length = Double(samples.count) / 16_000
+        let reader = Task {
+            while let message = try? await inbox.next() {
+                guard let event = try JSONSerialization.jsonObject(with: Data(message.utf8)) as? [String: Any], let text = event["transcript"] as? String else { continue }
+                print(String(format: "ALONG %5.2f s of %.2f  %@", Date().timeIntervalSince(started), length, text))
+                if (event["type"] as? String)?.hasSuffix("completed") == true { break }
+            }
+        }
+        for start in stride(from: 0, to: samples.count, by: 800) {
+            await listener.hearNow(Array(samples[start..<min(start + 800, samples.count)]))
+            let due = Double(start + 800) / 16_000 - Date().timeIntervalSince(started)
+            if due > 0 { try await Task.sleep(nanoseconds: UInt64(due * 1e9)) }
+        }
+        await listener.take(#"{"type":"input_audio_buffer.commit"}"#)
+        try await reader.value
+        print("ALONG at once: \(whole)")
+        await engine.stop()
     }
 
     /// Lets go of the key 0.2 s after the last word, with recordings played as fast as they were said:

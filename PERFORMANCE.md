@@ -38,6 +38,20 @@ The time is from the end of the sound to the text. "Languages" is **English and 
 - A local server that refuses a field of the request gets the picture twice once, not on every turn.
 - Outside a session no microphone, connection or helper is running.
 
+## Working while you speak
+
+A sentence of 11.7 seconds, “Open up my Google Chrome, and on Google Chrome open 5 tabs, and on those tabs open Google, YouTube, Twitter, Instagram and GitHub, then open Notes…”, played in real time through real speech recognition, bridge and brain. The model and the Mac are stand-ins: the model takes a fixed 1.2 seconds for every answer, so these are no times of a real one.
+
+| Done | After | Before the end of speech |
+|---|---|---|
+| Google Chrome | 3.5 s | 8.2 s |
+| Google | 8.7 s | 3.0 s |
+| YouTube, Twitter | 10.0 s | 1.7 s |
+| Instagram, GitHub | 11.3 s | 0.4 s |
+| Notes | 12.7 s | 1.0 s after it |
+
+It takes 10 requests where one was enough before, which uses more of a plan or costs more with a key. `WorkAlongTests.testWhatIsDoneBeforeTheUserHasFinished` measures it.
+
 ## Measure again
 
 `Task History > Show Steps` shows the times of each task. For Whisper alone, run `testRealWhisper` as described in [ARCHITECTURE.md](ARCHITECTURE.md#tests).
