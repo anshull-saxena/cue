@@ -159,6 +159,7 @@ fi
 
 # The license asks for its notice in every copy.
 cp "${ROOT_DIR}/LICENSE" "${RESOURCES_DIR}/LICENSE.txt"
+cp "${ROOT_DIR}/THIRD_PARTY_NOTICES.md" "${RESOURCES_DIR}/THIRD_PARTY_NOTICES.txt"
 
 echo "[3/5] Validating Info.plist..."
 plutil -lint "${CONTENTS_DIR}/Info.plist"

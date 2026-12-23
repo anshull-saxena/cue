@@ -9,13 +9,23 @@ public struct Mark: Equatable, Sendable {
     public var text = ""
 }
 
+/// For the answer, which has to stand over the marks and not on them.
+@MainActor public enum ScreenMarks {
+    static let canvas = MarkCanvas()
+    public static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)) + 1)
+    /// What an answer should not cover, in global display points with the origin at the top left of the main display.
+    public static var taken: [CGRect] { canvas.taken }
+    public static func clear() { canvas.clear() }
+}
+
 /// Draws the marks. Takes no clicks, is in no picture the model gets, and changes nothing in the app below.
 @MainActor final class MarkCanvas {
     private final class Flipped: NSView { override var isFlipped: Bool { true } }
     let panel: NSPanel
     private let view = Flipped()
     private(set) var count = 0
-    private var labels: [CGRect] = []
+    private var labels: [CGRect] = [], marked: [CGRect] = []
+    var taken: [CGRect] { labels + marked }
     private var watches: [Any] = [], appWatch: NSObjectProtocol?, expiry: Task<Void, Never>?
     private let color = PointerHalo.color
     /// The user may read for a while, but nothing stays forever.
@@ -23,7 +33,7 @@ public struct Mark: Equatable, Sendable {
 
     init() {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.cursorWindow)))
+        panel.level = ScreenMarks.level
         (panel.isOpaque, panel.backgroundColor, panel.hasShadow, panel.ignoresMouseEvents) = (false, .clear, false, true)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         (panel.hidesOnDeactivate, panel.isReleasedWhenClosed, panel.animationBehavior) = (false, false, .none)
@@ -36,6 +46,8 @@ public struct Mark: Equatable, Sendable {
         guard let main = NSScreen.screens.first, !mark.places.isEmpty else { return }
         if panel.frame != main.frame { panel.setFrame(main.frame, display: false) }
         let order = Double(count % 8) * 0.04
+        // A box may go around half the screen. Its inside is free.
+        if mark.style != .box { marked += mark.places }
         for place in mark.places { add(mark.style, place, after: order) }
         if !mark.text.isEmpty, let last = mark.places.last { label(mark.text, at: last, style: mark.style, after: order) }
         count += 1
@@ -117,16 +129,16 @@ public struct Mark: Equatable, Sendable {
     // MARK: Words
 
     private func label(_ text: String, at place: CGRect, style: Mark.Style, after delay: Double) {
-        let words = NSAttributedString(string: String(text.prefix(400)), attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.white])
+        let words = NSAttributedString(string: String(text.prefix(400)), attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor(white: 0.07, alpha: 1)])
         let fit = words.boundingRect(with: CGSize(width: 300, height: 600), options: [.usesLineFragmentOrigin, .usesFontLeading]).size
-        let size = CGSize(width: ceil(fit.width) + 26, height: ceil(fit.height) + 18), screen = CGRect(origin: .zero, size: panel.frame.size).insetBy(dx: 10, dy: 10)
+        let size = CGSize(width: ceil(fit.width) + 34, height: ceil(fit.height) + 26), screen = CGRect(origin: .zero, size: panel.frame.size).insetBy(dx: 16, dy: 16)
         var spots: [CGPoint]
         if style == .arrow {
             let tail = arrow(to: place).tail, isRight = tail.x > place.midX, isBelow = tail.y > place.midY
-            spots = [CGPoint(x: isRight ? tail.x - 20 : tail.x + 20 - size.width, y: isBelow ? tail.y + 8 : tail.y - 8 - size.height)]
+            spots = [CGPoint(x: isRight ? tail.x - 20 : tail.x + 20 - size.width, y: isBelow ? tail.y + 14 : tail.y - 14 - size.height)]
         } else {
-            spots = [CGPoint(x: place.midX - size.width / 2, y: place.maxY + 16), CGPoint(x: place.midX - size.width / 2, y: place.minY - 16 - size.height),
-                     CGPoint(x: place.maxX + 18, y: place.midY - size.height / 2), CGPoint(x: place.minX - 18 - size.width, y: place.midY - size.height / 2)]
+            spots = [CGPoint(x: place.midX - size.width / 2, y: place.maxY + 34), CGPoint(x: place.midX - size.width / 2, y: place.minY - 34 - size.height),
+                     CGPoint(x: place.maxX + 36, y: place.midY - size.height / 2), CGPoint(x: place.minX - 36 - size.width, y: place.midY - size.height / 2)]
         }
         func inside(_ spot: CGPoint) -> CGRect {
             CGRect(x: min(max(spot.x, screen.minX), screen.maxX - size.width), y: min(max(spot.y, screen.minY), screen.maxY - size.height), width: size.width, height: size.height)
@@ -138,16 +150,36 @@ public struct Mark: Equatable, Sendable {
         while labels.contains(where: { $0.intersects(rect) }), rect.maxY + 8 < screen.maxY { rect.origin.y += 8 }
         labels.append(rect)
 
-        let bubble = CALayer(), letters = CATextLayer()
-        (bubble.frame, bubble.backgroundColor, bubble.cornerRadius) = (rect, NSColor(white: 0.06, alpha: 0.96).cgColor, 11)
-        (bubble.borderColor, bubble.borderWidth) = (color.withAlphaComponent(0.85).cgColor, 1.5)
-        (bubble.shadowColor, bubble.shadowOpacity, bubble.shadowRadius, bubble.shadowOffset) = (NSColor.black.cgColor, 0.4, 10, CGSize(width: 0, height: 4))
-        letters.frame = CGRect(x: 13, y: 9, width: size.width - 26 + 2, height: size.height - 18)
+        let own = CGRect(origin: .zero, size: size), bubble = CAShapeLayer(), letters = CATextLayer()
+        (bubble.frame, bubble.path, bubble.fillColor) = (rect, Cloud.path(around: own), NSColor(srgbRed: 0.98, green: 0.985, blue: 1, alpha: 1).cgColor)
+        (bubble.shadowColor, bubble.shadowOpacity, bubble.shadowRadius, bubble.shadowOffset) = (NSColor.black.cgColor, 0.38, 9, CGSize(width: 0, height: 3))
+        letters.frame = CGRect(x: 17, y: 13, width: size.width - 34 + 2, height: size.height - 26)
         (letters.string, letters.isWrapped, letters.contentsScale) = (words, true, NSScreen.screens.first?.backingScaleFactor ?? 2)
         bubble.addSublayer(letters)
-        animate(bubble, "opacity", from: 0, after: delay + 0.12, takes: 0.18)
-        animate(bubble, "transform.scale", from: 0.9, after: delay + 0.12, takes: 0.18)
+        // The arrow already leads there; everything else gets a trail of small puffs.
+        if style != .arrow {
+            // From the outside of the circle, not from its middle.
+            let around = style == .circle ? place.insetBy(dx: -max(10, place.width * 0.12), dy: -max(8, place.height * 0.22) - 3) : place
+            let edge = CGPoint(x: min(max(rect.midX, around.minX), around.maxX), y: min(max(rect.midY, around.minY), around.maxY))
+            for (index, puff) in Cloud.trail(from: edge, to: rect).enumerated() {
+                let dot = CAShapeLayer()
+                dot.frame = CGRect(x: puff.center.x - puff.radius, y: puff.center.y - puff.radius, width: puff.radius * 2, height: puff.radius * 2)
+                (dot.path, dot.fillColor) = (CGPath(ellipseIn: dot.bounds, transform: nil), bubble.fillColor)
+                (dot.shadowColor, dot.shadowOpacity, dot.shadowRadius, dot.shadowOffset) = (NSColor.black.cgColor, 0.38, 4, CGSize(width: 0, height: 1))
+                pop(dot, after: delay + 0.1 + Double(index) * 0.05)
+                view.layer?.addSublayer(dot)
+            }
+        }
+        pop(bubble, after: delay + 0.22)
         view.layer?.addSublayer(bubble)
+    }
+
+    private func pop(_ layer: CALayer, after delay: Double) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let motion = CAKeyframeAnimation(keyPath: "transform.scale"), steps = 36
+        motion.values = (0...steps).map { max(0.01, Cloud.spring(Double($0) / Double(steps) * 0.6)) }
+        (motion.duration, motion.beginTime, motion.fillMode, motion.calculationMode) = (0.6, CACurrentMediaTime() + delay, .backwards, .linear)
+        layer.add(motion, forKey: "pop")
     }
 
     // MARK: Going away
@@ -171,7 +203,7 @@ public struct Mark: Equatable, Sendable {
 
     func clear() {
         guard count > 0 else { return }
-        (count, labels) = (0, [])
+        (count, labels, marked) = (0, [], [])
         expiry?.cancel()
         watches.forEach(NSEvent.removeMonitor)
         watches = []

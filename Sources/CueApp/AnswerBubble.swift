@@ -1,15 +1,18 @@
 import AppKit
 import Combine
+import LiveBrain
 import SwiftUI
 
 /// Where the answer bubble goes. AppKit coordinates: origin at the bottom left, y grows upward.
 enum BubbleLayout {
     static let width: CGFloat = 440
     static let maxTextHeight: CGFloat = 360
-    /// Space between the point and the card, and between the card and the screen's edge.
-    static let gap: CGFloat = 14, margin: CGFloat = 8
-    /// Transparent room around the card in its window, for the shadow and the close button over the corner.
-    static let insets = NSEdgeInsets(top: 28, left: 28, bottom: 40, right: 28)
+    /// Widths to try, so that a short answer gets a small cloud.
+    static let widths: [CGFloat] = [170, 230, 300, 370, width]
+    /// Space between the point and the card, for the trail of small puffs, and between the card and the screen's edge.
+    static let gap: CGFloat = 46, margin: CGFloat = 28
+    /// Transparent room around the card in its window, for the puffs, the trail and the shadow.
+    static let insets = NSEdgeInsets(top: 58, left: 58, bottom: 58, right: 58)
 
     struct Placement: Equatable {
         /// The card itself.
@@ -21,7 +24,8 @@ enum BubbleLayout {
 
     /// Beside the point, on the first side where the whole card fits: right, left, below, above.
     /// Where none does, it stays on screen as close to the point as it can.
-    static func place(_ card: CGSize, near point: CGPoint, in visible: CGRect) -> Placement {
+    /// `taken` is what is marked on the screen: the side that covers least of it is the best one.
+    static func place(_ card: CGSize, near point: CGPoint, in visible: CGRect, avoiding taken: [CGRect] = []) -> Placement {
         let area = visible.insetBy(dx: margin, dy: margin)
         func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(value, low), max(low, high)) }
         let midY = clamp(point.y - card.height / 2, area.minY, area.maxY - card.height)
@@ -32,7 +36,12 @@ enum BubbleLayout {
             CGRect(x: midX, y: point.y - gap - card.height, width: card.width, height: card.height),
             CGRect(x: midX, y: point.y + gap, width: card.width, height: card.height),
         ]
-        let rect = candidates.first { area.contains($0) } ?? CGRect(x: midX, y: midY, width: card.width, height: card.height)
+        func covered(_ rect: CGRect) -> CGFloat {
+            let cloud = rect.insetBy(dx: -Cloud.reach, dy: -Cloud.reach)
+            return taken.reduce(0) { $0 + { $0.isNull ? 0 : $0.width * $0.height }(cloud.intersection($1)) }
+        }
+        let fitting = candidates.filter { area.contains($0) }
+        let rect = fitting.first { covered($0) == 0 } ?? fitting.min { covered($0) < covered($1) } ?? CGRect(x: midX, y: midY, width: card.width, height: card.height)
         return Placement(card: rect)
     }
 
@@ -70,11 +79,17 @@ enum BubbleStyle {
     @Published var cost: String?
     /// The pointer is over the card or its close button.
     @Published var hovering = false
+    @Published var width = BubbleLayout.width
+    /// What the answer is about, in the window's own coordinates from its top left. The small puffs lead there.
+    @Published var tail: CGPoint?
+    /// When it came up. Nil stands still.
+    @Published var born: Date?
 }
 
 /// The answer, paragraph by paragraph, on ink. Only the cost is below it: no title, no buttons until the pointer is over it.
 struct AnswerCard: View {
     let text: String
+    var width = BubbleLayout.width
 
     /// Blank lines part paragraphs; a single line break stays inside one.
     static func paragraphs(_ text: String) -> [String] {
@@ -97,13 +112,13 @@ struct AnswerCard: View {
                 Text(Self.styled(paragraph))
                     .font(Theme.font(BubbleStyle.fontSize))
                     .lineSpacing(BubbleStyle.lineSpacing)
-                    .foregroundStyle(HUDStyle.glyph)
+                    .foregroundStyle(HUDStyle.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(BubbleStyle.padding)
-        .frame(width: BubbleLayout.width)
+        .frame(width: width)
     }
 }
 
@@ -124,14 +139,15 @@ struct AnswerBubbleView: View {
         .background(HoverTracker { bubble.hovering = $0 })
         .padding(EdgeInsets(top: BubbleLayout.insets.top - BubbleStyle.closeOffset, leading: BubbleLayout.insets.left - BubbleStyle.closeOffset,
                             bottom: BubbleLayout.insets.bottom, trailing: BubbleLayout.insets.right))
+        .background(CloudBackground(bubble: bubble, isStill: reduceMotion))
     }
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                AnswerCard(text: bubble.text)
+                AnswerCard(text: bubble.text, width: bubble.width)
             }
-            .frame(width: BubbleLayout.width)
+            .frame(width: bubble.width)
             .frame(maxHeight: BubbleLayout.maxTextHeight + BubbleStyle.padding.top + BubbleStyle.padding.bottom)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
@@ -144,20 +160,21 @@ struct AnswerBubbleView: View {
                     .frame(height: BubbleStyle.footer, alignment: .top)
             }
         }
-        .inkCard(radius: BubbleStyle.radius)
+        .contentShape(Rectangle())
+        .modifier(AppearsInCloud(born: reduceMotion ? nil : bubble.born))
         .contextMenu { Button("Copy", action: copy) }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, .light)
     }
 
     private var closeButton: some View {
         Button(action: close) {
             Image(systemName: "xmark")
                 .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(HUDStyle.ink)
+                .foregroundStyle(HUDStyle.glyph)
                 .frame(width: BubbleStyle.close, height: BubbleStyle.close)
-                .background(closeHovered ? Color.white : HUDStyle.glyph, in: RoundedRectangle(cornerRadius: Theme.keyRadius))
+                .background(closeHovered ? HUDStyle.rule : HUDStyle.ink, in: Circle())
                 .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.keyRadius))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { closeHovered = $0 }
@@ -165,6 +182,83 @@ struct AnswerBubbleView: View {
         .scaleEffect(bubble.hovering || reduceMotion ? 1 : 0.85)
         .animation(.easeInOut(duration: 0.15), value: bubble.hovering)
         .accessibilityLabel("Close answer")
+    }
+}
+
+/// The cloud behind the answer. Small puffs come first, then the cloud swells up out of them and goes on breathing for a while.
+struct CloudBackground: View {
+    @ObservedObject var bubble: BubbleModel
+    let isStill: Bool
+    /// After that nothing moves and nothing is drawn again, so a long answer costs no power.
+    static let livesFor = 9.0
+
+    var body: some View {
+        if let born = bubble.born, !isStill {
+            Moving(bubble: bubble, born: born).id(born)
+        } else { drawing(nil) }
+    }
+
+    private struct Moving: View {
+        @ObservedObject var bubble: BubbleModel
+        let born: Date
+        @State private var isOver = false
+
+        var body: some View {
+            TimelineView(.animation(minimumInterval: 1 / 60, paused: isOver)) { time in
+                CloudBackground(bubble: bubble, isStill: true).drawing(isOver ? nil : time.date.timeIntervalSince(born))
+            }
+            .task {
+                guard (try? await Task.sleep(nanoseconds: UInt64(CloudBackground.livesFor * 1e9))) != nil else { return }
+                isOver = true
+            }
+        }
+    }
+
+    /// `age` in seconds; nil is the cloud at rest.
+    func drawing(_ age: Double?) -> some View {
+        Canvas { context, size in
+            let card = CGRect(x: BubbleLayout.insets.left, y: BubbleLayout.insets.top, width: size.width - BubbleLayout.insets.left - BubbleLayout.insets.right,
+                              height: size.height - BubbleLayout.insets.top - BubbleLayout.insets.bottom)
+            var shape = Path()
+            for (index, puff) in (bubble.tail.map { Cloud.trail(from: $0, to: card) } ?? []).enumerated() {
+                var (radius, center) = (puff.radius, puff.center)
+                if let age {
+                    radius *= Cloud.spring(age - Double(index) * 0.06)
+                    center.y += CGFloat(sin(age * 2 + Double(index)) * 1.6 * Self.calm(age))
+                }
+                shape.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+            }
+            shape.addPath(Path(Cloud.path(around: card, middle: age.map { $0 <= 0.14 ? 0 : 0.3 + 0.7 * Cloud.spring($0 - 0.14) } ?? 1) { puff in
+                guard let age else { return 1 }
+                let grown = Cloud.spring(age - 0.12 - 0.05 * abs(puff.turn - 0.5) * 2)
+                return grown * CGFloat(1 + 0.07 * sin(age * 2.2 + puff.turn * 25) * Self.calm(age))
+            }))
+            var under = context
+            under.addFilter(.shadow(color: .black.opacity(0.3), radius: 10, y: 5))
+            under.fill(shape, with: .linearGradient(Gradient(colors: [.white, Color(.sRGB, red: 0.92, green: 0.945, blue: 0.98)]),
+                                                    startPoint: CGPoint(x: card.midX, y: card.minY), endPoint: CGPoint(x: card.midX, y: card.maxY + 14)))
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Fades the breathing out, so that it never stops with a jerk.
+    private static func calm(_ age: Double) -> Double { max(0, min(1, (livesFor - age) / 3)) }
+}
+
+/// The words come when there is a cloud to stand on.
+private struct AppearsInCloud: ViewModifier {
+    let born: Date?
+    @State private var isThere = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(born == nil || isThere ? 1 : 0)
+            .scaleEffect(born == nil || isThere ? 1 : 0.94)
+            .task(id: born) {
+                isThere = false
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { isThere = true }
+            }
     }
 }
 
@@ -222,7 +316,8 @@ final class BubblePanel: NSPanel {
         panel.backgroundColor = .clear
         // The card draws its own shadow, as the design has it.
         panel.hasShadow = false
-        panel.level = .statusBar
+        // Over the marks, never behind them.
+        panel.level = NSWindow.Level(rawValue: ScreenMarks.level.rawValue + 1)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.acceptsMouseMovedEvents = true
@@ -243,13 +338,14 @@ final class BubblePanel: NSPanel {
 
     private func close() {
         closedRun = model.hud.run
+        ScreenMarks.clear()
         update(hud: model.hud, live: model.mode == .live)
     }
 
     private func update(hud: HUDState, live: Bool) {
         guard live, hud.phase == .answered, let text = hud.detail, closedRun != hud.run else {
             panel.orderOut(nil)
-            bubble.hovering = false
+            (bubble.hovering, bubble.born) = (false, nil)
             state.answerOpen = false
             return
         }
@@ -259,17 +355,24 @@ final class BubblePanel: NSPanel {
     private func show(_ text: String, cost: String?, anchor: CGPoint?) {
         (bubble.text, bubble.cost) = (text, cost)
         var size = Self.cardSize(text)
+        bubble.width = size.width
+        let from: CGPoint
         if cost != nil { size.height += BubbleStyle.footer }
         let main = NSScreen.screens.first
         let placement: BubbleLayout.Placement
         if let anchor, let main {
             let point = BubbleLayout.appKitPoint(anchor, mainHeight: main.frame.height)
             let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? main
-            placement = BubbleLayout.place(size, near: point, in: screen.visibleFrame)
+            placement = BubbleLayout.place(size, near: point, in: screen.visibleFrame,
+                                           avoiding: ScreenMarks.taken.map { CGRect(x: $0.minX, y: main.frame.height - $0.maxY, width: $0.width, height: $0.height) })
+            from = point
         } else {
             let visible = (NSScreen.main ?? main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
             placement = BubbleLayout.place(size, below: capsule(), in: visible)
+            from = CGPoint(x: capsule().midX, y: placement.card.midY < capsule().midY ? capsule().minY : capsule().maxY)
         }
+        bubble.tail = CGPoint(x: from.x - placement.frame.minX, y: placement.frame.maxY - from.y)
+        if !panel.isVisible { bubble.born = Date() }
         panel.setFrame(placement.frame, display: true)
         panel.orderFrontRegardless()
         state.answerOpen = true
@@ -277,9 +380,13 @@ final class BubblePanel: NSPanel {
 
     /// How big the text part of the card is, without the room around it. Long answers stop at the height where they start to scroll.
     static func cardSize(_ text: String) -> CGSize {
-        let host = NSHostingController(rootView: AnswerCard(text: text))
-        let height = host.sizeThatFits(in: CGSize(width: BubbleLayout.width, height: 10_000)).height
+        var (width, height) = (BubbleLayout.width, CGFloat(0))
+        for next in BubbleLayout.widths {
+            let host = NSHostingController(rootView: AnswerCard(text: text, width: next))
+            (width, height) = (next, host.sizeThatFits(in: CGSize(width: next, height: 10_000)).height)
+            if height < next * 0.42 { break }
+        }
         let most = BubbleLayout.maxTextHeight + BubbleStyle.padding.top + BubbleStyle.padding.bottom
-        return CGSize(width: BubbleLayout.width, height: ceil(min(height, most)))
+        return CGSize(width: width, height: ceil(min(height, most)))
     }
 }

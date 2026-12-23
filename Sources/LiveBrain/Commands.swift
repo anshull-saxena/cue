@@ -33,6 +33,7 @@ public enum LiveCommand: Equatable, Sendable {
     case mark(Mark.Style, words: String)
     case draw(Mark.Style, CGRect, text: String)
     case clearMarks
+    case volume(VolumeChange)
     /// The shelf: things on their way from one place to another.
     case keepPicture(CGRect?, name: String)
     case keepSelection(name: String)
@@ -133,6 +134,8 @@ struct CommandSpec {
               + "is about, such as a button; text is shown beside it and may be left out, but not for bubble. An arrow with a few words is best "
               + "to show where something is.", params: [.init(name: "style x y w h text", kind: .rest, help: "")]),
         .init(name: "clear_marks", help: "Take away what you have marked and drawn. It also goes by itself when you or the user click, scroll or change the app.", params: []),
+        .init(name: "volume", help: "The sound of the Mac itself, not of one app: a number from 0 to 100, up, down, mute or unmute. Never use the menu bar for it.", params: [
+            .init(name: "change", kind: .rest, help: "")]),
         .init(name: "keep_picture", help: "Take a picture of the screen, or with x y w h only of that part, onto your shelf. This is how to take a "
               + "screenshot to send or paste: it makes no file.", params: [.init(name: "x y w h name", kind: .rest, help: "Region optional.")]),
         .init(name: "keep_selection", help: "Copy what is selected, such as text, a picture or files in Finder, onto your shelf.", params: [
@@ -246,6 +249,11 @@ extension Step {
         case "notes_rewrite": command = .rewriteNotes(try text("text"))
         case "save_note": command = .saveNote(try text("text"))
         case "clear_marks": command = .clearMarks
+        case "volume":
+            guard let change = VolumeChange(try text("change")) else {
+                throw CommandError(message: "volume: a number from 0 to 100, up, down, mute or unmute", code: CommandError.unsupportedValue)
+            }
+            command = .volume(change)
         case "mark":
             let parts = try text("style words").split(separator: " ", maxSplits: 1).map(String.init)
             guard parts.count == 2, let style = Mark.Style(rawValue: parts[0]), style != .arrow, style != .bubble else {
@@ -385,7 +393,7 @@ extension Step {
         case .ifSaid(let words, let then):
             converted = .ifSaid(words, try Step(name: name, command: then).scaled(from: space, to: imageSize).command)
         case .type, .key, .openApp, .openURL, .wait, .listApps, .inspect(nil), .askUser, .note, .rewriteNotes, .saveNote, .answer(_, nil), .done, .finish, .cancelCurrentTask,
-             .mark, .clearMarks, .keepPicture(nil, _), .keepSelection, .keepText, .put, .shelfFile:
+             .mark, .clearMarks, .volume, .keepPicture(nil, _), .keepSelection, .keepText, .put, .shelfFile:
             converted = command
         }
         return Step(name: name, command: converted)
@@ -496,7 +504,7 @@ extension Step {
         case .wait: return "wait"
         case .done: return "done"
         case .move, .hold, .release, .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .finish, .cancelCurrentTask, .ifSaid,
-             .mark, .draw, .clearMarks, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: return name
+             .mark, .draw, .clearMarks, .volume, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: return name
         }
     }
 
@@ -507,6 +515,7 @@ extension Step {
         case .saveNote: return "Saving your note"
         case .keepPicture: return "Taking a picture"
         case .put: return "Pasting"
+        case .volume: return "Setting the volume"
         case .openURL(let url): return url.host.map { "Opening \($0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0)" }
         default: return nil
         }
@@ -564,7 +573,7 @@ public enum LivePrompt {
     the two to four things they are most likely to say next, in the short words people use, such as scroll down or first video. What was sent for earlier words is done: never repeat it. While they still speak, do nothing that cannot
     be undone, such as sending, buying, deleting, sharing or overwriting: that waits until you are told that the instruction is complete.
     Words not meant for you, such as talk with someone else, change nothing: go on with the task, or write done if there is none.
-    To open a website use open_url, never the address bar.
+    To open a website use open_url, never the address bar. A browser's own pages, such as its history, open with their shortcut.
     When the user asks about something on the screen, what matters in it, or where something is, show it as well as say it: mark the \
     words that matter, draw a circle or an arrow with a few words, then answer. Drawings lie over the screen and change nothing; mark it \
     in the document itself only when they ask for that. When they ask you to show where to click, draw an arrow and do not click.

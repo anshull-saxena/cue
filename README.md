@@ -81,7 +81,7 @@ swift test
 CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli
 ```
 
-Swift and Apple frameworks only; Whisper runs in a helper process of its own. [Architecture](docs/architecture.md) · [ChatGPT and Whisper](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+Swift and Apple frameworks only; Whisper runs in a helper process of its own. [Architecture](docs/architecture.md) · [ChatGPT and Whisper](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Notices](THIRD_PARTY_NOTICES.md)
 
 ## About
 

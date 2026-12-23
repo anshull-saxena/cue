@@ -339,6 +339,7 @@ public struct Sent: Sendable {
         let words = told ?? Told(text: now.text, isOver: now.isOver)
         guard now.used != words.text || words.isOver && !now.toldOver else { return }
         history.append(talkMessage(words, after: now))
+        recorder?.record("words", task: taskCount, ["text": words.text, "is_over": words.isOver])
         taskLog?.write("words_used", ["utterance": run, "sent_ms": nowMs(), "typed": false])
         if now.used.isEmpty { ledger.told(words.text) } else { ledger.retold(words.text) }
         verifying = false
@@ -414,6 +415,9 @@ public struct Sent: Sendable {
             if LiveHardLines.isBlocked(bundleID: desktop.frontApp()?.bundleID) { return (false, "this app is off limits") }
             guard let picture = now.picture(of: region), shelf.keep(picture: picture, as: name.isEmpty ? "screenshot" : name) else { return (false, "the picture could not be taken") }
             return (true, "on your shelf as \(name.isEmpty ? "screenshot" : name)")
+        case .volume(let change):
+            guard let now = desktop.setVolume(change) else { return (false, "this sound output has no volume that can be set") }
+            return (true, "the volume is \(now) of 100")
         case .keepText(let text, let name): return shelf.keep(text: text, as: name) ? (true, "on your shelf") : (false, "too long")
         case .shelfFile(let name):
             guard let item = shelf.item(name), let file = shelf.file(of: item) else { return (false, "nothing on your shelf is called that") }
@@ -422,6 +426,7 @@ public struct Sent: Sendable {
         }
     }
     private var readFrame: LiveFrame?
+    private var markedFor: String?
 
     /// Nothing is left to do for what was said so far. Waits for more, or for the end of it.
     private func hearOn() async throws {
@@ -507,6 +512,8 @@ public struct Sent: Sendable {
         ledger = interrupted?.ledger ?? Ledger()
         taskCount += 1
         taskEnded = false
+        // The answer they belong to goes now as well.
+        desktop.clearMarks()
         taskLog = log?.task(taskCount)
         let start = pending.first.map { $0.sent?.at ?? $0.at } ?? nowMs()
         var fields: [String: Any] = ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": false]
@@ -881,7 +888,7 @@ public struct Sent: Sendable {
                 default: break
                 }
             } else if let ending = result.ending, hasMoreToHear, case .answered = ending {
-                history.append(["role": "user", "content": "That answer was not shown, as the user went on speaking. Answer again once, with what they say now."])
+                history.append(["role": "user", "content": "The user did not see that answer, as they were still speaking. Write the one answer to all of their words now, as if it were the first: do not mention an earlier one and do not apologize."])
             }
             if let hit = talk.flatMap({ Talking.confirmed(prepared, used: $0.used, now: $0.text) }), !stopRequested, pending.isEmpty {
                 await run(hit)
@@ -1319,9 +1326,17 @@ public struct Sent: Sendable {
                     break
                 }
                 continue
-            case .mark, .draw, .clearMarks, .keepPicture, .keepText, .shelfFile:
+            case .mark, .draw, .clearMarks, .keepPicture, .keepText, .shelfFile, .volume:
                 commands += 1
-                if case .keepPicture = step.command { emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing)) } else { marks += 1 }
+                if step.verb == "keep_picture" || step.verb == "volume" { emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing)) } else { marks += 1 }
+                // Marks that were made for other words only stand in the way of the new ones.
+                switch step.command {
+                case .mark, .draw:
+                    let words = "\(taskCount) \(talk?.used ?? "")"
+                    if markedFor != words { desktop.clearMarks() }
+                    markedFor = words
+                default: break
+                }
                 let (isOk, message) = await show(step.command, on: frame)
                 if isOk { acted = true }
                 log?.write("shown", ["name": step.name, "confirmed": isOk])

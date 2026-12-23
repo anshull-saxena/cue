@@ -82,6 +82,8 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     func showOpening(_ url: URL?, app: String?) { openings.append(url?.absoluteString ?? app ?? "") }
     func draw(_ mark: Mark) { marks.append(mark) }
     func clearMarks() { cleared += 1; marks = [] }
+    var volumes: [VolumeChange] = []
+    func setVolume(_ change: VolumeChange) -> Int? { volumes.append(change); return 50 }
 
     func openURL(_ url: URL, commit: (() -> Void) throws -> Void) async throws {
         beforeOpening?()

@@ -40,6 +40,11 @@ public actor WhisperEngine: SpeechEngine {
 
     enum Status: UInt8 { case text, empty, failed, cancelled }
 
+    /// A part of a sentence may end in the middle of a letter, in Hindi above all, and some words come with invisible marks.
+    static func clean(_ bytes: some Collection<UInt8>) -> String {
+        String(decoding: bytes, as: UTF8.self).filter { !["\u{FFFD}", "\u{200E}", "\u{200F}"].contains($0) }
+    }
+
     /// One running helper. A new one after a crash is a new link, so nothing late from the old one counts.
     private final class Link {
         let process: Process, input: FileHandle
@@ -204,7 +209,7 @@ public actor WhisperEngine: SpeechEngine {
         case "t":
             guard body.count >= 10, let waiting = link.texts.removeValue(forKey: body.number(at: 0)) else { return }
             switch Status(rawValue: body[4]) {
-            case .text: waiting.resume(returning: String(decoding: body.dropFirst(10 + Int(body[9])), as: UTF8.self))
+            case .text: waiting.resume(returning: Self.clean(body.dropFirst(10 + Int(body[9]))))
             case .empty: waiting.resume(returning: nil)
             case .cancelled: waiting.resume(throwing: CancellationError())
             case .failed, nil: waiting.resume(throwing: WhisperError.stopped)

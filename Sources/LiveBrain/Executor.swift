@@ -226,6 +226,8 @@ public final class LiveGate: @unchecked Sendable {
     func showOpening(_ url: URL?, app: String?)
     func draw(_ mark: Mark)
     func clearMarks()
+    /// The volume from then on, 0 to 100, or nil where it cannot be set.
+    func setVolume(_ change: VolumeChange) -> Int?
 }
 
 public extension LiveDesktop {
@@ -243,6 +245,7 @@ public extension LiveDesktop {
     func showOpening(_ url: URL?, app: String?) {}
     func draw(_ mark: Mark) {}
     func clearMarks() {}
+    func setVolume(_ change: VolumeChange) -> Int? { nil }
 }
 
 /// Cue's status capsule. Pictures leave it out, so the model plans clicks on whatever lies below it; when
@@ -841,7 +844,7 @@ struct StepContext {
             defer { desktop.showKeys(in: target.element) }
             try await type(text, target: target, run: run)
         case .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .done, .finish, .cancelCurrentTask, .ifSaid,
-             .mark, .draw, .clearMarks, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: break // the brain's own
+             .mark, .draw, .clearMarks, .volume, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: break // the brain's own
         }
     }
 
@@ -1014,9 +1017,9 @@ struct StepContext {
            frame.width * frame.height < screen.width * screen.height / 2 { return frameLight.show(frame) }
         showOpened()
     }
-    private lazy var canvas = MarkCanvas()
-    public func draw(_ mark: Mark) { canvas.draw(mark) }
-    public func clearMarks() { canvas.clear() }
+    public func draw(_ mark: Mark) { ScreenMarks.canvas.draw(mark) }
+    public func clearMarks() { ScreenMarks.clear() }
+    public func setVolume(_ change: VolumeChange) -> Int? { SystemVolume.set(change) }
 
     /// From the pointer to the window that is about to come up, while it is being opened. It costs no time.
     public func showOpening(_ url: URL?, app: String?) {

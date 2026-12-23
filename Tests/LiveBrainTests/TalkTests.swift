@@ -538,6 +538,30 @@ import XCTest
         }
     }
 
+    /// Marks for the first half of a sentence stood behind those for the whole of it.
+    func testNewWordsReplaceTheOldMarks() async throws {
+        model.answer = { _, number in number == 1 ? ["draw box 10 10 50 50 First", "done"] : ["draw circle 100 60 20 10 Second", "draw circle 60 60 20 10 Third", "done"] }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Show me the search", isOver: false, ticket: ticket)
+        let first = await waitUntil { self.desktop.marks.map(\.text) == ["First"] }
+        XCTAssertTrue(first)
+        brain.hear(soFar: "Show me the search and the library", isOver: true, ticket: ticket)
+        _ = await waitUntil { self.events.saidDone() }
+        XCTAssertEqual(desktop.marks.map(\.text), ["Second", "Third"])
+    }
+
+    func testTheVolumeIsSetWithoutTheMouse() async throws {
+        model.answer = { _, number in number == 1 ? ["volume 100", "volume down", "done"] : ["done"] }
+        brain.hear(soFar: "Volume to maximum", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        _ = await waitUntil { self.events.saidDone() }
+        XCTAssertEqual(desktop.volumes, [.to(100), .down])
+        XCTAssertEqual(sink.actions, [])
+        XCTAssertEqual(try Step(line: "volume 40%").command, .volume(.to(40)))
+        for line in ["volume 101", "volume", "volume loud"] { XCTAssertThrowsError(try Step(line: line), line) }
+        XCTAssertEqual(VolumeChange.up.applied(to: 0.95), 1)
+        XCTAssertEqual(VolumeChange.to(30).applied(to: 0.9), 0.3, accuracy: 0.001)
+    }
+
     private func realFrame() -> LiveFrame {
         let context = CGContext(data: nil, width: 200, height: 120, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)

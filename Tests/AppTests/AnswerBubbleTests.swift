@@ -3,6 +3,7 @@ import SwiftUI
 import XCTest
 import CueCore
 @testable import CueApp
+@testable import LiveBrain
 
 /// The answer bubble: where it goes, and that it says the whole answer. No window reaches the screen.
 @MainActor final class AnswerBubbleTests: XCTestCase {
@@ -86,6 +87,7 @@ import CueCore
             for dark in [false, true] {
                 let bubble = BubbleModel()
                 (bubble.text, bubble.hovering, bubble.cost) = (vim, hovering, cost)
+                (bubble.width, bubble.tail) = (AnswerBubbleController.cardSize(vim).width, CGPoint(x: 10, y: 120))
                 let view = ZStack {
                     Color(red: 220 / 255, green: 221 / 255, blue: 224 / 255)
                     HStack(spacing: 0) {
@@ -98,8 +100,46 @@ import CueCore
                 // The window is sized before the card is drawn, so both have to agree on the height.
                 let card = AnswerBubbleController.cardSize(vim).height + (cost == nil ? 0 : BubbleStyle.footer)
                 XCTAssertEqual(size.height, card + BubbleLayout.insets.top + BubbleLayout.insets.bottom, accuracy: 1)
-                XCTAssertEqual(size.width, BubbleLayout.width + BubbleLayout.insets.left + BubbleLayout.insets.right, accuracy: 0.5)
+                XCTAssertEqual(size.width, bubble.width + BubbleLayout.insets.left + BubbleLayout.insets.right, accuracy: 0.5)
             }
+        }
+    }
+
+    func testItGoesWhereItCoversLeastOfWhatIsMarked() {
+        let point = CGPoint(x: 600, y: 450), right = CGRect(x: 640, y: 380, width: 300, height: 100)
+        let place = BubbleLayout.place(card, near: point, in: screen, avoiding: [right])
+        XCTAssertEqual(place.card.maxX, point.x - BubbleLayout.gap, "The other side is free")
+        XCTAssertFalse(place.card.intersects(right))
+    }
+
+    func testAShortAnswerGetsASmallCloud() {
+        XCTAssertLessThan(AnswerBubbleController.cardSize("Yes, it is.").width, BubbleLayout.width / 2)
+        XCTAssertEqual(AnswerBubbleController.cardSize(String(repeating: "A long answer goes on. ", count: 30)).width, BubbleLayout.width)
+    }
+
+    func testTheAnswerStandsOverTheMarks() {
+        XCTAssertGreaterThan(ScreenMarks.level.rawValue, NSWindow.Level.statusBar.rawValue)
+    }
+
+    func testTheCloudGrowsOutOfItsTrail() throws {
+        let card = CGRect(x: 58, y: 58, width: 300, height: 90)
+        let whole = Cloud.path(around: card).boundingBox
+        XCTAssertTrue(whole.contains(card), "the words stand on it")
+        XCTAssertTrue(card.insetBy(dx: -Cloud.reach, dy: -Cloud.reach).contains(whole))
+        XCTAssertEqual(Cloud.spring(0), 0)
+        XCTAssertEqual(Cloud.spring(2), 1)
+        XCTAssertTrue(Cloud.trail(from: CGPoint(x: 100, y: 100), to: card).isEmpty)
+
+        let bubble = BubbleModel(), text = "The key point: a habit needs a cue, a routine and a reward."
+        let size = AnswerBubbleController.cardSize(text)
+        (bubble.text, bubble.width, bubble.tail) = (text, size.width, CGPoint(x: 12, y: 58 + size.height / 2))
+        for (index, age) in [0.05, 0.16, 0.24, 0.34, 0.5, 9].enumerated() {
+            let view = ZStack {
+                Color(red: 0.75, green: 0.8, blue: 0.86)
+                CloudBackground(bubble: bubble, isStill: true).drawing(age)
+                if age > 0.3 { AnswerCard(text: text, width: size.width).padding(58) }
+            }.frame(width: size.width + 116, height: size.height + 116)
+            _ = try render(view, dark: false, name: "cloud-\(index)")
         }
     }
 }

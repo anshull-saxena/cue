@@ -492,6 +492,13 @@ final class LocalSpeechTests: XCTestCase {
     }
 
     /// The real helper and model, only when asked for: CUE_WHISPER_HELPER, _MODEL, _VAD and _PCM (16 kHz PCM16) name files.
+    func testHalfALetterAtTheEndLeavesNoMark() {
+        let hindi = Array("अपनो".utf8)
+        XCTAssertEqual(WhisperEngine.clean(hindi.dropLast(1) + Array(" body".utf8)).unicodeScalars.contains("\u{FFFD}"), false)
+        XCTAssertEqual(WhisperEngine.clean(Array("\u{200E}WhatsApp".utf8)), "WhatsApp")
+        XCTAssertEqual(WhisperEngine.clean(hindi), "अपनो")
+    }
+
     func testRealWhisper() async throws {
         let all = ProcessInfo.processInfo.environment
         guard let helper = all["CUE_WHISPER_HELPER"], let model = all["CUE_WHISPER_MODEL"], let vad = all["CUE_WHISPER_VAD"],
