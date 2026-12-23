@@ -1,10 +1,12 @@
 import Foundation
+import Providers
 import Security
 
 /// The pasted keys in the login Keychain, one item for each provider, so they outlive a restart. Readable only while the Mac is unlocked and
 /// never synced to other devices. Only Forget Key removes one. Never logged.
 enum KeyStore {
-    private static let service = "io.github.withalignai.skysteer"
+    /// Each app identity has its own items, so a build of one's own never asks for those of the released app.
+    private static let service = Bundle.main.bundleIdentifier ?? "io.github.withalignai.skysteer"
 
     private static func account(_ owner: KeyOwner) -> String {
         switch owner {
@@ -43,5 +45,32 @@ enum KeyStore {
 
     static func delete(_ owner: KeyOwner) {
         SecItemDelete(query(owner) as CFDictionary)
+    }
+
+    /// The ChatGPT sign-in, kept the same way as the keys.
+    struct ChatGPT: CredentialVault {
+        private var query: [String: Any] {
+            [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "ChatGPT sign-in"]
+        }
+
+        func load() -> Data? {
+            var item: CFTypeRef?
+            var search = query
+            search[kSecReturnData as String] = true
+            search[kSecMatchLimit as String] = kSecMatchLimitOne
+            return SecItemCopyMatching(search as CFDictionary, &item) == errSecSuccess ? item as? Data : nil
+        }
+
+        func save(_ data: Data) -> Bool {
+            let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            guard update == errSecItemNotFound else { return update == errSecSuccess }
+            var item = query
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            item[kSecAttrLabel as String] = "Open Voice Cursor ChatGPT sign-in"
+            return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        }
+
+        func delete() { SecItemDelete(query as CFDictionary) }
     }
 }

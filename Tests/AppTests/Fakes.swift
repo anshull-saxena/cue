@@ -38,6 +38,29 @@ extension [Permission: Bool] {
     static let executeAndTalk = execute.merging([.microphone: true]) { $1 }
 }
 
+/// A ChatGPT sign-in without a browser, a network or a Keychain.
+actor FakeAccounts: ChatGPTAccounts {
+    private(set) var status: ChatGPTStatus = .signedOut(remembered: nil)
+    private var change: (@Sendable (ChatGPTStatus) -> Void)?
+    private var next: Result<ChatGPTAccount, Error> = .success(ChatGPTAccount(id: "account-1", email: "user@example.com"))
+    private(set) var signIns: [Bool] = [], signOuts = 0, isTold = true
+
+    func set(_ status: ChatGPTStatus) { self.status = status; change?(status) }
+    func answer(_ next: Result<ChatGPTAccount, Error>) { self.next = next }
+    func failRevocation() { isTold = false }
+    func observe(_ change: @escaping @Sendable (ChatGPTStatus) -> Void) { self.change = change }
+    func signIn(another: Bool, open: @escaping @Sendable (URL) async -> Bool) async throws -> ChatGPTAccount {
+        signIns.append(another)
+        _ = await open(URL(string: "https://auth.openai.com/")!)
+        let account = try next.get()
+        set(.signedIn(account))
+        return account
+    }
+    func signOut() -> Bool { signOuts += 1; set(.signedOut(remembered: "user@example.com")); return isTold }
+    func accessToken() async throws -> String { "plan-token" }
+    func replace(rejected: String) async throws -> String { "plan-token-2" }
+}
+
 @MainActor final class FakeBackend: Backend {
     var environment: [String: String]
     var grants: [Permission: Bool]
@@ -50,6 +73,15 @@ extension [Permission: Bool] {
     var savedLocalPort: String?
     var savedLocalModel: String?
     var savedLocalCoordinates: String?
+    var savedChatGPT: ChatGPTChoice?
+    let accounts = FakeAccounts()
+    var chatGPT: any ChatGPTAccounts { accounts }
+    let speech: SpeechSetup
+    var catalog: Result<[ChatGPTModel], Error> = .success([])
+    private(set) var catalogCalls = 0, opened: [URL] = [], returns = 0
+    func chatGPTModels() async throws -> [ChatGPTModel] { catalogCalls += 1; return try catalog.get() }
+    func open(_ url: URL) -> Bool { opened.append(url); return true }
+    func comeForward() { returns += 1 }
     var detectedCoordinates = CoordinateSpace.pixels
     var visionError: Error?
     var liveError: Error?
@@ -80,7 +112,9 @@ extension [Permission: Bool] {
     private let visionCancelCounter = CancelCounter()
     var cancelledVisionChecks: Int { visionCancelCounter.count }
 
-    init(environment: [String: String] = [:], grants: [Permission: Bool] = [:]) {
+    init(environment: [String: String] = [:], grants: [Permission: Bool] = [:], speech: SpeechSetup? = nil) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("no-models-\(UUID().uuidString)")
+        self.speech = speech ?? SpeechSetup(library: WhisperLibrary(folder: folder), bundle: folder)
         self.environment = environment
         self.grants = grants
     }

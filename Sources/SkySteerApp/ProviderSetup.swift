@@ -3,6 +3,7 @@ import Providers
 
 /// The model provider chosen in Connect a Model.
 enum ProviderChoice: String, CaseIterable, Identifiable, Sendable {
+    case chatGPT = "chatgpt"
     case openAI = "openai"
     case anthropic = "anthropic"
     case local = "local"
@@ -11,6 +12,7 @@ enum ProviderChoice: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .chatGPT: return "ChatGPT Subscription"
         case .openAI: return "OpenAI"
         case .anthropic: return "Claude"
         case .local: return "Local model"
@@ -39,7 +41,7 @@ struct ProviderDraft: Equatable {
 
     /// Claude starts at `low` and leaves OpenAI at `low`: they do not take the same efforts.
     var provider: ProviderChoice = .openAI {
-        didSet { if provider != oldValue, provider == .anthropic || oldValue == .anthropic { effort = .standard } }
+        didSet { if provider != oldValue, [provider, oldValue].contains(where: { $0 == .anthropic || $0 == .chatGPT }) { effort = .standard } }
     }
     /// Another OpenAI model starts at `low` again, so it never keeps an effort it does not take, and a higher one is a new choice.
     var model = ProviderDraft.defaultModel { didSet { if model != oldValue { effort = .standard } } }
@@ -48,13 +50,23 @@ struct ProviderDraft: Equatable {
     var claudeKey = ""
     /// One of `ClaudeModel.offered`. The models do not take the same efforts, so another one starts at `low` too.
     var claudeModel = ClaudeModel.sonnet { didSet { if claudeModel != oldValue { effort = .standard } } }
+    /// The ChatGPT account that is signed in and may use its plan. Not a secret, and never shown.
+    var account: String?
+    /// From the catalog of that account.
+    var chatGPTModel: ChatGPTModel? { didSet { if chatGPTModel?.id != oldValue?.id, provider == .chatGPT { effort = .standard } } }
     var effort = ReasoningEffort.standard
     /// Port for `http://127.0.0.1:<port>/v1/chat/completions`.
     var localPort = String(ModelProvider.defaultLocalPort)
     var localModel = ""
 
     /// What the effort picker offers.
-    var efforts: [ReasoningEffort] { provider == .anthropic ? claudeModel.efforts : OpenAIModel.efforts(for: model) }
+    var efforts: [ReasoningEffort] {
+        switch provider {
+        case .chatGPT: return chatGPTModel?.efforts ?? [.standard]
+        case .anthropic: return claudeModel.efforts
+        case .openAI, .local: return OpenAIModel.efforts(for: model)
+        }
+    }
 
     /// The key field of the chosen provider.
     var chosenKey: String {
@@ -62,12 +74,12 @@ struct ProviderDraft: Equatable {
         set { if provider == .anthropic { claudeKey = newValue } else { key = newValue } }
     }
 
-    /// Whose key tasks are sent with. Nil for a local model.
+    /// Whose key tasks are sent with. Nil for a local model and for a ChatGPT plan, which never touches a key.
     var keyOwner: KeyOwner? {
         switch provider {
         case .openAI: return .openAI
         case .anthropic: return .anthropic
-        case .local: return nil
+        case .chatGPT, .local: return nil
         }
     }
 
@@ -81,22 +93,22 @@ struct ProviderDraft: Equatable {
 
     /// The key speech is sent to OpenAI with, whichever model does the task. Nil turns voice off.
     func voiceKey(environment: [String: String]) -> String? {
-        provider == .local ? nil : Self.resolve(key, .openAI, environment)
+        provider == .local || provider == .chatGPT ? nil : Self.resolve(key, .openAI, environment)
     }
 
-    /// Whether voice can be used. With Claude it takes an OpenAI key as well.
+    /// Whether OpenAI's transcription can be used. With Claude it takes an OpenAI key as well.
     func supportsVoice(environment: [String: String]) -> Bool {
         switch provider {
         case .openAI: return true
         case .anthropic: return voiceKey(environment: environment) != nil
-        case .local: return false
+        case .chatGPT, .local: return false
         }
     }
 
     /// Destination host/address shown in the footer disclosure.
     var destinationAddress: String {
         switch provider {
-        case .openAI:
+        case .chatGPT, .openAI:
             return Self.host
         case .anthropic:
             return ModelProvider.anthropic.destinationAddress
@@ -120,6 +132,12 @@ struct ProviderDraft: Equatable {
 
     func config(environment: [String: String], localCoordinates: CoordinateSpace = .standard) -> Result<ProviderConfig, SetupProblem> {
         switch provider {
+        case .chatGPT:
+            guard account != nil else { return .failure(.missingChatGPT) }
+            guard let chatGPTModel else { return .failure(.missingChatGPTModel) }
+            let config = ProviderConfig(provider: .chatGPT, model: chatGPTModel.id, effort: effort)
+            guard config.supportsEffort else { return .failure(.unsupportedEffort) }
+            return .success(config)
         case .openAI:
             let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return .failure(.missingModel) }
@@ -153,8 +171,9 @@ struct ProviderDraft: Equatable {
 extension ProviderDraft {
     /// Settings kept from an earlier launch. Nothing kept, or nothing the model takes, starts as a new setup.
     init(provider: String? = nil, model: String?, claudeModel: String? = nil, effort: String?,
-         localPort: String? = nil, localModel: String? = nil) {
+         localPort: String? = nil, localModel: String? = nil, chatGPTModel: ChatGPTModel? = nil) {
         self.init()
+        self.chatGPTModel = chatGPTModel
         if let chosen = provider.flatMap(ProviderChoice.init(rawValue:)) { self.provider = chosen }
         if let model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self.model = model }
         if let kept = claudeModel.flatMap(ClaudeModel.named) { self.claudeModel = kept }
@@ -165,6 +184,8 @@ extension ProviderDraft {
 }
 
 enum SetupProblem: Error, Equatable {
+    case missingChatGPT
+    case missingChatGPTModel
     case missingModel
     case missingKey
     case missingClaudeKey
@@ -175,6 +196,8 @@ enum SetupProblem: Error, Equatable {
 
     var message: String {
         switch self {
+        case .missingChatGPT: return "Sign in with ChatGPT first."
+        case .missingChatGPTModel: return "Choose a model your ChatGPT account can use."
         case .missingModel: return "Enter an OpenAI model that can read images."
         case .missingKey: return "Paste an OpenAI key, or launch Open Voice Cursor with \(ProviderDraft.environmentName) set."
         case .missingClaudeKey: return "Paste an Anthropic key, or launch Open Voice Cursor with \(KeyOwner.anthropic.environmentName) set."

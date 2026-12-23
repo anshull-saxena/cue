@@ -24,6 +24,7 @@ struct ConnectView: View {
                 VStack(spacing: Theme.large) {
                     accessCard
                     openAICard
+                    SpeechCard(model: model, speech: model.speech)
                     PreferencesCard(model: model)
                 }
                 .padding(.horizontal, Theme.edge)
@@ -38,6 +39,12 @@ struct ConnectView: View {
         .foregroundStyle(Theme.text)
         .onChange(of: model.hasRequiredAccess) { unfolded = [:] }
         .onChange(of: model.vision == .passed) { unfolded[.openAI] = nil }
+        .alert("You're using your ChatGPT plan", isPresented: $model.showsPlanWelcome) {
+            Button("Got It") {}
+        } message: {
+            Text("Open Voice Cursor uses the allowance and credits of your ChatGPT plan, shared with your other ChatGPT apps. "
+                + "You can see and limit it with Manage usage.")
+        }
         .task {
             // Look without prompting; asking happens only when the user presses Allow.
             await model.refreshPermissions()
@@ -104,6 +111,7 @@ struct ConnectView: View {
         PermissionRow(permission: permission,
                       isNext: permission == Permission.required.first { model.permissions[$0] != true },
                       granted: model.permissions[permission], refused: model.wasRefused(permission),
+                      purpose: permission.purpose(usesWhisper: model.usesWhisper),
                       ask: { Task { await model.check(permission, request: true) } },
                       open: { model.openSettings(for: permission) })
     }
@@ -120,13 +128,16 @@ struct ConnectView: View {
                         Picker("Provider", selection: $model.draft.provider) {
                             ForEach(ProviderChoice.allCases) { Text($0.title).tag($0) }
                         }
-                        .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(maxWidth: 270, alignment: .leading)
+                        .fixedSize()
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, Theme.small)
-                    if model.draft.provider == .local { localFields } else { keyFields }
+                    switch model.draft.provider {
+                    case .chatGPT: ChatGPTFields(model: model, check: checkButton)
+                    case .local: localFields
+                    case .openAI, .anthropic: keyFields
+                    }
                 }
             }
         }
@@ -188,7 +199,7 @@ struct ConnectView: View {
             Spacer(minLength: 0)
         }
         .padding(.leading, Theme.small)
-        if model.draft.provider == .anthropic, !model.supportsVoice {
+        if model.draft.provider == .anthropic, !model.supportsVoice, !model.usesWhisper {
             Text("Typing only. Voice uses OpenAI: add an OpenAI key under OpenAI to talk.")
                 .font(Theme.caption).foregroundStyle(Theme.textSecondary)
                 .padding(.leading, Theme.small)
@@ -219,13 +230,15 @@ struct ConnectView: View {
                 .modifier(FieldFrame(isFocused: localFieldFocused))
         }
         .padding(.leading, Theme.small)
-        Text("Experimental. Typing only; voice is off with a local model.")
+        Text(model.usesWhisper ? "Experimental." : "Experimental. Typing only, unless you choose Local Whisper under Speech.")
             .font(Theme.caption).foregroundStyle(Theme.textSecondary)
             .padding(.leading, Theme.small)
     }
 
     private var modelSummary: String {
         switch model.draft.provider {
+        case .chatGPT:
+            return "\(model.draft.chatGPTModel?.name ?? "ChatGPT") · \(model.draft.effort.rawValue)"
         case .openAI:
             return "\(modelName) · \(model.draft.effort.rawValue)"
         case .anthropic:
@@ -299,9 +312,11 @@ struct ConnectView: View {
 
     private var footerDisclosure: LocalizedStringKey {
         switch model.draft.provider {
+        case .chatGPT:
+            return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(ProviderDraft.host) on your ChatGPT plan. What you say stays on this Mac."
         case .openAI:
             return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(ProviderDraft.host), billed to your key."
-        case .anthropic where model.supportsVoice:
+        case .anthropic where model.supportsVoice && !model.usesWhisper:
             return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(model.draft.destinationAddress), what you say to \(ProviderDraft.host), billed to your keys."
         case .anthropic:
             return "It clicks and types without asking, and can send, delete or buy. **Esc** takes over. Your screen and words go to \(model.draft.destinationAddress), billed to your key."
@@ -439,6 +454,7 @@ struct PermissionRow: View {
     var isNext = false
     let granted: Bool?
     let refused: Bool
+    var purpose: String?
     let ask: () -> Void
     let open: () -> Void
 
@@ -448,7 +464,7 @@ struct PermissionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(permission.title).font(Theme.label)
                 if granted != true {
-                    Text(refused ? "Already on in System Settings? Quit and reopen Open Voice Cursor." : permission.purpose)
+                    Text(refused ? "Already on in System Settings? Quit and reopen Open Voice Cursor." : purpose ?? permission.purpose)
                         .font(Theme.caption).foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

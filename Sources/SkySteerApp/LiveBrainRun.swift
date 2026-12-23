@@ -125,9 +125,11 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     static func make(config: ProviderConfig, voiceKey: String?, recording: RecordingSwitch = RecordingSwitch(),
                      talkKey: TalkKeySetting = TalkKeySetting(), capsule: LiveCapsule? = nil,
+                     speech: LocalSpeech? = nil, tokens: (any AccessTokenSource)? = nil,
                      callbacks: LiveCallbacks) async throws -> LiveBrainRun {
         let key = config.apiKey ?? ""
         if config.provider.requiresKey, key.isEmpty { throw Rejection.unavailable }
+        if config.provider.usesPlan, tokens == nil { throw ProviderError.signInRequired }
         let gate = LiveGate()
         let screen = Self.screen(closing: gate, onFailure: callbacks.onCaptureStopped)
         do { try await screen.start() } catch {
@@ -137,14 +139,16 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         let sink = EventSink(), log = try? LiveRunLog()
         let recorder = SessionRecorder(toggle: recording, trace: log?.path, build: BuildInfo.revision, model: config.model)
         let connect: (@Sendable () throws -> any ResponsesChannel)?
-        if config.provider.usesWebSocket {
+        if config.provider.usesPlan, let tokens {
+            connect = { PlanResponsesSocket(tokens: tokens) }
+        } else if config.provider.usesWebSocket {
             connect = { try ResponsesSocket(apiKey: key) }
         } else {
             connect = nil
         }
         let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(capsule: capsule),
                               sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
-                              connect: connect, recorder: recorder)
+                              connect: connect, recorder: recorder, tokens: tokens)
         let box = WeakBrain(brain)
         let bridge = LiveBridge(gate: brain.gate) { work in
             DispatchQueue.main.async { MainActor.assumeIsolated { if let brain = box.brain { work(brain) } } }
@@ -160,15 +164,19 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             WarmUp.run(config) { brain.prime() }
         }
         let onLevel = callbacks.onAudioLevel
-        let supportsVoice = config.provider.supportsVoice && voiceKey != nil
+        let supportsVoice = speech != nil || config.provider.supportsVoice && voiceKey != nil
         let run = LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover,
                                supportsVoice: supportsVoice) { target, key, status in
-            VoiceInput(target: target, apiKey: key, options: SpeechHints.options(), onStatus: status, onLevel: onLevel)
+            if let speech {
+                return VoiceInput(target: target, engine: speech.engine, speech: speech.options, options: SpeechHints.options(),
+                                  audio: Microphone(device: speech.microphone), onStatus: status, onLevel: onLevel)
+            }
+            return VoiceInput(target: target, apiKey: key, options: SpeechHints.options(), onStatus: status, onLevel: onLevel)
         }
-        if supportsVoice, let voiceKey {
-            run.listenToTalkKey(apiKey: voiceKey, log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
+        if supportsVoice {
+            run.listenToTalkKey(apiKey: voiceKey ?? "", log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
         } else {
-            // Without an OpenAI key, and always in local mode, transcription is never opened; notify only on a real hold release or double tap.
+            // Without Whisper or an OpenAI key transcription is never opened; notify only on a real hold release or double tap.
             let notify = callbacks.onTalkKey
             bridge.setTalk { gesture in
                 if gesture == .released || gesture == .doubleTapped { notify(.unavailable) }

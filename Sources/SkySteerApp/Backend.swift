@@ -44,6 +44,11 @@ enum Permission: String, CaseIterable, Identifiable {
         case .microphone: return "Optional. Sends what you say to OpenAI."
         }
     }
+
+    /// The same when speech stays on this Mac.
+    func purpose(usesWhisper: Bool) -> String {
+        self == .microphone && usesWhisper ? "Optional. What you say stays on this Mac." : purpose
+    }
 }
 
 /// One live connection: capture, session and the takeover monitor.
@@ -69,13 +74,18 @@ struct LiveRequest {
     let config: ProviderConfig
     /// The OpenAI key speech is sent with, which is never the key of another provider. Nil turns voice off.
     let voiceKey: String?
+    /// Whisper on this Mac. With it no key is used for speech.
+    let speech: LocalSpeech?
+    /// Signs requests on a ChatGPT plan.
+    let tokens: (any AccessTokenSource)?
     let recording: RecordingSwitch
     let talkKey: TalkKeySetting
     weak var capsule: LiveCapsule?
 
     init(config: ProviderConfig, voiceKey: String? = nil, recording: RecordingSwitch = RecordingSwitch(), talkKey: TalkKeySetting = TalkKeySetting(),
-         capsule: LiveCapsule? = nil) {
-        (self.config, self.voiceKey, self.recording, self.talkKey, self.capsule) = (config, voiceKey, recording, talkKey, capsule)
+         capsule: LiveCapsule? = nil, speech: LocalSpeech? = nil, tokens: (any AccessTokenSource)? = nil) {
+        (self.config, self.recording, self.talkKey, self.capsule, self.speech, self.tokens) = (config, recording, talkKey, capsule, speech, tokens)
+        self.voiceKey = speech == nil ? voiceKey : nil
     }
 }
 
@@ -93,6 +103,21 @@ struct LiveCallbacks {
     }
 }
 
+/// The ChatGPT sign-in as the app uses it.
+protocol ChatGPTAccounts: AccessTokenSource {
+    var status: ChatGPTStatus { get async }
+    func observe(_ change: @escaping @Sendable (ChatGPTStatus) -> Void) async
+    @discardableResult func signIn(another: Bool, open: @escaping @Sendable (URL) async -> Bool) async throws -> ChatGPTAccount
+    @discardableResult func signOut() async -> Bool
+}
+
+extension ChatGPTSession: ChatGPTAccounts {}
+
+/// The model last chosen for a ChatGPT account, and whether it passed Check Model. The account is an opaque ID.
+struct ChatGPTChoice: Codable, Equatable {
+    var account: String, model: ChatGPTModel, isChecked: Bool
+}
+
 /// Everything the app touches outside its own windows. Tests swap in a fake.
 @MainActor protocol Backend: AnyObject {
     var environment: [String: String] { get }
@@ -108,6 +133,15 @@ struct LiveCallbacks {
     var savedLocalPort: String? { get set }
     var savedLocalModel: String? { get set }
     var savedLocalCoordinates: String? { get set }
+    var savedChatGPT: ChatGPTChoice? { get set }
+    var chatGPT: any ChatGPTAccounts { get }
+    /// Local speech recognition.
+    var speech: SpeechSetup { get }
+    func chatGPTModels() async throws -> [ChatGPTModel]
+    /// Opens the browser. False when there is none.
+    func open(_ url: URL) -> Bool
+    /// Back from the browser.
+    func comeForward()
     func check(_ permission: Permission, request: Bool) async -> Bool
     /// Known to be refused without asking. Only the microphone can say so; the others cannot tell it from never asked.
     func isRefused(_ permission: Permission) -> Bool
@@ -134,6 +168,8 @@ enum WarmUp {
 
 @MainActor final class SystemBackend: Backend {
     let environment: [String: String]
+    let chatGPT: any ChatGPTAccounts = ChatGPTSession(vault: KeyStore.ChatGPT())
+    let speech = SpeechSetup(settings: SystemBackend.kept("speech") ?? SpeechSettings(), save: { SystemBackend.keep($0, "speech") })
 
     init() {
         let names = KeyOwner.allCases.map(\.environmentName)
@@ -141,6 +177,23 @@ enum WarmUp {
         // Keep the keys in this process only; nothing it starts should inherit them.
         names.forEach { unsetenv($0) }
     }
+
+    private static func kept<T: Decodable>(_ name: String) -> T? {
+        UserDefaults.standard.data(forKey: name).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+
+    private static func keep(_ value: (some Encodable)?, _ name: String) {
+        UserDefaults.standard.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: name)
+    }
+
+    var savedChatGPT: ChatGPTChoice? {
+        get { Self.kept("chatGPT") }
+        set { Self.keep(newValue, "chatGPT") }
+    }
+
+    func chatGPTModels() async throws -> [ChatGPTModel] { try await ChatGPTModel.available(chatGPT) }
+    func open(_ url: URL) -> Bool { NSWorkspace.shared.open(url) }
+    func comeForward() { NSApp.activate(ignoringOtherApps: true) }
 
     var talkKey: TalkKey {
         get { UserDefaults.standard.string(forKey: "talkKey").flatMap(TalkKey.init) ?? .standard }
@@ -224,7 +277,7 @@ enum WarmUp {
     func checkVision(_ config: ProviderConfig) async throws -> CoordinateSpace {
         switch config.provider.wireFormat {
         case .responses:
-            try await ProviderFactory.checkVision(config)
+            try await ProviderFactory.checkVision(config, tokens: chatGPT)
             return .pixels
         case .chatCompletions, .messages:
             return try await LiveBrain.checkVision(config: config)
@@ -239,6 +292,6 @@ enum WarmUp {
 
     func makeLive(_ request: LiveRequest, callbacks: LiveCallbacks) async throws -> LiveRun {
         try await LiveBrainRun.make(config: request.config, voiceKey: request.voiceKey, recording: request.recording, talkKey: request.talkKey,
-                                    capsule: request.capsule, callbacks: callbacks)
+                                    capsule: request.capsule, speech: request.speech, tokens: request.tokens, callbacks: callbacks)
     }
 }

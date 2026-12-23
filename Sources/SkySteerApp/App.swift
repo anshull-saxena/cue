@@ -69,6 +69,7 @@ enum SkySteerMain {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.endSession()
+        model.speech.stopEngine()
     }
 
     // MARK: Menu

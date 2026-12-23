@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import LiveBrain
 import Providers
 import SkySteerCore
@@ -37,6 +38,18 @@ import SkySteerCore
     /// Whether the user is actively speaking or a spoken utterance is being transcribed.
     @Published private(set) var voiceActivity: VoiceActivity = .idle
 
+    /// The ChatGPT sign-in, for the ChatGPT Subscription provider.
+    @Published private(set) var chatGPT: ChatGPTStatus = .signedOut(remembered: nil)
+    @Published private(set) var signingIn = false
+    @Published private(set) var signInProblem: String?
+    @Published private(set) var chatGPTModels: [ChatGPTModel] = []
+    @Published private(set) var loadingModels = false
+    @Published private(set) var modelsProblem: String?
+    /// Once, after the first sign-in: what using the plan means.
+    @Published var showsPlanWelcome = false
+    private var signInTask: Task<Void, Never>?, modelsTask: Task<Void, Never>?
+    private var isObservingChatGPT = false
+
     let recording = RecordingSwitch()
     /// Changing it needs no new session: the input monitor reads the setting.
     @Published var talkKey: TalkKey { didSet { (backend.talkKey, talkKeySetting.key) = (talkKey, talkKey) } }
@@ -59,6 +72,7 @@ import SkySteerCore
     /// Asked for since launch and still off. macOS shows its question only once.
     @Published private var refused: Set<Permission> = []
     private let backend: Backend
+    private var speechChanges: AnyCancellable?
     /// The status capsule, so a session's model can ask it to move out of the way.
     weak var capsule: LiveCapsule?
 
@@ -66,16 +80,33 @@ import SkySteerCore
     init(backend: Backend) {
         self.backend = backend
         draft = ProviderDraft(provider: backend.savedProvider, model: backend.savedModel, claudeModel: backend.savedClaudeModel,
-                              effort: backend.savedEffort, localPort: backend.savedLocalPort, localModel: backend.savedLocalModel)
+                              effort: backend.savedEffort, localPort: backend.savedLocalPort, localModel: backend.savedLocalModel,
+                              chatGPTModel: backend.savedChatGPT?.model)
         talkKey = backend.talkKey
         talkKeySetting = TalkKeySetting(backend.talkKey)
         isRecording = backend.recordsSessions
         recording.isOn = isRecording
+        speechChanges = backend.speech.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        backend.speech.onChange = { [weak self] in self?.speechChanged() }
+    }
+
+    // MARK: Speech
+
+    var speech: SpeechSetup { backend.speech }
+    /// Whisper on this Mac turns speech into words. Always on a ChatGPT plan, otherwise the user's choice.
+    var usesWhisper: Bool { draft.provider == .chatGPT || speech.settings.source == .whisper }
+
+    /// A session keeps the ears it started with.
+    private func speechChanged() {
+        guard mode == .live else { return }
+        endSession()
+        notice = "The speech settings changed, so the session ended. Choose Start Now to go on."
     }
 
     /// The keys saved after an earlier Check Model, once at launch: the one of the chosen provider and, for voice, the
     /// OpenAI key. Never touches the Keychain when Local is selected. A key typed since then wins.
     func loadSavedKey() {
+        if draft.provider == .chatGPT { return restoreChatGPT() }
         guard draft.provider != .local else { return }
         var loaded = draft
         if loaded.key.isEmpty, let saved = backend.savedKey(for: .openAI) { loaded.key = saved }
@@ -83,10 +114,108 @@ import SkySteerCore
         if loaded != draft { draft = loaded }
     }
 
+    // MARK: ChatGPT
+
+    /// Takes up the sign-in kept in the Keychain. A model that passed its check with this account need not be checked again.
+    private func restoreChatGPT() {
+        Task {
+            if !isObservingChatGPT {
+                isObservingChatGPT = true
+                await backend.chatGPT.observe { [weak self] _ in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.refreshChatGPT() } }
+                }
+            }
+            take(await backend.chatGPT.status)
+        }
+    }
+
+    /// Asks for what is true now, so two changes that come close together end with the later one.
+    private func refreshChatGPT() { Task { take(await backend.chatGPT.status) } }
+
+    private func take(_ status: ChatGPTStatus) {
+        chatGPT = status
+        let account = status.account.flatMap { $0.canUsePlan ? $0.id : nil }
+        guard account != draft.account else {
+            if account != nil, chatGPTModels.isEmpty, modelsProblem == nil { loadChatGPTModels() }
+            return
+        }
+        modelsTask?.cancel()
+        (chatGPTModels, modelsProblem, loadingModels) = ([], nil, false)
+        // Another account has models of its own.
+        if let kept = backend.savedChatGPT, account != nil, kept.account != account {
+            backend.savedChatGPT = nil
+            var next = draft
+            (next.account, next.chatGPTModel) = (account, nil)
+            draft = next
+        } else { draft.account = account }
+        if account != nil { loadChatGPTModels() }
+    }
+
+    /// `another`: an account that has not been used here before.
+    func signIn(another: Bool = false) {
+        guard !signingIn else { return }
+        (signingIn, signInProblem) = (true, nil)
+        let accounts = backend.chatGPT, isFirst = backend.savedChatGPT == nil
+        signInTask = Task { [weak self] in
+            var problem: String?
+            do {
+                let account = try await accounts.signIn(another: another) { url in await MainActor.run { self?.backend.open(url) ?? false } }
+                if isFirst, account.canUsePlan { self?.showsPlanWelcome = true }
+            } catch ChatGPTSignInError.cancelled {} catch is CancellationError {} catch { problem = Self.describe(error) + "." }
+            guard let self, !Task.isCancelled else { return }
+            (self.signingIn, self.signInProblem, self.signInTask) = (false, problem, nil)
+            self.take(await accounts.status)
+            self.backend.comeForward()
+        }
+    }
+
+    func cancelSignIn() {
+        signInTask?.cancel()
+        (signInTask, signingIn) = (nil, false)
+    }
+
+    /// Nothing that belongs to the account goes on: the session ends before the tokens are gone.
+    func signOut() {
+        cancelSignIn()
+        signInProblem = nil
+        if draft.provider == .chatGPT, mode == .live { endSession() }
+        let accounts = backend.chatGPT
+        Task {
+            let told = await accounts.signOut()
+            take(await accounts.status)
+            if !told {
+                signInProblem = "Signed out on this Mac, but ChatGPT could not be told. You can also disconnect Open Voice Cursor in the settings of ChatGPT."
+            }
+        }
+    }
+
+    /// Asks which models the account can use. Runs none of them.
+    func loadChatGPTModels() {
+        guard let account = draft.account else { return }
+        modelsTask?.cancel()
+        (loadingModels, modelsProblem) = (true, nil)
+        let backend = backend
+        modelsTask = Task { [weak self] in
+            let result: Result<[ChatGPTModel], Error>
+            do { result = .success(try await backend.chatGPTModels()) } catch { result = .failure(error) }
+            guard let self, !Task.isCancelled, self.draft.account == account else { return }
+            self.loadingModels = false
+            switch result {
+            case .success(let models):
+                self.chatGPTModels = models
+                if models.isEmpty { self.modelsProblem = "This ChatGPT account has no model that Open Voice Cursor can use." }
+                // The one kept is gone, or there was none.
+                if !models.contains(where: { $0.id == self.draft.chatGPTModel?.id }) { self.draft.chatGPTModel = ChatGPTModel.preferred(models) }
+            case .failure(let error):
+                self.modelsProblem = (ProviderError.from(error)).hint
+            }
+        }
+    }
+
     var environment: [String: String] { backend.environment }
-    var supportsVoice: Bool { draft.supportsVoice(environment: backend.environment) }
+    var supportsVoice: Bool { usesWhisper ? speech.isInstalled : draft.supportsVoice(environment: backend.environment) }
     /// Why there is no voice, when there is none.
-    var voiceNotice: String { draft.provider == .local ? Self.localVoiceNotice : Self.claudeVoiceNotice }
+    var voiceNotice: String { usesWhisper ? Self.whisperNotice : draft.provider == .local ? Self.localVoiceNotice : Self.claudeVoiceNotice }
     var hasLive: Bool { live != nil }
     var canTakeTask: Bool { hasLive }
     /// A session that still works is ended first, so its start is never pressed twice by accident.
@@ -128,6 +257,13 @@ import SkySteerCore
 
     /// A session keeps the provider, key, model, port, and effort it started with, so changing any ends it.
     private func draftChanged(from old: ProviderDraft) {
+        if draft.chatGPTModel != old.chatGPTModel, let account = draft.account, let model = draft.chatGPTModel, backend.savedChatGPT?.model.id != model.id {
+            backend.savedChatGPT = ChatGPTChoice(account: account, model: model, isChecked: false)
+        }
+        // The ChatGPT sign-in is nothing to a session with another provider.
+        var same = draft
+        (same.account, same.chatGPTModel) = (old.account, old.chatGPTModel)
+        if draft.provider != .chatGPT, same == old { return }
         if draft.provider != old.provider { backend.savedProvider = draft.provider.rawValue }
         if draft.claudeModel != old.claudeModel { backend.savedClaudeModel = draft.claudeModel.id }
         if draft.model != old.model || draft.effort != old.effort {
@@ -144,18 +280,25 @@ import SkySteerCore
         // The check does not use the effort, so its result still counts and is not paid for twice. One under way is dropped.
         let effortOnly = draft.provider != .local && draft.provider == old.provider
             && draft.key == old.key && draft.claudeKey == old.claudeKey && draft.model == old.model
-            && draft.claudeModel == old.claudeModel
+            && draft.claudeModel == old.claudeModel && draft.account == old.account && draft.chatGPTModel?.id == old.chatGPTModel?.id
         if !effortOnly || vision == .checking {
             visionTask?.cancel()
             visionTask = nil
-            vision = .unchecked
+            vision = isKnownToWork ? .passed : .unchecked
         }
         if mode == .live {
             endSession()
-            notice = (effortOnly ? "The reasoning effort changed" : "The model settings changed") + ", so the session ended. "
+            notice = draft.provider == .chatGPT && draft.account != old.account ? "Your ChatGPT sign-in changed, so the session ended."
+                : (effortOnly ? "The reasoning effort changed" : "The model settings changed") + ", so the session ended. "
                 + (vision == .passed ? "Choose Start Now to go on." : "Press Check Model, then Start Now.")
         }
         if old.provider != draft.provider { loadSavedKey() }
+    }
+
+    /// The chosen model has already passed Check Model with this ChatGPT account, so the plan is not used to find out again.
+    private var isKnownToWork: Bool {
+        guard draft.provider == .chatGPT, let kept = backend.savedChatGPT, kept.isChecked else { return false }
+        return kept.account == draft.account && kept.model.id == draft.chatGPTModel?.id
     }
 
     /// Changing the effort would throw away a check or a start that is under way, which may have cost money already.
@@ -197,6 +340,9 @@ import SkySteerCore
             guard check == visionCheck else { return }
             visionTask = nil
             vision = outcome
+            if draft.provider == .chatGPT, let account = draft.account, let model = draft.chatGPTModel {
+                backend.savedChatGPT = ChatGPTChoice(account: account, model: model, isChecked: outcome == .passed)
+            }
             if outcome == .passed {
                 if let detected {
                     detectedLocalCoordinates = detected
@@ -267,7 +413,10 @@ import SkySteerCore
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveAudioLevel(level, generation: current) } }
             })
         do {
-            let run = try await backend.makeLive(LiveRequest(config: config, voiceKey: draft.voiceKey(environment: backend.environment), recording: recording, talkKey: talkKeySetting, capsule: capsule), callbacks: callbacks)
+            let run = try await backend.makeLive(LiveRequest(
+                config: config, voiceKey: draft.voiceKey(environment: backend.environment), recording: recording, talkKey: talkKeySetting,
+                capsule: capsule, speech: usesWhisper ? speech.local() : nil,
+                tokens: config.provider.usesPlan ? backend.chatGPT : nil), callbacks: callbacks)
             guard current == generation else {
                 await run.shutdown()
                 return false
@@ -324,6 +473,7 @@ import SkySteerCore
 
     nonisolated static let captureNotice = "Screen capture stopped. Choose Start Now to go on."
     nonisolated static let localVoiceNotice = "Voice is not available with a local model. You can still type."
+    nonisolated static let whisperNotice = "Download the speech model under Speech in Settings to talk. You can still type."
     nonisolated static let voiceOffHint = "Voice is off with this model. You can still type."
     nonisolated static let claudeVoiceNotice = "Voice uses OpenAI. Add an OpenAI key under OpenAI in Settings to talk. You can still type."
 
@@ -385,7 +535,7 @@ import SkySteerCore
             notice = voiceNotice
             return
         }
-        guard let key = draft.voiceKey(environment: backend.environment) else {
+        guard let key = usesWhisper ? "" : draft.voiceKey(environment: backend.environment) else {
             notice = "Talk sends audio to api.openai.com and needs OPENAI_API_KEY. You can still type."
             return
         }
