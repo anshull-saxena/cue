@@ -160,7 +160,7 @@ struct HUDPresentation: Equatable {
     ) -> String {
         switch control {
         case .microphone:
-            if !voiceAvailable { return AppModel.localVoiceNotice }
+            if !voiceAvailable { return AppModel.voiceOffHint }
             if holding { return "Listening while holding \(talkKeyName)" }
             if talking { return "Turn off hands-free" }
             if talkPending { return "Cancel microphone request" }

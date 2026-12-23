@@ -1,19 +1,25 @@
 import Foundation
 import Security
 
-/// The pasted OpenAI key in the login Keychain, so it outlives a restart. Readable only while the Mac is unlocked and
-/// never synced to other devices. Only Forget Key removes it. Never logged.
+/// The pasted keys in the login Keychain, one item for each provider, so they outlive a restart. Readable only while the Mac is unlocked and
+/// never synced to other devices. Only Forget Key removes one. Never logged.
 enum KeyStore {
     private static let service = "io.github.withalignai.skysteer"
-    private static let account = "OpenAI API key"
 
-    private static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    private static func account(_ owner: KeyOwner) -> String {
+        switch owner {
+        case .openAI: return "OpenAI API key"
+        case .anthropic: return "Anthropic API key"
+        }
     }
 
-    static func load() -> String? {
+    private static func query(_ owner: KeyOwner) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account(owner)]
+    }
+
+    static func load(_ owner: KeyOwner) -> String? {
         var item: CFTypeRef?
-        var search = query
+        var search = query(owner)
         search[kSecReturnData as String] = true
         search[kSecMatchLimit as String] = kSecMatchLimitOne
         guard SecItemCopyMatching(search as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
@@ -23,19 +29,19 @@ enum KeyStore {
 
     /// Replaces any saved key. False when the Keychain refused it.
     @discardableResult
-    static func save(_ key: String) -> Bool {
+    static func save(_ key: String, for owner: KeyOwner) -> Bool {
         let data = Data(key.utf8)
-        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let update = SecItemUpdate(query(owner) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if update == errSecSuccess { return true }
         guard update == errSecItemNotFound else { return false }
-        var item = query
+        var item = query(owner)
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        item[kSecAttrLabel as String] = "Open Voice Cursor OpenAI API key"
+        item[kSecAttrLabel as String] = "Open Voice Cursor " + account(owner)
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
-    static func delete() {
-        SecItemDelete(query as CFDictionary)
+    static func delete(_ owner: KeyOwner) {
+        SecItemDelete(query(owner) as CFDictionary)
     }
 }

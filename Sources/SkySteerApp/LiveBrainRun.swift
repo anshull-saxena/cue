@@ -123,7 +123,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
 
     typealias MakeVoice = @MainActor (any SpeechTarget, String, @escaping @Sendable (VoiceStatus) -> Void) -> VoiceInput
 
-    static func make(config: ProviderConfig, recording: RecordingSwitch = RecordingSwitch(),
+    static func make(config: ProviderConfig, voiceKey: String?, recording: RecordingSwitch = RecordingSwitch(),
                      talkKey: TalkKeySetting = TalkKeySetting(), capsule: LiveCapsule? = nil,
                      callbacks: LiveCallbacks) async throws -> LiveBrainRun {
         let key = config.apiKey ?? ""
@@ -160,14 +160,15 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
             WarmUp.run(config) { brain.prime() }
         }
         let onLevel = callbacks.onAudioLevel
+        let supportsVoice = config.provider.supportsVoice && voiceKey != nil
         let run = LiveBrainRun(brain: brain, bridge: bridge, screen: screen, takeover: takeover,
-                               supportsVoice: config.provider.supportsVoice) { target, key, status in
+                               supportsVoice: supportsVoice) { target, key, status in
             VoiceInput(target: target, apiKey: key, options: SpeechHints.options(), onStatus: status, onLevel: onLevel)
         }
-        if config.provider.supportsVoice {
-            run.listenToTalkKey(apiKey: key, log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
+        if supportsVoice, let voiceKey {
+            run.listenToTalkKey(apiKey: voiceKey, log: log, mayListen: { Permissions.mayUseMicrophone }, notify: callbacks.onTalkKey)
         } else {
-            // Local mode never opens OpenAI transcription; notify only on a real hold release or double tap.
+            // Without an OpenAI key, and always in local mode, transcription is never opened; notify only on a real hold release or double tap.
             let notify = callbacks.onTalkKey
             bridge.setTalk { gesture in
                 if gesture == .released || gesture == .doubleTapped { notify(.unavailable) }
@@ -243,7 +244,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     }
 
     func startVoice(apiKey: String, onStatus: @escaping @Sendable (VoiceStatus) -> Void) async throws {
-        guard supportsVoice else { throw ProviderError.invalidConfig("Voice is not available with a local model.") }
+        guard supportsVoice else { throw ProviderError.invalidConfig("Voice is not available with this model.") }
         stopVoice()
         let request = voiceRequest, hold = hold
         // Every older microphone is closed before the new one opens, and before anything said counts again.

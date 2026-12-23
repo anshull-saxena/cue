@@ -523,7 +523,8 @@ public struct LiveProfile: Sendable, Equatable {
 
     public static func forProvider(_ provider: ModelProvider, coordinates: CoordinateSpace = .standard) -> LiveProfile {
         switch provider {
-        case .openAI: return .openAI
+        // Claude counts in pixels of the same picture and takes the same commands.
+        case .openAI, .anthropic: return .openAI
         case .local: return .local(coordinates: coordinates)
         }
     }

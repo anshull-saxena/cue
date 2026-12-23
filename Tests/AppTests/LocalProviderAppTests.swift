@@ -258,7 +258,7 @@ import XCTest
             voiceAvailable: false,
             talkKeyName: "Right Command"
         )
-        XCTAssertEqual(hovered, AppModel.localVoiceNotice)
+        XCTAssertEqual(hovered, AppModel.voiceOffHint)
     }
 
     func testDrawsConnectViewForLocalModel() async throws {

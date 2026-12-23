@@ -4,7 +4,7 @@ This guide covers the first task, using a local model, voice and controls, known
 
 ## First task
 
-You need your own OpenAI API key with billing and access to an image-capable model, or an OpenAI-compatible local model server on this Mac (see [Use a local model](#use-a-local-model)). For OpenAI, the default is `gpt-6.1-terra`. Under **Connect a Model** in the setup window you can pick GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra, or choose **Other…** and type another model. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
+You need your own OpenAI API key with billing and access to an image-capable model, an Anthropic API key (see [Use Claude](#use-claude)), or an OpenAI-compatible local model server on this Mac (see [Use a local model](#use-a-local-model)). For OpenAI, the default is `gpt-6.1-terra`. Under **Connect a Model** in the setup window you can pick GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra, or choose **Other…** and type another model. Model checks and warm-up requests send synthetic images and can incur charges before your first task.
 
 **Execute controls your Mac for real and does not ask before each step.** A step can send, delete or buy something. Start with a blank document, and hide private windows and notifications: each planning turn sends a screenshot of your main display to your chosen model provider.
 
@@ -20,7 +20,7 @@ Choose **End Session**, the ✕ button on the capsule, to turn Execute off and s
 
 The three commands are in the [README](../README.md#build-from-source). Building from source needs **macOS 14+** with **Swift 5.10+**. It has been built and tested with Swift 6.3 and 6.4 (Xcode 26 and 27); older versions are untested. Install Xcode Command Line Tools with `xcode-select --install` if needed.
 
-`CODESIGN_IDENTITY=-` uses ad-hoc signing so the build does not pick up an existing signing certificate from your keychain. The script builds, signs, verifies, and opens `dist/try/Open Voice Cursor.app` with `OPENAI_API_KEY` cleared from the launch environment. Look for the cursor icon in the menu bar. If Open Voice Cursor is already running, choose **Quit Open Voice Cursor** first. To keep permissions across rebuilds with a personal local certificate, see [Keeping permissions across rebuilds](#keeping-permissions-across-rebuilds).
+`CODESIGN_IDENTITY=-` uses ad-hoc signing so the build does not pick up an existing signing certificate from your keychain. The script builds, signs, verifies, and opens `dist/try/Open Voice Cursor.app` with `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` cleared from the launch environment. Look for the cursor icon in the menu bar. If Open Voice Cursor is already running, choose **Quit Open Voice Cursor** first. To keep permissions across rebuilds with a personal local certificate, see [Keeping permissions across rebuilds](#keeping-permissions-across-rebuilds).
 
 ## Voice and controls
 
@@ -62,6 +62,16 @@ Ask about what is on the screen, such as "Summarize this page", and the answer a
 - **Settings and session lifecycle:** **Settings…** stays in the menu-bar cursor menu. Choose **End Session** on the capsule or in **Settings…** to stop screen capture. The capsule stays, with **Start Now** to begin again. **Stop** in the menu bar interrupts an active task while keeping the session open.
 - **Pause, continue, stop:** See [Voice and controls](#voice-and-controls) for what each control ends and what it keeps.
 
+## Use Claude
+
+1. Open **Settings…**, expand **Connect a Model**, and select **Claude**.
+2. Paste an Anthropic API key from the [Claude Console](https://platform.claude.com/settings/keys) and choose **Check Model**.
+3. Choose **Start Now**.
+
+Tasks run on Claude Sonnet 5.6 and use the same commands as with OpenAI. Voice always goes to OpenAI: if an OpenAI key is saved, or `OPENAI_API_KEY` is in the launch environment, you can talk as usual; otherwise Claude is typing only.
+
+The Messages API has no WebSocket. Open Voice Cursor uses [message threads](https://platform.claude.com/docs/en/build-with-claude/message-threads) (beta) instead: Anthropic keeps the task's context for a few minutes, and each request sends only what is new. After six pictures, a correction in the middle of a reply, a change of effort or a longer pause, the next request sends the whole context again.
+
 ## Use a local model
 
 **Experimental.** Typed instructions only; voice is off with a local model even if an OpenAI key is saved. Tested with `mlx-vlm` 0.8.5 serving `mlx-community/Qwen3-VL-4B-Instruct-4bit` on a 24 GB Apple M5, where it passes a 10-target click test in 22 s but fails tasks that need planning several steps.
@@ -90,7 +100,7 @@ defaults write io.github.withalignai.skysteer localModel my-vision-model
 
 ## Reasoning effort
 
-Set **Effort** under **Connect a Model** (with **OpenAI** selected) in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort`, and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
+Set **Effort** under **Connect a Model** (with **OpenAI** or **Claude** selected) in **Settings…** to choose how much the model reasons during tasks. The setting changes one request field, `reasoning.effort` for OpenAI and `output_config.effort` for Claude, and the picker shows the values that field takes. It offers only the values the chosen model's [OpenAI model page](https://developers.openai.com/api/docs/models) lists:
 
 | Model | Efforts |
 | --- | --- |
@@ -98,6 +108,7 @@ Set **Effort** under **Connect a Model** (with **OpenAI** selected) in **Setting
 | GPT-6.2 Sol (`gpt-6.2-sol`) | `low`, `medium`, `high`, `xhigh`, `max` |
 | GPT-6.3 Astra (`gpt-6.3-astra`) | `low`, `medium`, `high`, `xhigh`, `max` |
 | A model typed under **Other…** | `none`, `low` |
+| Claude Sonnet 5.6 (`claude-sonnet-5-6`) | `low`, `medium`, `high`, `xhigh`, `max` |
 
 `low` is the default. `none` skips reasoning and may make more mistakes on complex tasks; Sol and Astra reject it. Higher values are slower and more careful.
 
@@ -110,7 +121,7 @@ defaults write io.github.withalignai.skysteer effort medium
 
 Only tasks use this setting. **Check Model** and warm-up requests always send `low`, so passing **Check Model** does not show that a typed model supports `none`. The service tier, screenshot quality, context, and every safety check stay the same.
 
-Once **Check Model** passes, the step folds to the model and effort, such as `GPT-6.1 Terra · low`; open it to change them. Switching ends a running session, so choose **Start Now** again. If **Check Model** already passed for the same key and model, the result still counts. Changing the model returns to `low`.
+Once **Check Model** passes, the step folds to the model and effort, such as `GPT-6.1 Terra · low`; open it to change them. Switching ends a running session, so choose **Start Now** again. If **Check Model** already passed for the same key and model, the result still counts. Changing the model, or switching to or from Claude, returns to `low`.
 
 ## Keeping permissions across rebuilds
 
@@ -144,9 +155,9 @@ Turning Screen Recording or Accessibility off ends Execute. Turning it on again 
 
 ## Check Model and Gatekeeper
 
-`Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY`. If you launch Open Voice Cursor another way and it inherits that variable, Open Voice Cursor can use it when the key field is empty. **Forget Key** ends the session, clears the pasted key and removes it from the Keychain, where Open Voice Cursor saves a key once it passes **Check Model**. To remove an inherited key, quit and reopen the app without that variable.
+`Scripts/try.sh` ignores your shell’s `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. If you launch Open Voice Cursor another way and it inherits one of them, Open Voice Cursor can use it for that provider when its key field is empty. **Forget Key** ends the session, clears the pasted key and removes it from the Keychain, where Open Voice Cursor saves a key once it passes **Check Model**. To remove an inherited key, quit and reopen the app without that variable.
 
-- **Check Model fails:** For OpenAI, verify billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app; if your account does not have access to the default model, open **Connect a Model** in **Settings…** and enter another image-capable OpenAI model. For a local model, make sure the server is running on `127.0.0.1` at the configured port with the named vision model loaded.
+- **Check Model fails:** For OpenAI, verify billing, access to the selected image-capable model (default `gpt-6.1-terra`), and the key pasted in the app; if your account does not have access to the default model, open **Connect a Model** in **Settings…** and enter another image-capable OpenAI model. For Claude, check the key and the credit balance in the Claude Console. For a local model, make sure the server is running on `127.0.0.1` at the configured port with the named vision model loaded.
 - **macOS blocks a copied app:** Build from a checkout you trust on your own Mac instead of copying an unsigned or ad-hoc bundle from elsewhere. Keep Gatekeeper enabled.
 
 ## Task History and diagnostics
