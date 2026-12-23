@@ -91,7 +91,8 @@ enum LiveAPI {
                                                   notes: notes, earlier: earlier),
                                    "reasoning": ["effort": options.effort]]
         // Check Model has already found out whether this host takes the tier for this model.
-        if !TierMemory.isUnsupported(TierMemory.key(host: URL(string: options.baseURL)?.host, model: options.model)) {
+        if options.provider.supportsServiceTier,
+           !TierMemory.isUnsupported(TierMemory.key(host: URL(string: options.baseURL)?.host, model: options.model)) {
             body["service_tier"] = options.tier
         }
         return body

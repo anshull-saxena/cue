@@ -32,6 +32,14 @@ public struct Sent: Sendable {
         var fellBack: Bool { get { lock.withLock { fallback } } set { lock.withLock { fallback = newValue } } }
     }
 
+    /// Some of the reply is here, so the request must not be sent again.
+    private final class Answered: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var isSet: Bool { lock.withLock { value } }
+        func set() { lock.withLock { value = true } }
+    }
+
     /// Collects every raw line delivered by the reader for one turn when recording is active.
     private final class ReceivedReply: @unchecked Sendable {
         private let lock = NSLock()
@@ -57,6 +65,8 @@ public struct Sent: Sendable {
     public let gate: LiveGate
     public let options: LiveOptions
     private let key: String
+    /// Signs requests on the user's ChatGPT plan instead of `key`.
+    private let tokens: (any AccessTokenSource)?
     private let frames: LiveFrameSource
     private let desktop: LiveDesktop
     private let executor: Executor
@@ -123,7 +133,8 @@ public struct Sent: Sendable {
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
                 gate: LiveGate = LiveGate(), log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
                 connect: (@Sendable () throws -> any ResponsesChannel)? = nil, transport: (any HTTPTransport)? = nil,
-                recorder: SessionRecorder? = nil) {
+                recorder: SessionRecorder? = nil, tokens: (any AccessTokenSource)? = nil) {
+        self.tokens = options.provider.usesPlan ? tokens : nil
         (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
             = (options, key, frames, desktop, gate, log, onEvent)
         self.recorder = recorder
@@ -297,6 +308,7 @@ public struct Sent: Sendable {
         let start = pending.first.map { $0.sent?.at ?? $0.at } ?? nowMs()
         var fields: [String: Any] = ["sent_ms": start, "wall_ms": Self.wallMs(at: start), "dry_run": false]
         if !options.provider.isLocal { fields["model"] = options.model }
+        if options.provider.usesPlan { fields["plan"] = true }
         taskLog?.write("task_started", fields)
         let answering = interrupted != nil ? askedQuestion : nil
         askedQuestion = nil
@@ -830,7 +842,7 @@ public struct Sent: Sendable {
         turnCount += 1
         let log = taskLog?.scoped(["request": turnCount]), read = reader
         requestLog = log
-        let socket = socketFailed ? nil : socket, key = key, box = ReplyBox(), sending = request
+        let socket = socketFailed ? nil : socket, key = key, tokens = tokens, box = ReplyBox(), sending = request
         let bufferUntilStreamEnds = profile.bufferUntilStreamEnds
         streaming = true
         let turn = turnCount, run = self.run, started = nowMs()
@@ -844,7 +856,11 @@ public struct Sent: Sendable {
                     var items: [(String, Double)] = []
                 }
                 let buffered = BufferedLines()
-                let first: @Sendable () -> Void = { continuation.yield(.first(nowMs())) }
+                let answered = Answered()
+                let first: @Sendable () -> Void = {
+                    answered.set()
+                    continuation.yield(.first(nowMs()))
+                }
                 let line: (String) -> Void = {
                     let at = nowMs()
                     received?.add($0)
@@ -863,7 +879,13 @@ public struct Sent: Sendable {
                         log?.write("transport_fallback", ["reason": problem.reason])
                     }
                     try Task.checkCancellation()
-                    try await read(sending.http(key: key), log, first, line)
+                    if let tokens {
+                        try await PlanRequest.send(tokens, mayRepeat: { !answered.isSet }) {
+                            try await read(sending.http(key: $0), log, first, line)
+                        }
+                    } else {
+                        try await read(sending.http(key: key), log, first, line)
+                    }
                 }
                 if !Task.isCancelled {
                     if bufferUntilStreamEnds {

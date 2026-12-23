@@ -36,13 +36,16 @@ enum TraceSchema {
     /// Needed to sort lines into tasks. Never exported.
     static let links: Set<String> = ["task", "request", "utterance", "wall_ms"]
     static let flags: Set<String> = ["stale", "confirmed", "dry_run", "focus_ready", "allowed", "woke_early", "typed",
-                                     "reused", "chained", "unreadable"]
+                                     "reused", "chained", "unreadable",
+                                     // Paid from a ChatGPT plan.
+                                     "plan"]
 
     static let outcomes: Set<String> = ["finished", "no_action", "unverified", "asked", "previewed", "failed", "stopped", "replaced"]
     static let failures: Set<String> = [
         "missing_key", "invalid_config", "unauthorized", "forbidden", "model_not_found", "bad_request", "rate_limited",
         "quota_exceeded", "server_error", "http_status", "redirect_refused", "timeout", "cancelled", "network", "unreachable", "stream_ended",
         "invalid_response", "refused", "image_encoding",
+        "sign_in_required", "plan_access_missing", "plan_not_eligible", "plan_limit_reached", "plan_refused",
     ]
     static let reasons = Set(Rejection.allCases.map(\.rawValue)).union(CommandError.codes).union([
         // Older logs say only that the user took over, not how.

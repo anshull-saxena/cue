@@ -427,6 +427,8 @@ final class LiveSocket: @unchecked Sendable {
         case "previous_response_not_found": return Retry(reason: "chain_missing", dropsLink: false)
         case "websocket_connection_limit_reached", "websocket_stream_limit_reached", "invalid_stream_id":
             return Retry(reason: "connection_limit", dropsLink: true)
+        // On a plan this may be about the WebSocket only, and HTTPS says for sure.
+        case "subscription_sharing_route_not_supported": return Unavailable(reason: "not_supported")
         default: break
         }
         guard let status = (event["status"] as? NSNumber)?.intValue, status >= 400 else { return OpenAIResponsesClient.failure(code: code) }
@@ -438,6 +440,12 @@ final class LiveSocket: @unchecked Sendable {
         }
         // A request the socket will not take may still be fine over HTTPS, and if not, that names the reason.
         if [400, 404, 405, 426].contains(status) { return Unavailable(reason: "not_supported") }
-        return ProviderError.from(status: status, headers: [:], body: body)
+        let failure = ProviderError.from(status: status, headers: [:], body: body)
+        guard options.provider.usesPlan else { return failure }
+        // Over HTTPS the token can be renewed and a short outage waited for.
+        switch failure {
+        case .unauthorized, .signInRequired, .server: return Unavailable(reason: "not_supported")
+        default: return failure.onPlan
+        }
     }
 }

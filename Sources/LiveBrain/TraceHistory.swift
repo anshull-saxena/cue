@@ -55,7 +55,9 @@ public struct TraceTask: Identifiable, Equatable, Sendable {
 extension TaskUsage {
     /// Adds up the requests of one task. The capsule and Task History both count this way, so they show the same amount.
     init?(counting events: [TraceEvent]) {
-        let model = events.lazy.compactMap { $0.word("model") }.first
+        // On a ChatGPT plan nothing is billed by the token, so an amount in dollars would be wrong.
+        let isPlan = events.contains { $0.flag("plan") == true }
+        let model = isPlan ? nil : events.lazy.compactMap { $0.word("model") }.first
         var usage = TaskUsage(dollars: 0), open: Set<Double> = [], sent = 0.0, counted = false
         for event in events {
             // Older logs do not number their requests, which came one after another.
