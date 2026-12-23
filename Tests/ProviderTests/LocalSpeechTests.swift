@@ -105,6 +105,43 @@ final class LocalSpeechTests: XCTestCase {
         await voice.abort()
     }
 
+    /// The words are ready before the key is let go of, yet nobody hears of them until then.
+    func testAPauseBeforeTheKeyIsLetGoOfIsUsedToTranscribe() async throws {
+        await engine.say(["Open Notes", "second"])
+        let voice = voice()
+        try await voice.start(continuous: false)
+        audio.feed(loud: true, seconds: 1)
+        audio.feed(loud: false, seconds: 0.3)
+        await wait { await self.engine.heard.count == 1 }
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(submitted, [], "the key is still held")
+        await voice.finishSpeaking()
+        await wait { self.submitted.count == 1 }
+        XCTAssertEqual(submitted, ["Open Notes"])
+        let heard = await engine.heard.count
+        XCTAssertEqual(heard, 1, "not transcribed again")
+        await voice.abort()
+    }
+
+    /// Someone who goes on after a pause is transcribed as a whole, also when the last word is short.
+    func testWordsAfterAPauseAreNeverLost() async throws {
+        await engine.say(["Open Notes", "Open Notes, no, Mail"])
+        let voice = voice()
+        try await voice.start(continuous: false)
+        audio.feed(loud: true, seconds: 1)
+        audio.feed(loud: false, seconds: 0.3)
+        await wait { await self.engine.heard.count == 1 }
+        audio.feed(loud: true, seconds: 0.05)
+        try await Task.sleep(nanoseconds: 40_000_000)
+        await voice.finishSpeaking()
+        await wait { self.submitted.count == 1 }
+        XCTAssertEqual(submitted, ["Open Notes, no, Mail"])
+        let heard = await engine.heard
+        XCTAssertEqual(heard.count, 2)
+        XCTAssertGreaterThan(heard[1].samples, heard[0].samples)
+        await voice.abort()
+    }
+
     func testSilenceIsNoSentence() async throws {
         await engine.say([nil])
         let voice = voice()
@@ -363,6 +400,42 @@ final class LocalSpeechTests: XCTestCase {
         }
         XCTAssertEqual(WhisperModel.recommended(memory: 24 << 30), .turbo)
         XCTAssertEqual(WhisperModel.recommended(memory: 4 << 30), .small)
+    }
+
+    /// Lets go of the key 0.2 s after the last word, with recordings played as fast as they were said:
+    /// `CUE_SPEECH=folder` holds `helper`, `model.bin`, `vad.bin` and 16 kHz `.pcm` files. Prints what the user waits for.
+    func testHowLongTheUserWaitsForTheWords() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["CUE_SPEECH"].map(URL.init(fileURLWithPath:)) else { throw XCTSkip("needs a model") }
+        let engine = WhisperEngine(files: .init(helper: folder.appendingPathComponent("helper"), model: folder.appendingPathComponent("model.bin"),
+                                                vad: folder.appendingPathComponent("vad.bin")))
+        try await engine.prepare()
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".pcm") }.sorted()
+        for name in names {
+            let bytes = try Data(contentsOf: folder.appendingPathComponent(name))
+            var samples = bytes.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+            // The recordings end in silence of their own.
+            while let last = samples.last, abs(Int(last)) < 300 { samples.removeLast() }
+            samples += [Int16](repeating: 0, count: 16_000 * 35 / 100)
+            var options = LocalSpeechOptions()
+            options.request.languages = ["en", "hi"]
+            let whole = try await engine.transcribe(samples, options.request) ?? ""
+            let inbox = LocalTranscriptionSocket.Inbox(), listener = LocalListener(engine: engine, options: options, inbox: inbox)
+            for start in stride(from: 0, to: samples.count, by: 800) {
+                await listener.hearNow(Array(samples[start..<min(start + 800, samples.count)]))
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            let started = Date()
+            await listener.take(#"{"type":"input_audio_buffer.commit"}"#)
+            var text = ""
+            while true {
+                let message = try await inbox.next()
+                guard message.contains("completed") else { continue }
+                text = (try JSONSerialization.jsonObject(with: Data(message.utf8)) as? [String: Any])?["transcript"] as? String ?? ""
+                break
+            }
+            print(String(format: "WAIT %@ %.0f ms %@ | %@", name, Date().timeIntervalSince(started) * 1000, text == whole ? "same" : "DIFFERENT", text + (text == whole ? "" : "  <> " + whole)))
+        }
+        await engine.stop()
     }
 
     /// The real helper and model, only when asked for: CUE_WHISPER_HELPER, _MODEL, _VAD and _PCM (16 kHz PCM16) name files.

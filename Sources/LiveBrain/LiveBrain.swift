@@ -910,7 +910,7 @@ public struct Sent: Sendable {
         defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
-        var lineCount = 0, skipped = 0, refused = false, wokeUp = false, heldUp = false, noted = false, invalid: String?
+        var lineCount = 0, doneLines = 0, skipped = 0, refused = false, wokeUp = false, heldUp = false, noted = false, invalid: String?
         var switched = false, worked = false
         /// The last line was a wait that ended early while an app was opening. Only a key goes on after it.
         var cutShort = false
@@ -1043,6 +1043,7 @@ public struct Sent: Sendable {
                 default:
                     let remark = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { short(String($0)) }
                     ending = .done(remark?.isEmpty == false ? remark : nil)
+                    doneLines = 1
                     recorder?.record("command", task: taskCount, ["request": turn, "name": step.name,
                                                                   "args": remark.flatMap { $0.isEmpty ? nil : ["remark": $0] } ?? [:], "result": "done"])
                 }
@@ -1175,7 +1176,7 @@ public struct Sent: Sendable {
         if box.fellBack { socketFailed = true }
         // The next request may carry only what is new if the model's own memory of this turn is what happened: a whole reply,
         // with every line of it run or said to be not done.
-        if commands > 0, commands == lineCount, lost == nil, !heldUp, !isVoid, var next = box.chain,
+        if commands > 0, commands + doneLines == lineCount, lost == nil, !heldUp, !isVoid, var next = box.chain,
            next.lines == lineCount || next.lines > lineCount && (refused || wokeUp) {
             if refused, next.lines > lineCount { results.append("The lines after that one did not run.") }
             next.from = history.count

@@ -152,7 +152,7 @@ actor LocalListener {
             case "input_audio_buffer.append":
                 guard let pcm = message.audio.flatMap({ Data(base64Encoded: $0) }) else { return }
                 try await hear(resampler.process(pcm))
-            case "input_audio_buffer.commit": commit()
+            case "input_audio_buffer.commit": await commit()
             case "input_audio_buffer.clear": clear()
             default: break
             }
@@ -162,6 +162,7 @@ actor LocalListener {
     /// The socket is closed. What is still being transcribed is for nobody.
     func end() {
         last?.cancel()
+        forgetEarly()
         (sound, unjudged) = ([], [])
     }
 
@@ -189,9 +190,52 @@ actor LocalListener {
         return "I am using " + (first.isEmpty ? last : first.joined(separator: ", ") + " and " + last) + "."
     }
 
+    // MARK: While the key is held
+
+    /// So quiet for this long that the sentence is probably over, though the key is still down.
+    static let pause = 0.12
+
+    /// Words of the sentence so far, transcribed before the key is let go of. They stay in here, and count only if nothing
+    /// more was said until then. Otherwise the whole sentence is transcribed, as if this had never been.
+    private var early: Task<String?, Error>?
+    private var spoke = false
+
+    /// 16 kHz sound as it is, for a measurement.
+    func hearNow(_ samples: [Int16]) async { await hearHeld(samples) }
+
+    private func forgetEarly() {
+        early?.cancel()
+        early = nil
+    }
+
+    private func hearHeld(_ samples: [Int16], isLast: Bool = false) async {
+        sound += samples
+        unjudged += samples
+        // The end of a sentence is judged whole, however short it is.
+        if isLast, !unjudged.isEmpty {
+            unjudged += [Int16](repeating: 0, count: (Self.window - unjudged.count % Self.window) % Self.window)
+        }
+        let whole = unjudged.count / Self.window * Self.window
+        guard whole > 0 else { return }
+        let piece = Array(unjudged.prefix(whole))
+        unjudged.removeFirst(whole)
+        guard let odds = try? await engine.speech(in: piece, stream: stream) else { return forgetEarly() }
+        for odd in odds {
+            // Anything that may be a voice counts, so no soft last word is lost.
+            if Double(odd) >= max(0.05, request.threshold - 0.3) {
+                (spoke, quiet) = (true, 0)
+                forgetEarly()
+            } else {
+                quiet += Self.window
+            }
+        }
+        guard spoke, !isLast, early == nil, Double(quiet) / Self.rate >= Self.pause else { return }
+        early = Task { [engine, request, sound] in try await engine.transcribe(sound, request) }
+    }
+
     private func hear(_ samples: [Int16]) async throws {
         guard isHandsFree else {
-            sound += samples
+            await hearHeld(samples)
             return
         }
         unjudged += samples
@@ -230,13 +274,13 @@ actor LocalListener {
         deliver(id)
     }
 
-    private func commit() {
+    private func commit() async {
         if isHandsFree {
             guard let id = open else { return inbox.push("error", ["error": ["code": "input_audio_buffer_commit_empty"]]) }
             open = nil
             return deliver(id)
         }
-        sound += resampler.finish()
+        await hearHeld(resampler.finish(), isLast: true)
         guard !sound.isEmpty else { return inbox.push("error", ["error": ["code": "input_audio_buffer_commit_empty"]]) }
         count += 1
         deliver("local-\(stream)-\(count)")
@@ -244,20 +288,30 @@ actor LocalListener {
 
     private func clear() {
         (sound, unjudged, open, quiet, recent) = ([], [], nil, 0, [])
+        spoke = false
+        forgetEarly()
         resampler = Resampler()
     }
 
     private func deliver(_ id: String) {
-        let samples = sound
+        let samples = sound, early = early
+        (self.early, spoke) = (nil, false)
+        if !isHandsFree { unjudged = [] }
         (sound, quiet, recent) = ([], 0, [])
         inbox.push("input_audio_buffer.committed", ["item_id": id])
         let before = last
         // In order, and one after another. Cancelling the last one cancels those it waits for.
         last = Task { [engine, inbox, request, weak self] in
-            await withTaskCancellationHandler { await before?.value } onCancel: { before?.cancel() }
+            await withTaskCancellationHandler { await before?.value } onCancel: {
+                before?.cancel()
+                early?.cancel()
+            }
             guard !Task.isCancelled else { return }
             do {
-                let text = try await engine.transcribe(samples, request)
+                let text: String?
+                if let early { text = try await withTaskCancellationHandler { try await early.value } onCancel: { early.cancel() } } else {
+                    text = try await engine.transcribe(samples, request)
+                }
                 inbox.push(TranscriptionProtocol.eventPrefix + "completed", ["item_id": id, "transcript": text ?? ""])
             } catch is CancellationError {} catch {
                 inbox.push(TranscriptionProtocol.eventPrefix + "failed", ["item_id": id])

@@ -95,6 +95,18 @@ import CueCore
         XCTAssertTrue(text.contains("socket_opened"))
     }
 
+    /// The look after a done goes on from the same reply, so no earlier picture is sent again for it.
+    func testTheLookAfterADoneSendsOnlyWhatIsNew() async throws {
+        let brain = try start { request, _ in request.answer(request.number == 1 ? ["click 100 60", "done"] : ["done"]) }
+        await run(brain, "Save the report")
+        XCTAssertEqual(server.requests.count, 2)
+        let second = server.requests[1]
+        XCTAssertEqual(second.body["previous_response_id"] as? String, "resp-1")
+        XCTAssertTrue(second.text.contains("#1 click: sent"), second.text)
+        XCTAssertTrue(second.text.contains("You wrote done before the result could be seen."), second.text)
+        XCTAssertEqual(second.pictures, 1)
+    }
+
     func testAStoppedTaskSaysWhatItUsedAndTheNextOneStartsFromZero() async throws {
         let brain = try start { request, _ in
             // The second reply never comes.
@@ -758,7 +770,7 @@ final class FakeServer: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var list: [Request] = [], count = 0, live: [ObjectIdentifier: Channel] = [:], gone: Set<ObjectIdentifier> = [], onMain = false
+    private var list: [Request] = [], count = 0, live: [ObjectIdentifier: Channel] = [:], gone: [ObjectIdentifier: Channel] = [:], onMain = false
     var reply: Reply = { _, _ in }
     var refuses = false, hangs = false, uploadMs: UInt64 = 0
     var requests: [Request] { lock.withLock { list } }
@@ -769,12 +781,13 @@ final class FakeServer: @unchecked Sendable {
     func connect() throws -> any ResponsesChannel { Channel(server: self) }
     func drop() { lock.withLock { Array(live.values) }.forEach { $0.close() } }
 
-    fileprivate func isClosed(_ channel: Channel) -> Bool { lock.withLock { gone.contains(ObjectIdentifier(channel)) } }
+    fileprivate func isClosed(_ channel: Channel) -> Bool { lock.withLock { gone[ObjectIdentifier(channel)] != nil } }
     fileprivate func didOpen(_ channel: Channel) { lock.withLock { count += 1; live[ObjectIdentifier(channel)] = channel } }
     fileprivate func didClose(_ channel: Channel) {
         lock.withLock {
             live[ObjectIdentifier(channel)] = nil
-            _ = gone.insert(ObjectIdentifier(channel))
+            // Kept, so no later connection gets its address and counts as closed.
+            gone[ObjectIdentifier(channel)] = channel
         }
     }
     fileprivate func receive(_ text: String, on channel: Channel) {
