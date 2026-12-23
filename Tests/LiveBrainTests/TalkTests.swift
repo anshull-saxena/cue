@@ -95,6 +95,31 @@ import XCTest
         XCTAssertEqual(model.requests.last, "The user went on. All of it, still being spoken: Click the first two and wait then", "only the newest")
     }
 
+    func testADrawingStaysForTheNextSentenceAndIsToldToTheModel() async throws {
+        model.answer = { words, number in number == 1 ? ["pen blue M 10 10 L 90 90", "stamp heart 40 40 20", "done"] : words.contains("away") ? ["clear_marks", "done"] : ["stamp cross 60 60 20", "done"] }
+        brain.hear(soFar: "Draw a board", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let first = await waitUntil { self.desktop.drawings.count == 2 && !self.brain.isTaskOpen }
+        XCTAssertTrue(first)
+        brain.hear(soFar: "I take five", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let second = await waitUntil { self.desktop.drawings.count == 3 && !self.brain.isTaskOpen }
+        XCTAssertTrue(second, "the board is still there")
+        brain.hear(soFar: "Take it away", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let gone = await waitUntil { self.desktop.drawings.isEmpty }
+        XCTAssertTrue(gone)
+        XCTAssertEqual(sink.actions, [], "nothing is sent to any app")
+    }
+
+    func testATranslationLiesOverItsPiece() async throws {
+        brain.readLines = { _ in [.init(text: "Water boils", box: CGRect(x: 10, y: 20, width: 80, height: 10), words: [])] }
+        model.answer = { _, number in number == 1 ? ["read_text"] : ["over 1 Wasser kocht", "over 7 Nichts", "done"] }
+        brain.hear(soFar: "Translate this to German", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let shown = await waitUntil { !self.desktop.patches.isEmpty && !self.brain.isTaskOpen }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(desktop.patches.map(\.text), ["Wasser kocht"])
+        XCTAssertEqual(desktop.patches.first?.place, CGRect(x: 10, y: 20, width: 80, height: 10))
+        XCTAssertEqual(sink.actions, [])
+    }
+
     func testEscapeEndsItAndTheRestOfTheSentenceIsVoid() async throws {
         model.answer = { _, _ in ["wait 300", "click 20 20"] }
         let ticket = try XCTUnwrap(brain.gate.listen())

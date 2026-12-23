@@ -31,11 +31,12 @@ enum TextFinder {
         return request
     }
 
-    static func lines(in frame: LiveFrame) async -> [Line] {
+    /// `exactly`: worth a wait for the exact reader, which also knows other scripts than Latin.
+    static func lines(in frame: LiveFrame, exactly: Bool = false) async -> [Line] {
         guard let image = frame.picture() else { return [] }
         let size = frame.geometry.pixels
         return await Task.detached(priority: .userInitiated) { () -> [Line] in
-            let request = request(lock.withLock { state == 2 } ? .accurate : .fast)
+            let request = request(exactly || lock.withLock { state == 2 } ? .accurate : .fast)
             guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return [] }
             func place(_ box: CGRect) -> CGRect {
                 CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
@@ -84,12 +85,12 @@ enum TextFinder {
 
     static func blocks(_ lines: [Line]) -> [Block] {
         var blocks: [Block] = []
-        for line in lines.sorted(by: { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }) where line.text.contains(where: \.isLetter) && line.box.height > 0 {
+        for line in lines.sorted(by: { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }) where line.text.filter(\.isLetter).count > 1 && line.box.height > 0 {
             let high = line.box.height
             // The same letters, right below, and beginning at the same edge.
             if let index = blocks.lastIndex(where: { block in
                 let gap = line.box.minY - block.last.maxY
-                return gap > -high * 0.4 && gap < high * 0.75 && abs(block.last.height - high) < high * 0.3 && abs(block.box.minX - line.box.minX) < high * 1.2
+                return gap > -high * 0.4 && gap < high * 0.75 && abs(block.last.height - high) < high * 0.3 && min(abs(block.last.minX - line.box.minX), abs(block.box.minX - line.box.minX)) < high * 1.2
             }) {
                 blocks[index].text += " " + line.text
                 blocks[index].box = blocks[index].box.union(line.box)

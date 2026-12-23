@@ -27,6 +27,8 @@
 - **Needs no plug-ins.** It uses the screen, the mouse and the keyboard like you do. It works on the main display, and [some apps are off limits](docs/privacy-and-safety.md).
 - **Reads and answers.** Ask it to summarize a page. It scrolls, takes notes and shows the answer on screen.
 - **Draws on your screen.** Ask what matters on a page or where a button is: it highlights the very words, circles them or draws an arrow. Nothing in the app changes, and the marks go when you scroll or click.
+- **Has a pen.** "Draw hearts all over my screen", "let's play tic-tac-toe", "sketch how this works": it draws right on the screen, and the drawing stays while you keep talking.
+- **Translates in place.** "Translate this page to Hindi" puts the new words over the old ones, in the page's own look. The page itself does not change.
 - **Carries things.** “Take a screenshot and send it to Sam”: pictures, selected text and files wait on a shelf in memory and are pasted where you want them, without a file in between. Your own clipboard comes back afterwards.
 - **Takes notes.** “Log this” writes what you say to a file on your Mac.
 - **Changes course.** Speak or type a correction while it works. **Esc** stops it at once.

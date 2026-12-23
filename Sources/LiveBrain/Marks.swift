@@ -121,10 +121,14 @@ public struct Mark: Equatable, Sendable {
             // Readable on anything: an edge of the opposite lightness.
             let words = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(cgColor: color) ?? .orange])
             let fit = words.boundingRect(with: CGSize(width: max(80, main.frame.width - at.x - 12), height: main.frame.height), options: [.usesLineFragmentOrigin, .usesFontLeading]).size
-            let layer = CATextLayer()
+            let layer = CALayer(), rim = CATextLayer(), letters = CATextLayer(), edge = sketch.color.light > 0.6 ? NSColor(white: 0.07, alpha: 1) : .white
             layer.frame = CGRect(x: at.x, y: at.y - size * 0.15, width: ceil(fit.width) + 4, height: ceil(fit.height) + 4)
-            (layer.string, layer.isWrapped, layer.contentsScale) = (words, true, scale)
-            (layer.shadowColor, layer.shadowOpacity, layer.shadowRadius, layer.shadowOffset) = (sketch.color.light > 0.6 ? NSColor.black.cgColor : NSColor.white.cgColor, 0.9, 2, .zero)
+            let thick = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: edge, .strokeColor: edge, .strokeWidth: 30])
+            for (part, string) in [(rim, thick), (letters, words)] {
+                (part.string, part.isWrapped, part.contentsScale, part.frame, part.masksToBounds) = (string, true, scale, layer.bounds, false)
+                layer.addSublayer(part)
+            }
+            (rim.shadowColor, rim.shadowOpacity, rim.shadowRadius, rim.shadowOffset) = (NSColor.black.cgColor, 0.25, 3, CGSize(width: 0, height: 1))
             wipe(layer, after: wait, takes: min(0.6, 0.12 + Double(text.count) * 0.02) * hurry)
             free.addSublayer(layer)
             wait += 0.12 * hurry
@@ -141,7 +145,9 @@ public struct Mark: Equatable, Sendable {
         let place = patch.place.insetBy(dx: -4, dy: -2), room = CGSize(width: place.width - 6, height: place.height)
         let (font, height) = Patch.fit(patch.text, in: room, line: patch.line)
         let paper = CALayer(), words = CATextLayer(), glow = CALayer()
-        paper.frame = CGRect(x: place.minX, y: place.minY, width: place.width, height: height + 2)
+        // Higher than what it covers: half of that goes above it, so that the words stay on their line.
+        let up = min(patch.line * 0.3, (height - place.height) / 2)
+        paper.frame = CGRect(x: place.minX, y: place.minY - max(0, up), width: place.width, height: height + 2)
         (paper.backgroundColor, paper.cornerRadius) = (patch.paper.cgColor, 3)
         let style = NSMutableParagraphStyle()
         style.baseWritingDirection = .natural

@@ -52,6 +52,8 @@ flowchart TD
 ### Marks and the shelf
 
 - `mark` finds words with `TextFinder` (Vision, on this Mac) and `draw` takes a region. `MarkCanvas` shows both in a click-through window that is in no picture. They go when Cue or the user clicks or scrolls, the app changes, the task is stopped, or after two minutes. The first exact reading in a process takes up to half a minute, so it is prepared at the start of a session and a quick reader does the work until then.
+- `pen`, `stamp` and `write` make a `Sketch` on the same window. A sketch outlives the task: the model gets its own lines back with the next request, since no picture shows them. It goes with `clear_marks`, Esc, a click, a scroll or another app.
+- `read_text` reads the screen with the exact reader and numbers the paragraphs; `over` lays a `Patch` with other words over one of them, in the colors found there.
 - `Shelf` holds up to 12 things in memory until the session ends. `put` and `keep_selection` run as cmd+v and cmd+c with every check of a shortcut. The clipboard is given back after 1.5 seconds, unless the user has copied something meanwhile. What a password manager marks as concealed is not kept. `shelf_file` writes a temporary file, only for windows that take nothing else, and it is deleted with the shelf.
 
 ### Speech while the work goes on

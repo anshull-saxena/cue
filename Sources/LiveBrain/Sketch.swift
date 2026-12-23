@@ -254,11 +254,12 @@ public struct Patch: Equatable, Sendable {
 
     /// The biggest letters with which it fits, and the room it takes. It may grow a little downwards, but not below small print.
     static func fit(_ text: String, in size: CGSize, line: CGFloat) -> (font: NSFont, height: CGFloat) {
-        var points = max(8, line * 0.8), font = NSFont.systemFont(ofSize: points)
+        var points = max(8, line * 0.92), font = NSFont.systemFont(ofSize: points)
         while true {
             font = NSFont.systemFont(ofSize: points)
-            let needed = (text as NSString).boundingRect(with: CGSize(width: size.width, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height
-            if needed <= size.height * 1.12 || points <= max(8, line * 0.5) { return (font, max(size.height, ceil(needed))) }
+            let needed = (text as NSString).boundingRect(with: CGSize(width: size.width * 0.96 - 2, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height
+            // Some scripts, such as Devanagari, need higher lines for letters of the same size.
+            if needed <= size.height * 1.08 + line * 0.5 || points <= max(8, line * 0.5) { return (font, max(size.height, ceil(needed))) }
             points *= 0.94
         }
     }

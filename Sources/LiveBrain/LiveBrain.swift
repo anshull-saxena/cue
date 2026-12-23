@@ -161,6 +161,7 @@ public struct Sent: Sendable {
     /// Where the words of the newest screen stand. Marking several of them reads it once.
     private var readScreen: (id: Int, lines: [TextFinder.Line])?
     var findLines: (LiveFrame) async -> [TextFinder.Line] = { await TextFinder.lines(in: $0) }
+    var readLines: (LiveFrame) async -> [TextFinder.Line] = { await TextFinder.lines(in: $0, exactly: true) }
     private var earlierScreens = EarlierScreens()
     /// Turns in a row that did nothing but bring another app to the front.
     private var idleSwitches = 0
@@ -402,7 +403,7 @@ public struct Sent: Sendable {
             return (true, "drawn, it stays")
         case .readText(let region):
             if LiveHardLines.isBlocked(bundleID: desktop.frontApp()?.bundleID) { return (false, "this app is off limits") }
-            let lines = await findLines(now).filter { line in region.map { $0.contains(CGPoint(x: line.box.midX, y: line.box.midY)) } ?? true }
+            let lines = await readLines(now).filter { line in region.map { $0.contains(CGPoint(x: line.box.midX, y: line.box.midY)) } ?? true }
             let blocks = TextFinder.blocks(lines)
             pieces = (now, TextFinder.colors(of: blocks, in: now))
             guard !blocks.isEmpty else { return (false, "no words were found there") }
