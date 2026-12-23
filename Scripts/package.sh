@@ -226,7 +226,8 @@ else
   if command -v security >/dev/null 2>&1; then
     while IFS=$'\t' read -r _tier cand_hash cand_name; do
       [[ -n "$cand_hash" ]] || continue
-      if cert_is_unrevoked "$cand_hash"; then
+      # A certificate of your own has nobody who could revoke it.
+      if [[ "$_tier" == 1 ]] || cert_is_unrevoked "$cand_hash"; then
         SIGN_IDENTITY="$cand_hash"
         SIGN_LABEL="$cand_name"
         break
@@ -256,7 +257,7 @@ codesign --verify --deep --strict "$APP_BUNDLE"
 file "${MACOS_DIR}/${BUNDLE_EXEC}"
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
   echo "Note: ad-hoc signing changes the app's code hash on every rebuild, so macOS will ask for permissions again."
-  echo "      Use an Apple Development certificate, create a 'Cue Local Development' Code Signing certificate in Keychain Access, or set CODESIGN_IDENTITY."
+  echo "      Run Scripts/keep-permissions.sh once to end that, or set CODESIGN_IDENTITY."
 fi
 
 echo ""

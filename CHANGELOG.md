@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Hold a key to talk or press it twice for hands-free, type a task, correct it while it runs, and stop it with **Esc**.
 - **Task History** with times, tokens and estimated costs, and an off-by-default recording of sessions for review.
 - `Scripts/install.sh` and `Scripts/update.sh`.
+- `Scripts/keep-permissions.sh`, run once, so that macOS keeps the permissions over updates.
 
 ### Changed
 

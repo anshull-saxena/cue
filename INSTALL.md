@@ -31,6 +31,12 @@ It stops if the checkout has local changes. The version before stays beside the 
 
 Without a certificate the app is signed ad hoc. macOS then sees each build as another app: after an update it asks for the permissions again, and once for the Keychain. A certificate of your own avoids that:
 
+```sh
+Scripts/keep-permissions.sh
+```
+
+Run it once. It makes a certificate in your login keychain, trusted for signing code only, installs Cue with it, and removes the permissions of earlier builds. macOS asks for your password or Touch ID to trust it, and for the permissions one last time. Or do it by hand:
+
 1. Open Keychain Access, choose **Certificate Assistant > Create a Certificate**.
 2. Name it `Cue Local Development`, with type **Code Signing**.
 3. Run `Scripts/install.sh` again. The script finds it by name.
