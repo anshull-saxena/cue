@@ -165,11 +165,17 @@ Turning Screen Recording or Accessibility off ends Execute. Turning it on again 
 
 ## Task History and diagnostics
 
-Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks. Each row shows the date, duration, time to first real input, and how the task ended. Open a row to inspect its step timeline. Tasks from older versions may still show previews and approvals.
+Choose **Task History…** from the menu-bar cursor icon to inspect recent tasks. Each row shows the date, duration, time to first real input, how the task ended, and the tokens the provider counted. Open a row to inspect its step timeline. Tasks from older versions may still show previews and approvals.
+
+For the OpenAI and Claude models offered in **Connect a Model**, the row also estimates what the task cost, from list prices of December 2026 for the service tier the provider says it used. Models typed under **Other…**, local models and tasks from older versions show tokens only. The provider's own billing page has the real amount:
+
+- Voice transcription, warm-ups and **Check Model** are separate requests and are not in the numbers.
+- A request that was cut off, for example by new words or Stop, comes back without a count. The row says how many there were. The provider may still bill them.
+- Discounts, regional surcharges and taxes are not included.
 
 To report a slow or failed task, choose **Export This Task…** and attach the exported file yourself. The export contains that single task only.
 
-Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, fixed reason codes, and the packaged build revision only — never API keys, screenshots, audio, transcripts, or task text.
+Local trace logs live in `~/Library/Logs/SkySteer/` and are never uploaded. They record timings, action names, counts, fixed reason codes, which offered model ran the task, and the packaged build revision only — never API keys, screenshots, audio, transcripts, or task text. A model name you typed yourself is logged as `other`, and a local model is not named.
 
 ### Session recordings for review
 
