@@ -6,18 +6,25 @@
 
 <p align="center">
   <b>Say it. It’s done.</b><br>
-  Cue is a native macOS menu-bar app that hears what you want, looks at the screen, and clicks, types, drags and scrolls for you in any app.
+  Cue is a native macOS menu-bar app that hears what you want, looks at the screen, and clicks, types, drags and scrolls for you, while you are still talking.
 </p>
 
 <p align="center">
-  <a href="INSTALL.md">Install</a> · <a href="README-CHATGPT.md">Use your ChatGPT plan</a> · <a href="docs/setup.md">Setup guide</a> · <a href="docs/privacy-and-safety.md">Privacy and safety</a>
+  <a href="INSTALL.md">Install</a> · <a href="README-CHATGPT.md">Use your ChatGPT plan</a> · <a href="docs/setup.md">Setup guide</a> · <a href="docs/privacy-and-safety.md">Privacy and safety</a> · <a href="#help-build-it">Help build it</a>
 </p>
+
+<p align="center">
+  <img src="docs/marks.png" width="760" alt="A page of text on which Cue has boxed the title, highlighted and underlined words, circled the key point and drawn an arrow to a button labelled Continue"><br>
+  <sub>Ask what matters on a page or where a button is, and Cue draws it. Made by Cue's drawing code on a test page.</sub>
+</p>
+
+> Cue is young and open source (MIT). There is no download yet: you build it with Xcode, using one script.
 
 ## What it does
 
 - **Talk or type.** Hold **Right Command** to speak, or press it twice for hands-free. Mix languages as you like, for example English and Hindi in one sentence.
 - **Works while you talk.** With Local Whisper each thing is done as you say it, and likely next steps are ready before you ask.
-- **Works in any app.** It uses the screen, the mouse and the keyboard, so your apps need no plug-ins.
+- **Needs no plug-ins.** It uses the screen, the mouse and the keyboard like you do. It works on the main display, and [some apps are off limits](docs/privacy-and-safety.md).
 - **Reads and answers.** Ask it to summarize a page. It scrolls, takes notes and shows the answer on screen.
 - **Draws on your screen.** Ask what matters on a page or where a button is: it highlights the very words, circles them or draws an arrow. Nothing in the app changes, and the marks go when you scroll or click.
 - **Carries things.** “Take a screenshot and send it to Sam”: pictures, selected text and files wait on a shelf in memory and are pasted where you want them, without a file in between. Your own clipboard comes back afterwards.
@@ -51,16 +58,20 @@ Then follow the page that opens: allow access, connect a model, and press **Star
 
 - **It starts before the reply is complete.** Each command runs as soon as the model has finished writing its line.
 - **Up to six actions per picture.** One look at the screen can carry a whole sequence.
-- **One connection per task.** Turns share a WebSocket and send only what changed.
+- **One connection per task.** With an OpenAI key, turns share a WebSocket and send only what changed.
 - **Speech stays loaded.** Whisper is ready from the start of a session, and a short command becomes text in about 0.2 seconds on an M5 Pro.
 
-[How it was measured](PERFORMANCE.md) · [How a task runs](docs/architecture.md)
+Each step still waits for the model, and that is most of the time left. [What was measured, and what did not work](PERFORMANCE.md) · [How a task runs](docs/architecture.md)
 
 ## Safety
 
 **Cue controls your Mac without asking before each step.** It can send, delete or buy something, and it can run terminal commands as you. Stay nearby, and press **Esc** to take over.
 
 It refuses password managers, script editors and password fields it can recognize, and checks the target again right before each click. Screenshots and instructions go straight to the provider you chose, and only while a task runs. Cue has no server and no telemetry. [What is sent, and the limits](docs/privacy-and-safety.md) · [Security policy](SECURITY.md)
+
+## Help build it
+
+Try it, break it, and tell us what you said and what it did. New here? Take a [good first issue](https://github.com/anshull-saxena/cue/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22): each one names the file and says when it is done. For a bug, add your macOS version, Mac model and provider, but no keys and no private screenshots. [Contributing](CONTRIBUTING.md)
 
 ## Develop
 
@@ -71,3 +82,7 @@ CODESIGN_IDENTITY=- Scripts/package.sh --skip-cli
 ```
 
 Swift and Apple frameworks only; Whisper runs in a helper process of its own. [Architecture](docs/architecture.md) · [ChatGPT and Whisper](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+
+## Credits
+
+Cue started from [open-voice-cursor](https://github.com/voice-cursor/open-voice-cursor) by WithAlign AI (MIT). Since then it has gained Sign in with ChatGPT, speech recognition on the Mac, work that starts while you talk, drawing, the shelf and a new interface. AI coding tools were used to build it. Speech runs on [whisper.cpp](https://github.com/ggml-org/whisper.cpp).

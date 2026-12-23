@@ -29,7 +29,7 @@ Unit tests in `swift test` must stay offline: use fake screens, fake models, and
 
 ## Architecture Focus
 
-Cue focuses on a single native macOS menu-bar app built around `LiveBrain`, OpenAI Responses tasks, and OpenAI Realtime voice transcription. There is no CLI or offline demo product to expand, while `Scripts/package.sh` keeps `--skip-cli` compatibility.
+Cue focuses on a single native macOS menu-bar app built around `LiveBrain`, tasks with ChatGPT, OpenAI, Claude or a local model, and speech through Local Whisper or OpenAI Realtime. There is no CLI or offline demo product to expand, while `Scripts/package.sh` keeps `--skip-cli` compatibility.
 
 `Package.swift` uses Apple frameworks and the Swift standard library only. Open an issue before proposing any external Swift dependency.
 
