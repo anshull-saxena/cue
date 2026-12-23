@@ -30,6 +30,7 @@
 
 ## What's new
 
+- **Dec 23 · See what each task cost.** [Build from source](#build-from-source) · [Setup guide](docs/setup.md#task-history-and-diagnostics)
 - **Dec 23 · Claude Sonnet 5.6 and Haiku 5.5 support.** [Build from source](#build-from-source) · [Setup guide](docs/setup.md#use-claude)
 - **Dec 18 · Experimental local model support.** [Build from source](#build-from-source) · [Setup guide](docs/setup.md#use-a-local-model)
 - **Dec 17 · v0.1.0.** [Download for Mac](https://github.com/voice-cursor/open-voice-cursor/releases/latest)
