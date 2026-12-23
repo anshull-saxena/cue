@@ -189,12 +189,13 @@ import XCTest
     }
 
     func testThinkingInTheReplyTextNeverBecomesACommand() {
-        var filter = ThinkFilter()
-        XCTAssertEqual(filter.keep(["<think>", "click 500 300", "</think>", "click 10 20"]), ["click 10 20"])
-        // Split across deliveries, and a block opened and closed on one line.
-        XCTAssertEqual(filter.keep(["<think>the user wants", "click 1 1"]), [])
-        XCTAssertEqual(filter.keep(["key return", "so </think>", "done"]), ["done"])
-        XCTAssertEqual(filter.keep(["<think>click 5 5</think>", "wait 100"]), ["wait 100"])
+        func read(_ lines: String...) -> [String] { LocalReply.lines(lines) }
+        XCTAssertEqual(read("<think>", "click 500 300", "</think>", "click 10 20"), ["click 10 20"])
+        XCTAssertEqual(read("<think>the user wants", "click 1 1", "key return", "so </think>", "done"), ["done"])
+        XCTAssertEqual(read("<think>click 5 5</think>", "wait 100"), ["wait 100"])
+        // The opening tag was part of the prompt, the answer follows on the same line, or the thought never ends.
+        XCTAssertEqual(read("I could", "click 1 2", "but no.", "</think>click 5 6"), ["click 5 6"])
+        XCTAssertEqual(read("<think>", "click 1 2"), [])
     }
 
     func testBracketsAroundAClickPointAreDroppedAndNothingElseChanges() async throws {
@@ -216,7 +217,9 @@ import XCTest
         }
         var lines: [String] = []
         try await LiveAPI.readChat(req, log: nil, session: stubSession(), onFirst: {}, onLine: { lines.append($0) })
-        XCTAssertEqual(lines, ["click 389 640"])
+        // The reader hands the reply over as it came, for the recording.
+        XCTAssertEqual(lines, ["click <389, 640>"])
+        XCTAssertEqual(LocalReply.lines(lines), ["click 389 640"])
     }
 
     func testOneReadableToolCallBecomesItsCommandLine() {
@@ -232,6 +235,7 @@ import XCTest
         XCTAssertEqual(read("<function=click>\n<parameter=command>\nclick 559 94 double\n</parameter>\n</function>"), ["click 559 94 double"])
         XCTAssertEqual(read("<function=click>\n<parameter=x>5</parameter>\n<parameter=y>9</parameter>\n<parameter=kind>right</parameter>\n</function>"),
                        ["click 5 9 right"])
+        XCTAssertEqual(read("<function=click>\n<parameter=y>9</parameter>\n<parameter=x>5</parameter>\n</function>"), ["click 5 9"])
         XCTAssertEqual(read("<function=type>\n<parameter=text>\nclick 1 2\nnow (3, 4)\n</parameter>\n</function>"), ["type click 1 2\\nnow (3, 4)"])
         XCTAssertEqual(read("<function=key>\n<parameter=keys>\ncmd+l\n</parameter>\n</function>"), ["key cmd+l"])
         XCTAssertEqual(read("<function=done>\n</function>"), ["done"])
@@ -244,10 +248,15 @@ import XCTest
                      "<function=drag>\n<parameter=text>\nclick 1 2\n</parameter>\n</function>",
                      "<function=type>\n<parameter=a>x</parameter>\n<parameter=b>y</parameter>\n</function>",
                      "<function=done>\n</function>\n</tool_call>\n<tool_call>\n<function=click 1 2>\n</function>",
-                     "click 1 2"] {
+                     "click 1 2",
+                     // Two numbers that need not be a point, a kind there is no command for, and two kinds.
+                     "<function=click>\n<parameter=count>2</parameter>\n<parameter=x>5</parameter>\n</function>",
+                     "<function=click>\n<parameter=point>[5, 9]</parameter>\n<parameter=kind>middle</parameter>\n</function>"] {
             XCTAssertEqual(read(call), ["<tool_call>"], call)
         }
         XCTAssertThrowsError(try Step(line: "<tool_call>"))
+        // A command beside the call: which of the two is meant is not clear.
+        XCTAssertEqual(LocalReply.lines(["done", "<tool_call>", "<function=click 1 2>", "</function>", "</tool_call>"]), ["<tool_call>"])
         // Without a call, lines stay lines.
         XCTAssertEqual(LocalReply.lines(["Looking.", "click(5, 6)"]), ["Looking.", "click 5 6"])
     }
@@ -589,6 +598,11 @@ import XCTest
         unit = try await check()
         XCTAssertEqual(unit, .pixels)
         _ = answerCheck(thousandths: [th, th, "I see it."], pixels: [miss])
+        unit = try await check()
+        XCTAssertEqual(unit, .thousandths)
+
+        // As good in both.
+        _ = answerCheck(thousandths: [th, th, miss], pixels: [px, px, miss])
         unit = try await check()
         XCTAssertEqual(unit, .thousandths)
 

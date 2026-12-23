@@ -311,7 +311,7 @@ enum LiveAPI {
 
     private static let cutOff = "The reply was cut off."
 
-    /// Reads one Chat Completions SSE reply and hands over its lines, as `LocalReply` reads them, once it is complete.
+    /// Reads one Chat Completions SSE reply and hands over its lines, as they came, once it is complete.
     /// A request refused as invalid (400 or 422) is sent once more without `reasoning_effort`; nothing was answered then.
     /// Truncation (`finish_reason == "length"`), HTTP errors, refused connections, and early EOF throw `ProviderError`.
     private static func readChatOnce(_ request: URLRequest, localAddress: String?, log: LiveRunLog?,
@@ -352,10 +352,10 @@ enum LiveAPI {
         var finishReason: String?
         var usage: ChatTokenUsage?
 
-        /// A command can be spread over several lines of tags, so a reply is read once it is whole.
+        /// Lines of a reply that is cut off must not be mixed with those of the next one, so they wait for the end.
         func finish() throws {
             if finishReason == "length" { throw ProviderError.invalidResponse(cutOff) }
-            LocalReply.lines(lines + assembler.flush()).forEach(onLine)
+            (lines + assembler.flush()).forEach(onLine)
             log?.write("response_done", Self.chatTokenFields(usage))
         }
 
@@ -473,26 +473,36 @@ struct LiveReply {
     }
 }
 
-/// Reads the reply of a local model. Many are trained to call tools and slip back into that form, or put brackets around a
-/// point, although the prompt asks for a plain line. What such a reply says beyond doubt becomes that plain line; it then
-/// passes the same parser and checks as any other. Nothing is guessed: a missing or extra number is refused.
+/// Reads the whole reply of a local model. Many are trained to call tools and slip back into that form, or put brackets around
+/// a point, although the prompt asks for a plain line. What such a reply says beyond doubt becomes that plain line; it then
+/// passes the same parser and checks as any other. Nothing is guessed: a missing, extra or unclear value is refused.
 enum LocalReply {
     static func lines(_ raw: [String]) -> [String] {
-        var thinking = ThinkFilter()
-        let lines = thinking.keep(raw)
-        let text = lines.joined(separator: "\n")
-        guard text.contains("<tool_call>") else { return lines.map(plainClick) }
+        let text = withoutThinking(raw.joined(separator: "\n"))
+        guard text.contains("<tool_call>") else {
+            return text.split(separator: "\n").map { plainClick(String($0)) }
+        }
         // An unreadable call is refused as a whole, so that no line of its values can run as a command.
         return [toolCall(text) ?? "<tool_call>"]
     }
 
-    /// The command line of a reply with exactly one call, such as
+    /// Some servers put a model's thinking into the reply text, and a line in there that reads like a command must never run.
+    /// The opening tag can be missing, because it was part of the prompt: everything before the last closing tag is thinking.
+    static func withoutThinking(_ text: String) -> String {
+        let answer = text.range(of: "</think>", options: .backwards).map { text[$0.upperBound...] } ?? text[...]
+        return String(answer.range(of: "<think>").map { answer[..<$0.lowerBound] } ?? answer)
+    }
+
+    /// The command line of a reply with exactly one call and no command beside it, such as
     /// `<tool_call><function=click><parameter=point>[500, 986]</parameter></function></tool_call>`.
     static func toolCall(_ text: String) -> String? {
-        let calls = text.components(separatedBy: "<tool_call>").dropFirst()
-        guard calls.count == 1, let call = calls.first?.components(separatedBy: "</tool_call>").first,
-              let head = call.prefixMatch(of: #/\s*<function[=\s]\s*([a-z_]+)/#), call.matches(of: #/<function/#).count == 1 else { return nil }
-        let name = String(head.1), rest = call[head.range.upperBound...]
+        let parts = text.components(separatedBy: "<tool_call>")
+        guard parts.count == 2 else { return nil }
+        let call = parts[1].components(separatedBy: "</tool_call>")
+        let around = [parts[0]] + call.dropFirst()
+        guard !around.contains(where: { $0.split(separator: "\n").contains { (try? Step(line: plainClick(String($0)))) != nil } }),
+              let head = call[0].prefixMatch(of: #/\s*<function[=\s]\s*([a-z_]+)/#), call[0].matches(of: #/<function/#).count == 1 else { return nil }
+        let name = String(head.1), rest = call[0][head.range.upperBound...]
         guard LiveProfile.localCommands.contains(name) else { return nil }
         let values = rest.matches(of: #/(?s)<parameter=([^>]*)>\n?(.*?)\n?</parameter>/#).map { (name: String($0.1), value: String($0.2)) }
         // The whole line as one value: <function=click><parameter=command>click 559 94</parameter>
@@ -501,11 +511,7 @@ enum LocalReply {
         }
         switch name {
         case "click":
-            // The two numbers turn up as values, as names or right after the command.
-            let numbers = rest.matches(of: #/[\w.\-]+/#).map { String($0.0) }.filter { $0.contains(where: \.isNumber) }
-            guard numbers.count == 2, numbers.allSatisfy({ $0.allSatisfy { ("0"..."9").contains($0) } }) else { return nil }
-            let kind = values.map { $0.value.trimmingCharacters(in: .whitespaces) }.first { ["left", "right", "double"].contains($0) }
-            return (["click"] + numbers + (kind.map { [$0] } ?? [])).joined(separator: " ")
+            return click(rest, values)
         case "done", "cancel_current_task":
             return name
         case "finish":
@@ -516,26 +522,40 @@ enum LocalReply {
         }
     }
 
-    /// "click <389, 640>", "click(389, 640)" or "click 389 640 [left]" without the brackets, and
-    /// without a label such as "action:" in front. Only a click with exactly two whole
-    /// numbers, and at most a click kind, is rewritten. Every other line stays as it is, so typed text keeps its brackets.
+    private static func click(_ rest: Substring, _ values: [(name: String, value: String)]) -> String? {
+        func numbers(_ text: some StringProtocol) -> [String] {
+            String(text).matches(of: #/[\w.\-]+/#).map { String($0.0) }.filter { $0.contains(where: \.isNumber) }
+        }
+        let all = numbers(rest)
+        guard all.count == 2, all.allSatisfy({ $0.allSatisfy { ("0"..."9").contains($0) } }) else { return nil }
+        let point: [String]
+        if let x = values.first(where: { $0.name == "x" }), let y = values.first(where: { $0.name == "y" }) {
+            // In whichever order they were written.
+            point = numbers(x.value) + numbers(y.value)
+            guard numbers(x.value).count == 1, point.count == 2 else { return nil }
+        } else {
+            // Both in one place: one value, right after the command, or one as the name of the other. Two numbers from
+            // different values need not be a point.
+            guard values.filter({ !numbers($0.name + " " + $0.value).isEmpty }).count <= 1 else { return nil }
+            point = all
+        }
+        var line = ["click"] + point
+        for (name, value) in values where numbers(name + " " + value).isEmpty {
+            let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ["left", "right", "double"].contains(value) {
+                line.append(value)
+            } else if ["kind", "button", "type", "click_type"].contains(name) { return nil }
+        }
+        // Two kinds are one value too many for the parser.
+        return line.joined(separator: " ")
+    }
+
+    /// "click <389, 640>", "click(389, 640)" or "click 389 640 [left]" without the brackets, and without a label such as
+    /// "action:" in front. Only a click with exactly two whole numbers, and at most a click kind, is rewritten. Every other
+    /// line stays as it is, so typed text keeps its brackets.
     static func plainClick(_ line: String) -> String {
         let pattern = #/(?:[:>*\-\s]|[Aa]ction:|[Cc]ommand:)*click\s*[<(\[]?\s*(\d+)\s*(?:[>)\]]\s*,?|,|\s)\s*[<(\[]?\s*(\d+)\s*[>)\]]?(?:\s+[<(\[]?(left|right|double)[>)\]]?)?\s*/#
         guard let match = line.wholeMatch(of: pattern) else { return line }
         return (["click", match.1, match.2] + (match.3.map { [$0] } ?? [])).joined(separator: " ")
-    }
-}
-
-/// Drops a model's thinking from a chat reply. Some servers put `<think>…</think>` into the reply text itself, and a
-/// line in there that reads like a command must never run. A line that opens or closes the block is dropped whole.
-struct ThinkFilter {
-    private var inside = false
-
-    mutating func keep(_ lines: [String]) -> [String] {
-        lines.filter { line in
-            let opens = line.contains("<think>"), closes = line.contains("</think>")
-            defer { inside = closes ? false : (inside || opens) }
-            return !(inside || opens || closes)
-        }
     }
 }

@@ -449,9 +449,9 @@ public struct Sent: Sendable {
             }
             if hits[unit] == checksPerUnit { return unit }
         }
-        let best = hits.max { $0.value < $1.value }
-        guard let best, best.value * 2 > checksPerUnit else { throw miss ?? .visionCheckFailed("the click missed the marker") }
-        return best.key
+        let thousandths = hits[.thousandths, default: 0], pixels = hits[.pixels, default: 0]
+        guard max(thousandths, pixels) * 2 > checksPerUnit else { throw miss ?? .visionCheckFailed("the click missed the marker") }
+        return pixels > thousandths ? .pixels : .thousandths
     }
 
     private nonisolated static let checksPerUnit = 3
@@ -510,7 +510,7 @@ public struct Sent: Sendable {
         } catch is CancellationError where !Task.isCancelled {
             throw ProviderError.timeout
         }
-        let lines = collector.all
+        let lines = isClaude ? collector.all : LocalReply.lines(collector.all)
         guard !lines.isEmpty else {
             throw ProviderError.visionCheckFailed("the reply was empty")
         }
@@ -865,7 +865,9 @@ public struct Sent: Sendable {
                 }
                 if !Task.isCancelled {
                     if bufferUntilStreamEnds {
-                        for (text, at) in buffered.items { continuation.yield(.line(text, at)) }
+                        // The recording above keeps the reply as it came.
+                        let at = buffered.items.last?.1 ?? nowMs()
+                        for text in LocalReply.lines(buffered.items.map(\.0)) { continuation.yield(.line(text, at)) }
                     }
                     received?.finish()
                 }
