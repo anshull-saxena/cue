@@ -58,7 +58,7 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
 
 @MainActor final class ClaudeTests: XCTestCase {
     private var options: LiveOptions {
-        LiveOptions(config: ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet, apiKey: "claude-key"))
+        LiveOptions(config: ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet.id, apiKey: "claude-key"))
     }
     private let history: [[String: Any]] = [["role": "user", "content": "Instruction: click it"]]
 
@@ -125,6 +125,28 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
             XCTAssertEqual(thread(server.bodies[0]), ["type": "create"])
             XCTAssertNotNil(server.bodies[0]["system"])
         }
+    }
+
+    /// Claude has no effort `none`, and leaving the effort out would mean `medium`.
+    func testNoReasoningTurnsThinkingOffInEveryRequestOfTheThread() async throws {
+        let server = ClaudeServer([ClaudeServer.reply("msg_1", [["wait 1"]]), ClaudeServer.reply("msg_2", [["done"]])])
+        let thread = ClaudeThread(key: "k", transport: server)
+        var next = try await thread.respond(request(effort: "none"), log: nil, onFirst: {}) { _ in }
+        next?.from = history.count
+        _ = try await thread.respond(request(chain: next, effort: "none"), log: nil, onFirst: {}) { _ in }
+        XCTAssertEqual(server.bodies.map { self.thread($0)?["type"] }, ["create", "continue"])
+        for body in server.bodies {
+            XCTAssertEqual(body["thinking"] as? [String: String], ["type": "disabled"])
+            XCTAssertEqual(body["output_config"] as? [String: String], ["effort": "low"])
+        }
+    }
+
+    /// `none` and `low` send the same effort but not the same thinking, which is fixed for a thread.
+    func testTurningThinkingOnStartsAnotherThread() async throws {
+        let server = ClaudeServer([ClaudeServer.reply("msg_2", [["done"]])])
+        _ = try await ClaudeThread(key: "k", transport: server).respond(request(chain: chain(effort: "none")), log: nil, onFirst: {}) { _ in }
+        XCTAssertEqual(thread(server.bodies[0]), ["type": "create"])
+        XCTAssertNil(server.bodies[0]["thinking"])
     }
 
     func testARefusedContinueSendsTheWholeContextOnce() async throws {
@@ -240,7 +262,7 @@ private final class ClaudeServer: HTTPTransport, @unchecked Sendable {
     // MARK: Check Model
 
     func testCheckModelTakesOnlyAClickInPixels() async throws {
-        let config = ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet, apiKey: "k", effort: .high)
+        let config = ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet.id, apiKey: "k", effort: .high)
         let marker = VisionMarker(center: CGPoint(x: 400, y: 300))
         let hit = ClaudeServer([ClaudeServer.reply("m", [["click 402 298"]])])
         let space = try await LiveBrain.checkVision(config: config, marker: marker, transport: hit)

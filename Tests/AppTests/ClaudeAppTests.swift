@@ -85,15 +85,47 @@ import XCTest
         XCTAssertEqual(model.vision, .unchecked)
     }
 
+    func testHaikuIsCheckedOnItsOwnAndRemembered() async {
+        let backend = FakeBackend(grants: .execute)
+        let model = await claude(backend)
+        model.draft.effort = .high
+        model.draft.claudeModel = .haiku
+        XCTAssertEqual(model.draft.effort, .low, "another model starts at low again")
+        XCTAssertEqual(model.draft.efforts, ReasoningEffort.allCases)
+        XCTAssertEqual(model.vision, .unchecked, "the check of one model says nothing about the other")
+
+        await model.verifyModel()
+        model.draft.effort = .noReasoning
+        await model.startExecute()
+        XCTAssertEqual(backend.liveRequests.last?.config,
+                       ProviderConfig(provider: .anthropic, model: "claude-haiku-5-5", apiKey: "claude-key", effort: .noReasoning))
+
+        let next = AppModel(backend: backend).draft
+        XCTAssertEqual([next.claudeModel.id, next.effort.rawValue], ["claude-haiku-5-5", "none"])
+        XCTAssertEqual(next.model, ProviderDraft.defaultModel, "the OpenAI model is kept apart")
+        model.draft.claudeModel = .sonnet
+        XCTAssertEqual(model.draft.effort, .low, "Sonnet does not take none")
+    }
+
+    func testAModelThatIsNotOfferedStartsAsSonnet() {
+        let draft = ProviderDraft(provider: "anthropic", model: nil, claudeModel: "claude-unknown", effort: "none")
+        XCTAssertEqual(draft.claudeModel, .sonnet)
+        XCTAssertEqual(draft.effort, .low)
+        XCTAssertThrowsError(try ProviderConfig(provider: .anthropic, model: "claude-unknown", apiKey: "k").validate())
+    }
+
     func testDrawsConnectViewForClaude() async throws {
         let backend = FakeBackend(grants: .execute)
         backend.savedProvider = "anthropic"
         let model = AppModel(backend: backend)
         await model.refreshPermissions()
-        for dark in [false, true] {
-            let size = try render(ConnectView(model: model, start: {}), dark: dark, name: "setup-claude-\(dark ? "dark" : "light")")
-            XCTAssertEqual(size.width, 460)
-            XCTAssertLessThan(size.height, 700)
+        for claude in ClaudeModel.offered {
+            model.draft.claudeModel = claude
+            for dark in [false, true] {
+                let size = try render(ConnectView(model: model, start: {}), dark: dark, name: "setup-\(claude.id)-\(dark ? "dark" : "light")")
+                XCTAssertEqual(size.width, 460)
+                XCTAssertLessThan(size.height, 700)
+            }
         }
     }
 }

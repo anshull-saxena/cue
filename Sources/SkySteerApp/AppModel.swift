@@ -65,8 +65,8 @@ import SkySteerCore
     /// Creating the model never asks for a permission, reads the Keychain or opens a connection; `loadSavedKey` reads it.
     init(backend: Backend) {
         self.backend = backend
-        draft = ProviderDraft(provider: backend.savedProvider, model: backend.savedModel, effort: backend.savedEffort,
-                              localPort: backend.savedLocalPort, localModel: backend.savedLocalModel)
+        draft = ProviderDraft(provider: backend.savedProvider, model: backend.savedModel, claudeModel: backend.savedClaudeModel,
+                              effort: backend.savedEffort, localPort: backend.savedLocalPort, localModel: backend.savedLocalModel)
         talkKey = backend.talkKey
         talkKeySetting = TalkKeySetting(backend.talkKey)
         isRecording = backend.recordsSessions
@@ -129,6 +129,7 @@ import SkySteerCore
     /// A session keeps the provider, key, model, port, and effort it started with, so changing any ends it.
     private func draftChanged(from old: ProviderDraft) {
         if draft.provider != old.provider { backend.savedProvider = draft.provider.rawValue }
+        if draft.claudeModel != old.claudeModel { backend.savedClaudeModel = draft.claudeModel.id }
         if draft.model != old.model || draft.effort != old.effort {
             (backend.savedModel, backend.savedEffort) = (draft.model, draft.effort.rawValue)
         }
@@ -143,6 +144,7 @@ import SkySteerCore
         // The check does not use the effort, so its result still counts and is not paid for twice. One under way is dropped.
         let effortOnly = draft.provider != .local && draft.provider == old.provider
             && draft.key == old.key && draft.claudeKey == old.claudeKey && draft.model == old.model
+            && draft.claudeModel == old.claudeModel
         if !effortOnly || vision == .checking {
             visionTask?.cancel()
             visionTask = nil

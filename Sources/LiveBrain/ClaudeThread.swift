@@ -12,8 +12,12 @@ enum ClaudeAPI {
 
     /// `system` is left out of a continued thread, which refuses it.
     static func body(options: LiveOptions, input: [[String: Any]], includesSystem: Bool = true) -> [String: Any] {
+        // Claude has no effort `none`: thinking is turned off by a field of its own, next to an effort that allows it.
+        let thinks = options.effort != ReasoningEffort.noReasoning.rawValue
         var body: [String: Any] = ["model": options.model, "max_tokens": maxTokens, "stream": true,
-                                   "output_config": ["effort": options.effort], "messages": messages(input)]
+                                   "output_config": ["effort": thinks ? options.effort : ReasoningEffort.low.rawValue],
+                                   "messages": messages(input)]
+        if !thinks { body["thinking"] = ["type": "disabled"] }
         if includesSystem {
             body["system"] = [["type": "text", "text": options.profile.instructions, "cache_control": cached] as [String: Any]]
         }

@@ -46,13 +46,15 @@ struct ProviderDraft: Equatable {
     /// The OpenAI key. Claude uses it for voice only.
     var key = ""
     var claudeKey = ""
+    /// One of `ClaudeModel.offered`. The models do not take the same efforts, so another one starts at `low` too.
+    var claudeModel = ClaudeModel.sonnet { didSet { if claudeModel != oldValue { effort = .standard } } }
     var effort = ReasoningEffort.standard
     /// Port for `http://127.0.0.1:<port>/v1/chat/completions`.
     var localPort = String(ModelProvider.defaultLocalPort)
     var localModel = ""
 
     /// What the effort picker offers.
-    var efforts: [ReasoningEffort] { provider == .anthropic ? ClaudeModel.efforts : OpenAIModel.efforts(for: model) }
+    var efforts: [ReasoningEffort] { provider == .anthropic ? claudeModel.efforts : OpenAIModel.efforts(for: model) }
 
     /// The key field of the chosen provider.
     var chosenKey: String {
@@ -127,7 +129,7 @@ struct ProviderDraft: Equatable {
             return .success(config)
         case .anthropic:
             guard let apiKey = resolvedKey(environment: environment) else { return .failure(.missingClaudeKey) }
-            let config = ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet, apiKey: apiKey, effort: effort)
+            let config = ProviderConfig(provider: .anthropic, model: claudeModel.id, apiKey: apiKey, effort: effort)
             guard config.supportsEffort else { return .failure(.unsupportedEffort) }
             return .success(config)
         case .local:
@@ -150,11 +152,12 @@ struct ProviderDraft: Equatable {
 
 extension ProviderDraft {
     /// Settings kept from an earlier launch. Nothing kept, or nothing the model takes, starts as a new setup.
-    init(provider: String? = nil, model: String?, effort: String?,
+    init(provider: String? = nil, model: String?, claudeModel: String? = nil, effort: String?,
          localPort: String? = nil, localModel: String? = nil) {
         self.init()
         if let chosen = provider.flatMap(ProviderChoice.init(rawValue:)) { self.provider = chosen }
         if let model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self.model = model }
+        if let kept = claudeModel.flatMap(ClaudeModel.named) { self.claudeModel = kept }
         if let kept = effort.flatMap(ReasoningEffort.init(rawValue:)), efforts.contains(kept) { self.effort = kept }
         if let port = localPort?.trimmingCharacters(in: .whitespacesAndNewlines), !port.isEmpty { self.localPort = port }
         if let localModel { self.localModel = localModel }

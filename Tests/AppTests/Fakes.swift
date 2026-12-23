@@ -45,6 +45,7 @@ extension [Permission: Bool] {
     var recordsSessions = false
     var savedProvider: String?
     var savedModel: String?
+    var savedClaudeModel: String?
     var savedEffort: String?
     var savedLocalPort: String?
     var savedLocalModel: String?
