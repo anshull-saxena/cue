@@ -18,8 +18,8 @@ public struct ChatCompletionsParser: Sendable {
         case done
     }
 
-    /// Token cap for local Chat Completions turns: fits a command line (or up to six) while bounding runaway replies.
-    public static let maxTokens = 512
+    /// Token cap for local Chat Completions turns: room for a short thought and one command line, while bounding runaway replies.
+    public static let maxTokens = 1000
 
     public let maxLineBytes: Int
     private var pending = Data()

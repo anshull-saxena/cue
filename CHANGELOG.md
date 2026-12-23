@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The app is now called Open Voice Cursor and the repository is `voice-cursor/open-voice-cursor`. It was developed as SkySteer; the bundle ID, executable name, Swift modules and the `~/Library/Logs/SkySteer` folder keep the old name, so existing permissions, saved keys and logs carry over.
 
+### Fixed
+
+- **Local model** works with models that think and that were trained to call tools, such as Qwen4-35B-A3B. Requests ask for little thinking (`reasoning_effort: "low"`, left out if the server refuses it) and allow 1000 tokens; a reply that is still cut off is asked for once more without thinking before the task fails. The prompt shows real example lines instead of placeholders. A single unmistakable `<tool_call>`, or a click with brackets around its point, is read as the plain command; anything in doubt is still refused. Replies that ran nothing are no longer repeated to the model.
+- **Check Model** asks a local model in both 0–1000 and pixel coordinates on screen-sized pictures and keeps the unit it clicks better in, instead of trying 0–1000 only. Models saved before this need one more **Check Model**.
+
 ### Added
 
 - **Claude** provider in **Connect a Model**: tasks run on Claude Sonnet 5.6 (`claude-sonnet-5-6`) through the Anthropic Messages API with your own Anthropic key, saved apart from the OpenAI key. It takes the same commands as OpenAI. Each task is a message thread (beta), so a request carries only what is new since the last reply; when the thread cannot go on, the whole context is sent again. **Effort** offers `low` to `max`. Voice still goes to OpenAI and needs an OpenAI key; without one, Claude is typing only.

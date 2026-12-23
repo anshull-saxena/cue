@@ -419,17 +419,52 @@ public struct Sent: Sendable {
     }
 
     /// Runs Check Model with the same request builder, SSE reader, line parser, and `VisionMarker` hit test as a real
-    /// turn. A local model gets the 0–1000 prompt; its click is evaluated as both image pixels and 0–1000 coordinates,
-    /// and the unique matching unit is returned. Claude has to answer in pixels, as in a task.
+    /// turn. Claude has to answer one in pixels, as in a task. A local model is asked in both units, because a model that is good
+    /// in one can be far off in the other: 0–1000 first, and pixels unless every one of those clicks hit. Returns the unit to use.
+    /// The pictures are as large as a screen; on a small one a model may hit in a unit it cannot use on a real screen.
     @discardableResult
-    public nonisolated static func checkVision(config: ProviderConfig, marker: VisionMarker = .randomUnambiguous(),
+    public nonisolated static func checkVision(config: ProviderConfig, marker: VisionMarker? = nil,
                                                session: URLSession? = nil,
                                                transport: any HTTPTransport = URLSessionTransport.shared) async throws -> CoordinateSpace {
+        guard config.provider.isLocal else {
+            try await checkClick(config: config, coordinates: .pixels, marker: marker ?? .randomUnambiguous(), session: session, transport: transport)
+            return .pixels
+        }
+        var hits: [CoordinateSpace: Int] = [:]
+        var miss: ProviderError?
+        for unit in [CoordinateSpace.thousandths, .pixels] {
+            for _ in 0..<checksPerUnit {
+                do {
+                    try await checkClick(config: config, coordinates: unit,
+                                         marker: marker ?? .randomUnambiguous(width: 1280, height: 720),
+                                         session: session, transport: transport)
+                    hits[unit, default: 0] += 1
+                } catch let error as ProviderError {
+                    // A bad answer counts against the unit. A server that cannot be reached or refuses fails the check.
+                    switch error {
+                    case .visionCheckFailed, .invalidResponse: miss = error
+                    default: throw error
+                    }
+                }
+            }
+            if hits[unit] == checksPerUnit { return unit }
+        }
+        let best = hits.max { $0.value < $1.value }
+        guard let best, best.value * 2 > checksPerUnit else { throw miss ?? .visionCheckFailed("the click missed the marker") }
+        return best.key
+    }
+
+    private nonisolated static let checksPerUnit = 3
+
+    /// One click on one test picture, asked for and read in `coordinates`. Throws unless it hits.
+    private nonisolated static func checkClick(config: ProviderConfig, coordinates: CoordinateSpace, marker: VisionMarker,
+                                               session: URLSession?, transport: any HTTPTransport) async throws {
         try config.validate()
         try Task.checkCancellation()
         var options = LiveOptions(config: config)
         let isClaude = config.provider.wireFormat == .messages
-        if isClaude { options.effort = ReasoningEffort.standard.rawValue } else { options.coordinates = .thousandths }
+        options.coordinates = coordinates
+        if isClaude { options.effort = ReasoningEffort.standard.rawValue }
         let profile = options.profile
         let jpeg = try ImageEncoder.jpeg(marker.frame())
         let size = CGSize(width: marker.width, height: marker.height)
@@ -497,19 +532,8 @@ public struct Sent: Sendable {
               case .click(let x, let y, .left) = step.command else {
             throw ProviderError.visionCheckFailed("the reply was not a single click")
         }
-        let rawPoint = CGPoint(x: x, y: y)
-        let asPixels = marker.accepts(rawPoint)
-        let asThousandths = CoordinateSpace.thousandths.pointToPixels(rawPoint, imageSize: size)
-            .map { marker.accepts($0) } ?? false
-        switch (asPixels, asThousandths) {
-        case (true, false):
-            return .pixels
-        case (false, true) where !isClaude:
-            return .thousandths
-        case (false, _):
+        guard let point = coordinates.pointToPixels(CGPoint(x: x, y: y), imageSize: size), marker.accepts(point) else {
             throw ProviderError.visionCheckFailed("the click missed the marker")
-        case (true, true):
-            throw ProviderError.visionCheckFailed("the coordinate unit could not be determined")
         }
     }
 

@@ -86,9 +86,11 @@ python -m mlx_vlm.server --model <model> --host 127.0.0.1 --port 8080
 
 2. Open **Settings…**, expand **Connect a Model**, and select **Local model**.
 3. Enter the server **port** (default `8080`) and the exact **model** name your server expects. No API key is needed or sent.
-4. Choose **Check Model** (this sends a synthetic test image to your local server with a 300-second timeout and automatically finds whether the model answers in image pixels or 0–1000 coordinates), then choose **Start Now**.
+4. Choose **Check Model** (this sends up to six synthetic test images to your local server, each with a 300-second timeout, and finds whether the model clicks better in 0–1000 coordinates or in image pixels), then choose **Start Now**.
 
 With **Local model**, tasks are typing-only, send only the current screenshot, run one command per turn (`click`, `key`, `type`, `wait`, `done`, `finish`, `ask_user`, `cancel_current_task`), skip warm-up requests, and stop after 40 turns.
+
+Replies are capped at 1000 tokens, and servers count a model's thinking toward that. Open Voice Cursor asks for little thinking (`reasoning_effort: "low"`), and leaves the field out if the server refuses it. A reply that is cut off is asked for once more without thinking. If **Check Model** says the reply was cut off, the server or model ignores that request: limit thinking in the server, or load a model that thinks less. **Check Model** only tests clicks on a plain picture, so a model that passes can still miss small targets on a real screen.
 
 For scripted runs, set these defaults before launch (**Check Model** is still needed after each launch):
 
