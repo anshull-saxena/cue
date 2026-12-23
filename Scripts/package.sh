@@ -10,6 +10,9 @@ set -euo pipefail
 #                       valid "SkySteer Local Development", "Apple Development", or
 #                       "Developer ID Application" certificate (so macOS preserves TCC
 #                       permissions across rebuilds), falling back to "-" (ad-hoc).
+#   APP_NAME, BUNDLE_ID Another name and identity, for a copy that lives next to the released app.
+#   SKIP_WHISPER=1      Leave out the helper for local speech, which needs cmake and the network the
+#                       first time it is built.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist"
@@ -30,7 +33,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '4,12s/^# //p' "$0"
+      sed -n '4,15s/^# //p' "$0"
       exit 0
       ;;
     *)
@@ -41,6 +44,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 cd "$ROOT_DIR"
+
+# Newer Command Line Tools come without the macros SwiftUI needs. An installed Xcode has them, and is used for this build only.
+if [[ -z "${DEVELOPER_DIR:-}" && "$(xcode-select -p 2>/dev/null)" == *CommandLineTools* ]] \
+  && ! compgen -G "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/libSwiftUIMacros*" >/dev/null; then
+  if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    echo "      Using Xcode, as the Command Line Tools cannot build SwiftUI"
+  else
+    echo "Note: if this fails with 'SwiftUIMacros not found', install Xcode. The Command Line Tools alone may not be enough." >&2
+  fi
+fi
 
 echo "[1/5] Building SkySteerApp (release)..."
 swift build -c release --product SkySteerApp
@@ -53,7 +67,7 @@ if [[ ! -x "$APP_BIN" ]]; then
   exit 1
 fi
 
-APP_BUNDLE="${OUT_DIR}/Open Voice Cursor.app"
+APP_BUNDLE="${OUT_DIR}/${APP_NAME:-Open Voice Cursor}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -116,6 +130,17 @@ if [[ -d "${ROOT_DIR}/Support/Assets" ]]; then
   cp -R "${ROOT_DIR}/Support/Assets/." "${RESOURCES_DIR}/"
 fi
 
+# Local Whisper runs in a helper of its own. A build without it works, but has no local speech.
+if [[ "${SKIP_WHISPER:-0}" == "1" ]]; then
+  echo "      Leaving out the speech helper (SKIP_WHISPER=1)"
+elif "${ROOT_DIR}/Scripts/build-whisper.sh"; then
+  mkdir -p "${CONTENTS_DIR}/Helpers"
+  cp "${ROOT_DIR}/.build/whisper-helper/whisper-helper" "${CONTENTS_DIR}/Helpers/"
+  cp "${ROOT_DIR}/.build/whisper-helper/ggml-silero-v6.2.0.bin" "${ROOT_DIR}/.build/whisper-helper/whisper.cpp-LICENSE.txt" "${RESOURCES_DIR}/"
+else
+  echo "Warning: the speech helper could not be built, so this app has no local speech." >&2
+fi
+
 # The commit the bundle was built from, so a trace or recording from another Mac says which version ran.
 REVISION="unknown"
 if git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -127,6 +152,10 @@ fi
 echo "      Build revision: ${REVISION}"
 /usr/libexec/PlistBuddy -c "Delete :SkySteerRevision" "${CONTENTS_DIR}/Info.plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Add :SkySteerRevision string ${REVISION}" "${CONTENTS_DIR}/Info.plist"
+if [[ -n "${BUNDLE_ID:-}" ]]; then /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${BUNDLE_ID}" "${CONTENTS_DIR}/Info.plist"; fi
+if [[ -n "${APP_NAME:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleName ${APP_NAME}" -c "Set :CFBundleDisplayName ${APP_NAME}" "${CONTENTS_DIR}/Info.plist"
+fi
 
 echo "[3/5] Validating Info.plist..."
 plutil -lint "${CONTENTS_DIR}/Info.plist"
