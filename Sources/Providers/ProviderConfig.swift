@@ -246,12 +246,19 @@ public struct OpenAIModel: Sendable, Equatable, Identifiable {
     }
 }
 
-/// The Claude model setup offers.
-public enum ClaudeModel {
-    public static let sonnet = "claude-sonnet-5-6"
-    public static let sonnetName = "Claude Sonnet 5.6"
+/// A Claude model setup offers by name, with the efforts it takes. `none` turns thinking off.
+public struct ClaudeModel: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let efforts: [ReasoningEffort]
+
     /// Thinking cannot be turned off on Sonnet 5.6, so there is no `none`.
-    public static let efforts: [ReasoningEffort] = [.low, .medium, .high, .xhigh, .max]
+    public static let sonnet = ClaudeModel(id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", efforts: [.low, .medium, .high, .xhigh, .max])
+    public static let haiku = ClaudeModel(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", efforts: ReasoningEffort.allCases)
+    public static let offered = [sonnet, haiku]
+
+    /// The offered model with this ID. Nil for any other: which efforts it takes is not known.
+    public static func named(_ id: String) -> ClaudeModel? { offered.first { $0.id == id } }
 }
 
 extension ModelProvider {
@@ -259,7 +266,7 @@ extension ModelProvider {
     public func efforts(for model: String) -> [ReasoningEffort] {
         switch self {
         case .openAI: return OpenAIModel.efforts(for: model)
-        case .anthropic: return ClaudeModel.efforts
+        case .anthropic: return ClaudeModel.named(model)?.efforts ?? []
         case .local: return []
         }
     }

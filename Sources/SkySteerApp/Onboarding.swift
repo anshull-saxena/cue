@@ -151,7 +151,11 @@ struct ConnectView: View {
         HStack(spacing: Theme.medium) {
             Text("Model").font(Theme.body).foregroundStyle(Theme.textSecondary)
             if model.draft.provider == .anthropic {
-                Text(ClaudeModel.sonnetName).font(Theme.body)
+                Picker("Model", selection: claudeModelID) {
+                    ForEach(ClaudeModel.offered) { Text($0.name).tag($0.id) }
+                }
+                .labelsHidden()
+                .fixedSize()
             } else {
                 Picker("Model", selection: modelChoice) {
                     ForEach(OpenAIModel.offered) { Text($0.name).tag($0.id) }
@@ -225,7 +229,7 @@ struct ConnectView: View {
         case .openAI:
             return "\(modelName) · \(model.draft.effort.rawValue)"
         case .anthropic:
-            return "\(ClaudeModel.sonnetName) · \(model.draft.effort.rawValue)"
+            return "\(model.draft.claudeModel.name) · \(model.draft.effort.rawValue)"
         case .local:
             let name = model.draft.localModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return "Local · \(name.isEmpty ? model.draft.destinationAddress : name)"
@@ -237,6 +241,11 @@ struct ConnectView: View {
     private var typesModel: Bool { typingModel || !OpenAIModel.offered.contains { $0.id == model.draft.model } }
 
     private var modelName: String { OpenAIModel.offered.first { $0.id == model.draft.model }?.name ?? model.draft.model }
+
+    private var claudeModelID: Binding<String> {
+        Binding(get: { model.draft.claudeModel.id },
+                set: { id in if let chosen = ClaudeModel.named(id) { model.draft.claudeModel = chosen } })
+    }
 
     /// An offered model by name, or Other, which shows the field and keeps the name until it is edited.
     private var modelChoice: Binding<String> {

@@ -27,12 +27,14 @@ final class LiveSmokeTests: XCTestCase {
     }
 
     /// A few real requests in one Claude message thread. Runs only with SKYSTEER_LIVE_SMOKE=1 and ANTHROPIC_API_KEY set.
+    /// SKYSTEER_LIVE_MODEL picks another offered model and SKYSTEER_LIVE_EFFORT the effort.
     func testClaudeThreadGoesOn() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["SKYSTEER_LIVE_SMOKE"] == "1", let key = environment["ANTHROPIC_API_KEY"], !key.isEmpty else {
             throw XCTSkip("Set SKYSTEER_LIVE_SMOKE=1 and ANTHROPIC_API_KEY to run")
         }
-        let config = ProviderConfig(provider: .anthropic, model: ClaudeModel.sonnet, apiKey: key)
+        let config = ProviderConfig(provider: .anthropic, model: environment["SKYSTEER_LIVE_MODEL"] ?? ClaudeModel.sonnet.id, apiKey: key,
+                                    effort: environment["SKYSTEER_LIVE_EFFORT"].flatMap(ReasoningEffort.init(rawValue:)) ?? .standard)
         try await LiveBrain.checkVision(config: config)
         let thread = ClaudeThread(key: key), frame = SyntheticScreen.frame()
         var history: [[String: Any]] = [["role": "user", "content": "Instruction: click the blue button once per image, one line only."]]
