@@ -9,9 +9,13 @@ public struct OpenAIResponsesClient: ModelClient {
     private let config: ProviderConfig
     private let apiKey: String
     private let transport: any HTTPTransport
+    /// Signs requests on the user's ChatGPT plan, which have no key.
+    private let tokens: (any AccessTokenSource)?
 
-    public init(config: ProviderConfig, transport: (any HTTPTransport)? = nil) throws {
+    public init(config: ProviderConfig, transport: (any HTTPTransport)? = nil, tokens: (any AccessTokenSource)? = nil) throws {
         try config.validate()
+        guard !config.provider.usesPlan || tokens != nil else { throw ProviderError.signInRequired }
+        self.tokens = config.provider.usesPlan ? tokens : nil
         self.config = config
         apiKey = config.apiKey ?? ""
         self.transport = transport ?? URLSessionTransport.shared
@@ -48,6 +52,10 @@ public struct OpenAIResponsesClient: ModelClient {
     /// for this host and model, so tasks skip it too.
     private func open(_ request: TurnRequest) async throws -> AsyncThrowingStream<Data, Error> {
         var payload = try body(request)
+        if let tokens {
+            let payload = payload
+            return try await PlanRequest.send(tokens) { try await openChecked(transport, try urlRequest(payload, key: $0)) }
+        }
         let (head, stream) = try await transport.open(try urlRequest(payload))
         if head.status == 200 { return stream }
         let data = (try? await collectBody(stream, limit: 65_536)) ?? Data()
@@ -60,12 +68,13 @@ public struct OpenAIResponsesClient: ModelClient {
         return try await openChecked(transport, try urlRequest(payload))
     }
 
-    private func urlRequest(_ payload: [String: Any]) throws -> URLRequest {
+    private func urlRequest(_ payload: [String: Any], key: String? = nil) throws -> URLRequest {
         guard let url = config.endpoint else {
             throw ProviderError.invalidConfig("The provider endpoint URL is not valid.")
         }
         var r = try jsonRequest(url, body: payload, timeout: config.provider.requestTimeout)
-        if !apiKey.isEmpty { r.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+        let key = key ?? apiKey
+        if !key.isEmpty { r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         return r
     }
 
@@ -88,7 +97,9 @@ public struct OpenAIResponsesClient: ModelClient {
                 ],
             ] as [String: Any]],
         ]
-        if !TierMemory.isUnsupported(tierKey) { body["service_tier"] = "fast" }
+        // Plan usage takes no limit on the output.
+        if config.provider.usesPlan { body["max_output_tokens"] = nil }
+        if config.provider.supportsServiceTier, !TierMemory.isUnsupported(tierKey) { body["service_tier"] = "fast" }
         return body
     }
 
@@ -138,6 +149,7 @@ public struct OpenAIResponsesClient: ModelClient {
     /// Only the server's reason code is looked at, never its message.
     package static func failure(code: String?) -> ProviderError {
         let code = (code ?? "").lowercased()
+        if let known = ProviderError.plan(code) { return known }
         if code.contains("insufficient_quota") { return .quotaExceeded }
         if code.contains("rate_limit") { return .rateLimited(retryAfter: nil) }
         if code.contains("invalid_api_key") { return .unauthorized }

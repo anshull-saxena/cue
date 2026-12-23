@@ -32,6 +32,16 @@ public enum ProviderError: Error, Equatable, Sendable {
     case refused(String)
     case imageEncoding
     case visionCheckFailed(String)
+    /// ChatGPT plan: nobody is signed in, or the session is over.
+    case signInRequired
+    /// ChatGPT plan: signed in, but without leave to use the plan.
+    case planAccessMissing
+    /// ChatGPT plan: this account or plan cannot be used by other apps.
+    case planNotEligible
+    /// ChatGPT plan: the allowance is used up for now.
+    case planLimitReached
+    /// ChatGPT plan: refused by a rule, such as the region or the workspace.
+    case planRefused
 
     /// Short code for logs and HUD; never includes user data.
     public var code: String {
@@ -56,6 +66,11 @@ public enum ProviderError: Error, Equatable, Sendable {
         case .refused: return "refused"
         case .imageEncoding: return "image_encoding"
         case .visionCheckFailed: return "vision_check_failed"
+        case .signInRequired: return "sign_in_required"
+        case .planAccessMissing: return "plan_access_missing"
+        case .planNotEligible: return "plan_not_eligible"
+        case .planLimitReached: return "plan_limit_reached"
+        case .planRefused: return "plan_refused"
         }
     }
 
@@ -86,6 +101,7 @@ public enum ProviderError: Error, Equatable, Sendable {
     /// and is never copied into the error.
     package static func from(status: Int, headers: [String: String], body: Data) -> ProviderError {
         let text = String(decoding: body.prefix(65_536), as: UTF8.self)
+        if let known = plan(text) { return known }
         switch status {
         case 401: return .unauthorized
         // Anthropic reports a billing problem as 402, and an empty balance also as a plain 400.
@@ -106,11 +122,38 @@ public enum ProviderError: Error, Equatable, Sendable {
 }
 
 extension ProviderError {
+    /// The reason codes of ChatGPT plan usage, from developers.openai.com/siwc, December 2026.
+    private static let planCodes: [(String, ProviderError)] = [
+        ("subscription_sharing_usage_limit_exceeded", .planLimitReached),
+        ("subscription_sharing_user_not_eligible", .planNotEligible),
+        ("subscription_sharing_invalid_user", .signInRequired),
+        ("subscription_sharing_usage_unavailable", .server(status: 503)),
+        ("subscription_sharing_user_unavailable", .server(status: 503)),
+        ("subscription_sharing_unsupported_capability", .badRequest(status: 400)),
+        ("subscription_sharing_route_not_supported", .planRefused),
+        ("chatpass_v2_scope_not_authorized", .planAccessMissing),
+        ("chatpass_v2_invalid_authorization_context", .planAccessMissing),
+    ]
+
+    /// The error a plan reason code in `text` stands for. Nil when there is none.
+    static func plan(_ text: String) -> ProviderError? { planCodes.first { text.contains($0.0) }?.1 }
+
+    /// The same failure said for someone who has no API key: they signed in.
+    package var onPlan: ProviderError {
+        switch self {
+        case .unauthorized, .missingKey: return .signInRequired
+        case .forbidden: return .planRefused
+        default: return self
+        }
+    }
+
     /// What happened and what to do, for the capsule. Fixed text, like `errorDescription`.
     public var hint: String {
         let next: String
         switch self {
         case .unauthorized: next = "Check the key in Settings."
+        case .signInRequired, .planAccessMissing: next = "Sign in with ChatGPT in Settings."
+        case .planLimitReached: next = "See Manage Usage in Settings. Nothing was billed elsewhere."
         case .forbidden, .modelNotFound: next = "Check the model in Settings."
         case .quotaExceeded: next = "Check billing with the provider."
         case .rateLimited(nil), .server, .timeout: next = "Wait a moment, then try again."
@@ -147,6 +190,11 @@ extension ProviderError: LocalizedError {
         case .refused(let why): return "The model gave no usable command: \(why)."
         case .imageEncoding: return "The screenshot could not be encoded."
         case .visionCheckFailed(let why): return "The vision check failed: \(why)."
+        case .signInRequired: return "Your ChatGPT session has ended."
+        case .planAccessMissing: return "Open Voice Cursor is not allowed to use your ChatGPT plan yet."
+        case .planNotEligible: return "This ChatGPT account or plan cannot be used in other apps."
+        case .planLimitReached: return "Your ChatGPT plan has reached its usage limit for now."
+        case .planRefused: return "ChatGPT did not allow this request for your account, region or workspace (403)."
         }
     }
 }

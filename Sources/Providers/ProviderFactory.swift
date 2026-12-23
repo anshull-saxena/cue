@@ -6,13 +6,13 @@ public enum ProviderFactory {
     /// Asks the model for one click on a synthetic picture with a marker at a random place and
     /// checks the syntax and coordinates of the answer. A model that cannot see fails here instead
     /// of clicking blindly later. This is a connection check, not a benchmark.
-    public static func checkVision(_ config: ProviderConfig) async throws {
-        try await checkVision(config, transport: nil)
+    public static func checkVision(_ config: ProviderConfig, tokens: (any AccessTokenSource)? = nil) async throws {
+        try await checkVision(config, transport: nil, tokens: tokens)
     }
 
-    static func checkVision(_ config: ProviderConfig, transport: (any HTTPTransport)?,
+    static func checkVision(_ config: ProviderConfig, transport: (any HTTPTransport)?, tokens: (any AccessTokenSource)? = nil,
                                    marker: VisionMarker = .random()) async throws {
-        let client = try OpenAIResponsesClient(config: config, transport: transport)
+        let client = try OpenAIResponsesClient(config: config, transport: transport, tokens: tokens)
         try await checkVision(client: client, marker: marker)
     }
 

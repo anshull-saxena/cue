@@ -6,6 +6,32 @@ public protocol ResponsesChannel: TranscriptionSocket {
     func opened() async throws
 }
 
+/// A Responses WebSocket on the user's ChatGPT plan: each connection first gets a token that is good for a while.
+public final class PlanResponsesSocket: ResponsesChannel, @unchecked Sendable {
+    private let socket: Task<any ResponsesChannel, Error>
+
+    public convenience init(tokens: any AccessTokenSource) {
+        self.init(tokens: tokens) { try ResponsesSocket(apiKey: $0) }
+    }
+
+    init(tokens: any AccessTokenSource, connect: @escaping @Sendable (String) throws -> any ResponsesChannel) {
+        socket = Task {
+            let token = try await tokens.accessToken()
+            try Task.checkCancellation()
+            return try connect(token)
+        }
+    }
+
+    public func opened() async throws { try await socket.value.opened() }
+    public func send(_ text: String) async throws { try await socket.value.send(text) }
+    public func receive() async throws -> String { try await socket.value.receive() }
+    public func close() {
+        socket.cancel()
+        // One that was made in the meantime is closed as well.
+        Task { [socket] in try? await socket.value.close() }
+    }
+}
+
 /// OpenAI Responses WebSocket mode. The key travels only in the `Authorization` header of the handshake;
 /// redirects are refused. Opening it sends no content.
 public final class ResponsesSocket: NSObject, ResponsesChannel, URLSessionWebSocketDelegate, @unchecked Sendable {

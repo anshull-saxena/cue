@@ -89,6 +89,8 @@ public enum ModelProvider: Equatable, Sendable {
     public static let validPortRange = 1...65535
 
     case openAI
+    /// The OpenAI Responses API on the user's own ChatGPT plan, signed in with ChatGPT. Never uses an API key.
+    case chatGPT
     case anthropic
     /// A local OpenAI-compatible Chat Completions server fixed to `http://127.0.0.1:<port>/v1/chat/completions`.
     case local(port: Int = ModelProvider.defaultLocalPort)
@@ -97,6 +99,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var id: String {
         switch self {
         case .openAI: return "openai"
+        case .chatGPT: return "chatgpt"
         case .anthropic: return "anthropic"
         case .local: return "local"
         }
@@ -105,7 +108,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Base URL string (without trailing slash).
     public var baseURLString: String {
         switch self {
-        case .openAI: return Self.openAIBaseURL
+        case .openAI, .chatGPT: return Self.openAIBaseURL
         case .anthropic: return Self.anthropicBaseURL
         case .local(let port): return "http://\(Self.localHost):\(port)/v1"
         }
@@ -114,7 +117,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Full HTTP endpoint for this provider's wire format, or `nil` when invalid.
     public var endpoint: URL? {
         switch self {
-        case .openAI, .anthropic:
+        case .openAI, .chatGPT, .anthropic:
             return URL(string: baseURLString + wireFormat.pathSuffix)
         case .local(let port):
             guard Self.validPortRange.contains(port) else { return nil }
@@ -126,6 +129,7 @@ public enum ModelProvider: Equatable, Sendable {
     public var requiresKey: Bool {
         switch self {
         case .openAI: return true
+        case .chatGPT: return false
         case .anthropic: return true
         case .local: return false
         }
@@ -134,7 +138,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Wire format spoken by this provider.
     public var wireFormat: WireFormat {
         switch self {
-        case .openAI: return .responses
+        case .openAI, .chatGPT: return .responses
         case .anthropic: return .messages
         case .local: return .chatCompletions
         }
@@ -146,7 +150,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Whether the provider lets a task choose how much the model reasons.
     public var supportsReasoning: Bool {
         switch self {
-        case .openAI: return true
+        case .openAI, .chatGPT: return true
         case .anthropic: return true
         case .local: return false
         }
@@ -156,6 +160,8 @@ public enum ModelProvider: Equatable, Sendable {
     public var supportsServiceTier: Bool {
         switch self {
         case .openAI: return true
+        // Not among what plan usage documents, and a faster tier would use up the plan faster.
+        case .chatGPT: return false
         case .anthropic: return false
         case .local: return false
         }
@@ -165,24 +171,30 @@ public enum ModelProvider: Equatable, Sendable {
     public var supportsWarmUp: Bool {
         switch self {
         case .openAI: return true
+        // It would use the plan for nothing. Opening the connection carries no content and is enough.
+        case .chatGPT: return false
         case .anthropic: return true
         case .local: return false
         }
     }
 
-    /// Whether voice can be used with this provider. Speech always goes to OpenAI under an OpenAI key, also for Claude.
+    /// Whether OpenAI's transcription, which needs an OpenAI key, goes with this provider. Whisper on this Mac goes with all.
     public var supportsVoice: Bool {
         switch self {
         case .openAI: return true
+        case .chatGPT: return false
         case .anthropic: return true
         case .local: return false
         }
     }
+
+    /// Whether requests are paid from the user's ChatGPT plan, so there is no price to show.
+    public var usesPlan: Bool { self == .chatGPT }
 
     /// Whether this provider is fixed to loopback on this Mac.
     public var isLocal: Bool {
         switch self {
-        case .openAI: return false
+        case .openAI, .chatGPT: return false
         case .anthropic: return false
         case .local: return true
         }
@@ -191,7 +203,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Request timeout in seconds. Local models may need time to load weights.
     public var requestTimeout: TimeInterval {
         switch self {
-        case .openAI, .anthropic: return 60
+        case .openAI, .chatGPT, .anthropic: return 60
         case .local: return 300
         }
     }
@@ -199,7 +211,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Destination host that receives screenshots and instructions.
     public var destinationHost: String {
         switch self {
-        case .openAI: return "api.openai.com"
+        case .openAI, .chatGPT: return "api.openai.com"
         case .anthropic: return "api.anthropic.com"
         case .local: return Self.localHost
         }
@@ -208,7 +220,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Host and port (when non-default) for user-facing notices and disclosures.
     public var destinationAddress: String {
         switch self {
-        case .openAI, .anthropic: return destinationHost
+        case .openAI, .chatGPT, .anthropic: return destinationHost
         case .local(let port): return "\(Self.localHost):\(port)"
         }
     }
@@ -216,7 +228,7 @@ public enum ModelProvider: Equatable, Sendable {
     /// Checks provider-specific constraints without touching the network.
     public func validate() throws {
         switch self {
-        case .openAI, .anthropic:
+        case .openAI, .chatGPT, .anthropic:
             return
         case .local(let port):
             guard Self.validPortRange.contains(port) else {
@@ -266,6 +278,7 @@ extension ModelProvider {
     public func efforts(for model: String) -> [ReasoningEffort] {
         switch self {
         case .openAI: return OpenAIModel.efforts(for: model)
+        case .chatGPT: return ChatGPTModel.efforts(for: model)
         case .anthropic: return ClaudeModel.named(model)?.efforts ?? []
         case .local: return []
         }
