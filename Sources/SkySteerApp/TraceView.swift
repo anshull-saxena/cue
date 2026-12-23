@@ -1,5 +1,6 @@
 import AppKit
 import LiveBrain
+import Providers
 import SkySteerCore
 import SwiftUI
 
@@ -53,9 +54,10 @@ struct TraceHistoryView: View {
             Divider()
             VStack(alignment: .leading, spacing: 2) {
                 if let problem = history.problem { Text(problem).foregroundStyle(.red) }
-                Label("Kept on this Mac and never uploaded. Holds times, action names and results, not your words or your screen.",
+                Label("Kept on this Mac and never uploaded. Holds times, action names, results, token counts and the model, not your words or your screen.",
                       systemImage: "lock")
                     .fixedSize(horizontal: false, vertical: true)
+                Label(TraceText.usageNote, systemImage: "dollarsign.circle").fixedSize(horizontal: false, vertical: true)
             }
             .font(.caption).foregroundStyle(.secondary)
             .padding(10)
@@ -82,6 +84,10 @@ struct TraceRow: View {
                             Text(TraceText.mode(task.mode)).font(.caption).foregroundStyle(.secondary)
                         }
                         Text(TraceText.actions(task)).font(.caption).foregroundStyle(.secondary)
+                        if let usage = task.usage {
+                            Text(TraceText.usage(usage)).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 2) {
@@ -157,6 +163,23 @@ enum TraceText {
         var parts = ["First input after \(seconds(first))", "\(task.actionMs.count) action\(task.actionMs.count == 1 ? "" : "s")"]
         if let gap = task.medianGapMs { parts.append("\(seconds(gap)) apart") }
         return parts.joined(separator: " · ")
+    }
+
+    static let usageNote = "Token counts leave out voice, warm-ups and Check Model. "
+        + "Costs are estimates from list prices of \(ModelPrice.asOf)."
+
+    static func usage(_ usage: TraceUsage) -> String {
+        func count(_ tokens: Double) -> String { Int(tokens).formatted(.number.locale(Locale(identifier: "en_US"))) }
+        var parts = ["\(count(usage.input)) tokens in" + (usage.cached > 0 ? " (\(count(usage.cached)) cached)" : ""),
+                     "\(count(usage.output)) out"]
+        if let dollars = usage.dollars { parts.append(cost(dollars)) }
+        if usage.uncounted > 0 { parts.append("\(usage.uncounted) request\(usage.uncounted == 1 ? "" : "s") not counted") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// A task on a small model can cost far less than a cent.
+    static func cost(_ dollars: Double) -> String {
+        dollars < 0.0001 ? "under $0.0001" : String(format: dollars < 0.01 ? "about $%.4f" : dollars < 1 ? "about $%.3f" : "about $%.2f", dollars)
     }
 
     static func outcome(_ task: TraceTask) -> String {

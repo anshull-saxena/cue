@@ -14,13 +14,15 @@ import XCTest
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let head = #""task":1,"brain":"live""#, other = #""task":2,"brain":"live""#, wall = 1_800_000_000_000
         let lines = [
-            #"{"event":"task_started","t_ms":1092,"sent_ms":1000,"wall_ms":\#(wall),"dry_run":false,\#(head)}"#,
+            #"{"event":"task_started","t_ms":1092,"sent_ms":1000,"wall_ms":\#(wall),"dry_run":false,"model":"gpt-6.1-terra",\#(head)}"#,
             #"{"event":"words_used","t_ms":1093,"sent_ms":1000,"wait_ms":92,"focus_ready":true,"typed":true,\#(head)}"#,
             #"{"event":"request_sent","t_ms":1100,"request":7,\#(head)}"#,
             #"{"event":"first_output","t_ms":2260,"request":7,\#(head)}"#,
             #"{"event":"command_executed","t_ms":2302,"posted_ms":2300,"posts":1,"name":"click","dry_run":false,"stale":true,"request":7,\#(head)}"#,
             #"{"event":"command_refused","t_ms":2350,"name":"click","reason":"window_changed","dry_run":false,"stale":false,"request":7,\#(head)}"#,
             #"{"event":"line_rejected","t_ms":2360,"name":"scroll","reason":"unsupported_value","request":7,\#(head)}"#,
+            #"{"event":"response_done","t_ms":2370,"tier":"fast","input_tokens":52140,"cached_tokens":48000,"cache_write_tokens":4000,"output_tokens":310,"request":7,\#(head)}"#,
+            #"{"event":"request_sent","t_ms":2380,"request":8,\#(head)}"#,
             #"{"event":"approval_asked","t_ms":2400,\#(head)}"#, #"{"event":"approval_answered","t_ms":3400,"allowed":true,\#(head)}"#,
             #"{"event":"command_executed","t_ms":3502,"posted_ms":3500,"posts":1,"name":"key","dry_run":false,"request":7,\#(head)}"#,
             #"{"event":"task_ended","t_ms":4200,"outcome":"failed","reason":"modelFailed","failure":"rate_limited",\#(head)}"#,
@@ -47,8 +49,23 @@ import XCTest
         XCTAssertEqual(TraceText.timeline(history.tasks[1]).map { "\(Int($0.ms)) \($0.text)" }, [
             "0 Pressed Send", "92 Your app had the keyboard back", "100 Request 1 sent", "1260 Request 1: first output after 1.16 s",
             "1300 Did click", "1350 Did not do click: window changed", "1360 Could not read a scroll line: unsupported value",
-            "1400 Asked for your approval", "2400 You allowed it", "2500 Did key", "3200 Failed: rate limited (429)",
+            "1370 Request 1 complete", "1380 Request 2 sent", "1400 Asked for your approval", "2400 You allowed it", "2500 Did key", "3200 Failed: rate limited (429)",
         ])
+    }
+
+    func testARowShowsTokensAndTheEstimate() async throws {
+        let history = TraceModel(folder: folder)
+        await history.reload().value
+        XCTAssertEqual(history.tasks.map { $0.usage.map(TraceText.usage) },
+                       [nil, "52,140 tokens in (48,000 cached) · 310 out · about $0.018 · 1 request not counted", nil])
+        // A local model: no name in the log, no cache and no price.
+        let local = [#"{"event":"task_started","t_ms":10,"sent_ms":10,"wall_ms":1900000000000,"dry_run":false,"task":1}"#,
+                     #"{"event":"response_done","t_ms":20,"input_tokens":900,"output_tokens":12,"request":1,"task":1}"#]
+        try local.joined(separator: "\n").write(toFile: folder + "/20261202-101500-live-9.jsonl", atomically: true, encoding: .utf8)
+        await history.reload().value
+        XCTAssertEqual(history.tasks.first?.usage.map(TraceText.usage), "900 tokens in · 12 out")
+        XCTAssertEqual([0.00001, 0.00054, 0.0123, 1.234].map(TraceText.cost),
+                       ["under $0.0001", "about $0.0005", "about $0.012", "about $1.23"])
     }
 
     func testInputTheLogDoesNotConfirmIsNotShownAsDone() async throws {
