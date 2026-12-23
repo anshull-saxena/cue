@@ -52,6 +52,26 @@ A sentence of 11.7 seconds, “Open up my Google Chrome, and on Google Chrome op
 
 It takes 10 requests where one was enough before, which uses more of a plan or costs more with a key. `WorkAlongTests.testWhatIsDoneBeforeTheUserHasFinished` measures it.
 
+## Asking ahead
+
+A session of 3.5 minutes on a plan (version 61342d1, GPT-6.2 Sol, 63 requests) showed where the time goes: new words waited 1.4 seconds at the median, and 3.1 at the 90th percentile, for the answer to the words before; OpenAI took 1.0 second to accept a request and 1.0 more to begin its answer. 36 of the 63 answers had nothing to do.
+
+The sentence above again, with a stand-in for the model that takes 2.3 seconds for every answer:
+
+| Done | One request at a time | Asking ahead |
+|---|---|---|
+| Google Chrome | 5.7 s | 4.2 s |
+| Google | 10.5 s | 9.8 s |
+| YouTube, Twitter | 10.5 s | 10.2 s |
+| Instagram | 12.9 s | 11.8 s |
+| GitHub | 12.9 s | 12.2 s |
+| Notes | 12.9 s | 12.8 s |
+| Requests | 6 | 12 |
+
+It takes twice the requests, which uses more of the plan.
+
+Tried and left out: Apple's model on the Mac for the first step. It takes 0.5 seconds, but was wrong in 20 of 40 phrases, such as scrolling for “what does this mean”.
+
 ## Real tasks on a ChatGPT plan
 
 From the timing logs of two sessions, version 9eae77f, GPT-6.2 Sol at low effort, 13 answered requests:

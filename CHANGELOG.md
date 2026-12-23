@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Sessions start faster, and the first spoken sentence is recognized as fast as the ones after it. See [PERFORMANCE.md](PERFORMANCE.md).
 - The island follows the screen: from the edge with a wide notch, a small pill around the camera on newer screens. It opens and closes at the full frame rate, and Settings unfolds from it.
 - With Local Whisper the words are usually ready when the talk key is let go of.
+- New words no longer wait for the answer to the ones before: up to two requests go ahead of it.
+- The pointer glides to what it clicks with a light around it, a click shows a ring, and scrolling is smooth.
 - On a ChatGPT plan tasks start without first trying a connection that OpenAI refuses, and send fewer old screenshots.
 - The look at the result after a task no longer sends the earlier pictures again.
 

@@ -214,6 +214,11 @@ public final class LiveGate: @unchecked Sendable {
     func openURL(_ url: URL, commit: (() -> Void) throws -> Void) async throws
     /// The status capsule, which steps aside for the model's own pointer commands. Nil when there is none.
     var capsule: LiveCapsule? { get }
+    /// Where the pointer is. Nil where there is none to be seen moving: it jumps then.
+    func pointer() -> CGPoint?
+    /// Lets the user see it move, and click.
+    func show(pointer: CGPoint)
+    func showArrival(clicked: Bool)
 }
 
 public extension LiveDesktop {
@@ -223,6 +228,9 @@ public extension LiveDesktop {
         throw Refusal(code: "open_failed", message: "no browser", reason: .inputFailed)
     }
     var capsule: LiveCapsule? { nil }
+    func pointer() -> CGPoint? { nil }
+    func show(pointer: CGPoint) {}
+    func showArrival(clicked: Bool) {}
 }
 
 /// Cue's status capsule. Pictures leave it out, so the model plans clicks on whatever lies below it; when
@@ -263,6 +271,19 @@ extension LiveCommand {
     var isPointer: Bool {
         switch self {
         case .click, .drag, .move, .hold, .release: return true
+        default: return false
+        }
+    }
+    /// Two replies that open the same thing do not always write it the same way.
+    func opensSame(as other: LiveCommand) -> Bool {
+        switch (self, other) {
+        case (.openApp(let a), .openApp(let b)): return a.caseInsensitiveCompare(b) == .orderedSame
+        case (.openURL(let a), .openURL(let b)):
+            func plain(_ url: URL) -> String {
+                let host = (url.host ?? "").lowercased(), path = url.path == "/" ? "" : url.path
+                return (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + (url.port.map { ":\($0)" } ?? "") + path + "?" + (url.query ?? "")
+            }
+            return plain(a) == plain(b)
         default: return false
         }
     }
@@ -388,6 +409,8 @@ struct StepContext {
         // Without a picture of the screen nothing can be checked.
         if step.command.sendsInput, frames.latest == nil { throw Rejection.streamStalled }
         if step.command.usesKeyboard { try checkKeyboard(context, has: target.element) }
+        // Checked before, so nothing refused moves the pointer. What is under it is checked again when it has arrived.
+        if let goal = points.first, !holding { try await glide(to: goal, run: context.run) }
         // Something may have opened over the target since the last accessibility query: a menu, alert or popover.
         if !points.isEmpty, !holding {
             let now = desktop.windows()
@@ -757,23 +780,30 @@ struct StepContext {
                 try post(.click(points[0], count: 1), run: run)
                 try post(.click(points[0], count: 2), run: run)
             }
+            desktop.showArrival(clicked: true)
         case .drag:
             var last = points[0]
             try post(.dragDown(last), run: run)
             defer { gate.release(run: run) } // never leave the button held, even when stopped
             try await slide(from: last, to: points[1], run: run) { last = $0 }
             try post(.dragUp(last), run: run)
+            desktop.showArrival(clicked: true)
         case .hold:
             try post(.dragDown(points[0]), run: run)
             heldAt = points[0]
         case .move:
-            guard gate.isHolding else { return try post(.move(points[0]), run: run) }
+            guard gate.isHolding else {
+                try post(.move(points[0]), run: run)
+                return desktop.showArrival(clicked: false)
+            }
             try await slide(from: heldAt, to: points[0], run: run) { heldAt = $0 }
         case .release:
             try await slide(from: heldAt, to: points[0], run: run) { heldAt = $0 }
             try post(.dragUp(points[0]), run: run)
+            desktop.showArrival(clicked: true)
         case .scroll(_, _, let direction, let amount):
-            try post(.scroll(points[0], lines: direction == .down ? amount : -amount), run: run)
+            try await scroll(points[0], lines: direction == .down ? amount : -amount, run: run)
+            desktop.showArrival(clicked: false)
         case .key(let chord): try post(.key(chord), run: run)
         case .type(let text): try await type(text, target: target, run: run)
         case .listApps, .inspect, .askUser, .note, .rewriteNotes, .answer, .done, .finish, .cancelCurrentTask, .ifSaid: break // the brain's own
@@ -781,6 +811,37 @@ struct StepContext {
     }
 
     private var heldAt = CGPoint.zero
+
+    /// The user sees where Cue goes instead of things happening out of nowhere. Follows the clock, so a slow moment makes it
+    /// jump ahead and never take longer.
+    private func glide(to goal: CGPoint, run: Int) async throws {
+        guard let start = desktop.pointer() else { return }
+        let glide = Glide(from: start, to: goal), began = nowMs()
+        while true {
+            let time = (nowMs() - began) / 1000, point = glide.point(at: time)
+            // Not counted as something sent: only getting there has done nothing yet.
+            try gate.post(.move(point), run: run, sink: sink)
+            desktop.show(pointer: point)
+            if time >= glide.seconds { return }
+            try await Task.sleep(nanoseconds: 7_000_000)
+            try user()
+        }
+    }
+
+    /// Like a hand on the wheel instead of one jump. The same number of lines, in at most a quarter of a second.
+    private func scroll(_ point: CGPoint, lines: Int, run: Int) async throws {
+        guard desktop.pointer() != nil, abs(lines) > 1 else { return try post(.scroll(point, lines: lines), run: run) }
+        let steps = min(abs(lines), 16)
+        var sent = 0
+        for step in 1...steps {
+            let part = Double(step) / Double(steps), due = Int((Double(lines) * (1 - pow(1 - part, 2))).rounded())
+            if due != sent { try post(.scroll(point, lines: due - sent), run: run) }
+            sent = due
+            guard step < steps else { return }
+            try await Task.sleep(nanoseconds: 15_000_000)
+            try user()
+        }
+    }
 
     /// Apps follow a drag only when the pointer passes through the points between.
     private func slide(from start: CGPoint, to end: CGPoint, run: Int, _ at: (CGPoint) -> Void) async throws {
@@ -791,6 +852,7 @@ struct StepContext {
             let part = CGFloat(step) / 12
             let point = step == 12 ? end : CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
             try post(.dragMove(point), run: run)
+            desktop.show(pointer: point)
             at(point)
         }
     }
@@ -899,6 +961,11 @@ struct StepContext {
     public private(set) weak var capsule: LiveCapsule?
 
     public init(capsule: LiveCapsule? = nil) { self.capsule = capsule }
+
+    private lazy var halo = PointerHalo()
+    public func pointer() -> CGPoint? { CGEvent(source: nil)?.location }
+    public func show(pointer: CGPoint) { halo.move(to: pointer) }
+    public func showArrival(clicked: Bool) { halo.arrive(clicked: clicked) }
 
     public func target(at point: CGPoint) -> LiveTarget { LiveAccessibility.target(at: point) }
     public func focus() -> LiveTarget { LiveAccessibility.focus() }

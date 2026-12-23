@@ -13,6 +13,8 @@ public struct LiveOptions: Sendable {
         set { customBaseURL = newValue }
     }
     /// Wait after the last input before taking the next frame.
+    /// So many requests with newer words may be under way while one is still being answered.
+    public var mostAhead = 2
     /// While somebody holds the key and says nothing more, a task that has done all it was told waits this long.
     public var longestSilence: Double = 45_000
     public var settle = 120.0

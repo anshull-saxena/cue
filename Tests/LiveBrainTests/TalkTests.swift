@@ -192,18 +192,19 @@ import XCTest
     }
 
     func testOnlyTheVeryWordsConfirmAStep() throws {
-        func ready(_ words: String) throws -> Prepared {
-            Prepared(words: Talking.words(words), step: try Step(line: "scroll 1 1 down"), context: StepContext(run: 1, turn: 1, frame: makeFrame(id: 1), windows: []))
+        func ready(_ words: String, _ line: String = "scroll 1 1 down") throws -> Prepared {
+            Prepared(words: Talking.words(words), step: try Step(line: line), context: StepContext(run: 1, turn: 1, frame: makeFrame(id: 1), windows: []))
         }
-        let some = try [ready("scroll"), ready("scroll up"), ready("drag the first video")]
+        let some = try [ready("scroll"), ready("scroll up"), ready("drag the first video", "drag 1 1 9 9")]
         func hit(_ now: String) -> [String]? { Talking.confirmed(some, used: "Can you", now: now)?.words }
         XCTAssertNil(hit("Can you"))
         XCTAssertNil(hit("Can you scroll"), "it may still become scroll up")
         XCTAssertEqual(hit("can you, scroll up."), ["scroll", "up"])
         XCTAssertEqual(hit("Can you drag the first video"), ["drag", "the", "first", "video"])
-        for other in ["Can you not scroll up", "Can you drag the first", "Can you scroll up to the top", "Could you scroll up", "Can you drag the first video away"] {
+        for other in ["Can you not scroll up", "Can you drag the first", "Could you scroll up", "Can you drag the first video away"] {
             XCTAssertNil(hit(other), other)
         }
+        XCTAssertEqual(hit("Can you scroll up to the top"), ["scroll", "up"], "harmless, and the model hears the rest")
         XCTAssertThrowsError(try Step(line: "if_said yes | key return"), "only what is easy to undo or see")
         XCTAssertThrowsError(try Step(line: "if_said yes | type hello"))
         XCTAssertThrowsError(try Step(line: "if_said | scroll 1 1 down"))
@@ -221,5 +222,133 @@ import XCTest
         brain.hear(soFar: "Can you please open the second one scroll down", isOver: true, ticket: ticket)
         _ = await waitUntil { self.events.saidDone() }
         XCTAssertEqual(sink.actions.count, 1, "that guess was for another moment")
+    }
+
+    // MARK: Asked ahead
+
+    /// A request that has nothing to do yet no longer keeps the next words waiting.
+    func testNewWordsAreAskedAboutWhileTheRequestBeforeIsStillAnswered() async throws {
+        model.delay = 600_000_000
+        model.answer = { words, _ in words.contains("Mail") ? ["open_app Mail", "done"] : ["done"] }
+        let ticket = try XCTUnwrap(brain.gate.listen()), began = nowMs()
+        brain.hear(soFar: "Please go and", isOver: false, ticket: ticket)
+        await pause(100)
+        brain.hear(soFar: "Please go and open Mail", isOver: false, ticket: ticket)
+        let opened = await waitUntil { self.desktop.opened == ["Mail"] }
+        XCTAssertTrue(opened)
+        XCTAssertLessThan(nowMs() - began, 1_150, "one after another would take 1200 at least")
+        brain.hear(soFar: "Please go and open Mail", isOver: true, ticket: ticket)
+        let ended = await waitUntil { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(desktop.opened, ["Mail"])
+    }
+
+    /// The one asked ahead does not know what the one before opened, so it wants it again. It is opened once.
+    func testWhatWasOpenedMeanwhileIsNotOpenedAgain() async throws {
+        model.delay = 600_000_000
+        model.answer = { words, number in
+            number == 1 ? ["open_app Mail", "open_url https://google.com", "wait 1000"]
+                : number == 2 ? ["open_app mail", "open_url https://www.google.com/", "open_url https://google.com", "open_app Notes", "done"] : ["done"]
+        }
+        let ticket = try XCTUnwrap(brain.gate.listen()), began = nowMs()
+        brain.hear(soFar: "Open Mail and Google", isOver: false, ticket: ticket)
+        await pause(100)
+        brain.hear(soFar: "Open Mail and Google twice and Notes", isOver: false, ticket: ticket)
+        let all = await waitUntil(4) { self.desktop.opened.last == "Notes" }
+        XCTAssertTrue(all)
+        XCTAssertLessThan(nowMs() - began, 1_300, "the second was not asked anew")
+        XCTAssertEqual(desktop.opened, ["Mail", "https://google.com", "https://google.com", "Notes"], "twice only what was said twice")
+    }
+
+    /// It saw the screen before the click, and may want the same click again.
+    func testAClickVoidsWhatWasAskedAhead() async throws {
+        model.delay = 500_000_000
+        model.answer = { _, number in number <= 2 ? ["click 20 20", "done"] : ["done"] }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Click the first", isOver: false, ticket: ticket)
+        await pause(100)
+        brain.hear(soFar: "Click the first one now", isOver: true, ticket: ticket)
+        let ended = await waitUntil(5) { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    /// A point from before an app opened means nothing after it.
+    func testAskedAheadNothingIsClickedOnAScreenFromBeforeSomethingOpened() async throws {
+        model.delay = 500_000_000
+        model.answer = { _, number in number == 1 ? ["open_app Mail", "done"] : number == 2 ? ["open_app Mail", "click 20 20"] : ["done"] }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Open Mail", isOver: false, ticket: ticket)
+        await pause(100)
+        brain.hear(soFar: "Open Mail and click the first", isOver: true, ticket: ticket)
+        let ended = await waitUntil(5) { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(sink.actions, [])
+        XCTAssertGreaterThanOrEqual(model.requests.count, 3, "it looks again")
+    }
+
+    func testEscapeAlsoVoidsWhatWasAskedAhead() async throws {
+        model.delay = 500_000_000
+        model.answer = { _, _ in ["open_app Mail"] }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Open", isOver: false, ticket: ticket)
+        await pause(50)
+        brain.hear(soFar: "Open Mail", isOver: false, ticket: ticket)
+        let asked = await waitUntil { self.model.requests.count == 2 }
+        XCTAssertTrue(asked)
+        let stop = try XCTUnwrap(brain.gate.takeOver(escape: true))
+        brain.stopTask(.takeoverEscape, advance: false, ticket: stop)
+        await pause(700)
+        XCTAssertEqual(desktop.opened, [])
+        XCTAssertFalse(brain.isTaskOpen)
+    }
+
+    // MARK: The pointer
+
+    func testThePointerGlidesToWhatIsClickedAndQuickly() async throws {
+        desktop.pointerAt = CGPoint(x: 5, y: 5)
+        model.answer = { _, number in number == 1 ? ["click 150 100", "done"] : ["done"] }
+        brain.hear(soFar: "Click it", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let ended = await waitUntil { self.events.saidDone() }
+        XCTAssertTrue(ended)
+        let moves = sink.actions.compactMap { action -> CGPoint? in if case .move(let point) = action { return point } else { return nil } }
+        XCTAssertGreaterThan(moves.count, 4)
+        XCTAssertEqual(moves.last, CGPoint(x: 150, y: 100))
+        XCTAssertEqual(sink.actions.last, .click(CGPoint(x: 150, y: 100), count: 1), "only once it is there")
+        XCTAssertEqual(desktop.shown, moves)
+        XCTAssertEqual(desktop.arrivals, [true])
+        XCTAssertLessThanOrEqual(Glide(from: .zero, to: CGPoint(x: 5000, y: 5000)).seconds, 0.2)
+    }
+
+    func testARefusedClickDoesNotMoveThePointer() async throws {
+        desktop.pointerAt = CGPoint(x: 5, y: 5)
+        desktop.targets = [known("Password", role: "AXSecureTextField", isPassword: true)]
+        model.answer = { _, number in number == 1 ? ["click 150 100"] : ["done"] }
+        brain.hear(soFar: "Click it", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        _ = await waitUntil { self.model.requests.count >= 2 }
+        XCTAssertEqual(sink.actions, [])
+    }
+
+    /// Something opens over the target while the pointer is on its way.
+    func testAWindowThatOpensDuringTheGlideStopsTheClick() async throws {
+        desktop.pointerAt = CGPoint(x: 5, y: 5)
+        model.answer = { _, number in number == 1 ? ["click 150 100"] : ["done"] }
+        brain.hear(soFar: "Click it", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        let moving = await waitUntil { !self.desktop.shown.isEmpty }
+        XCTAssertTrue(moving)
+        desktop.windowList.insert(WindowStamp(id: 9, pid: 77, bounds: CGRect(x: 0, y: 0, width: 200, height: 120), isOwn: false), at: 0)
+        _ = await waitUntil { self.model.requests.count >= 2 }
+        XCTAssertFalse(sink.actions.contains { if case .click = $0 { return true } else { return false } })
+    }
+
+    func testAScrollIsSpreadOutAndAddsUp() async throws {
+        desktop.pointerAt = CGPoint(x: 100, y: 60)
+        model.answer = { _, number in number == 1 ? ["scroll 100 60 down 8", "done"] : ["done"] }
+        brain.hear(soFar: "Scroll", isOver: true, ticket: try XCTUnwrap(brain.gate.listen()))
+        _ = await waitUntil { self.events.saidDone() }
+        let lines = sink.actions.compactMap { action -> Int? in if case .scroll(_, let lines) = action { return lines } else { return nil } }
+        XCTAssertGreaterThan(lines.count, 4)
+        XCTAssertEqual(lines.reduce(0, +), 8)
+        XCTAssertTrue(lines.allSatisfy { $0 > 0 })
     }
 }

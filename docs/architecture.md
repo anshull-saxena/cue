@@ -43,14 +43,20 @@ flowchart TD
 - Hands-free is the user's choice and has its own connection. It replaces it between two sentences five minutes before it expires and after the Mac has slept, sending the sound since the last sentence ended again, at most its last second, so a sentence that was just beginning is whole. A connection lost between sentences after the Mac has slept or close to expiry is replaced the same way. Otherwise it connects again once by itself when the connection is lost between sentences; a second loss within five minutes, counting time asleep, a loss in the middle of a sentence or a replacement that does not open turns it off with an error and stops what the sentence held. Turning it off closes the microphone at once and commits a sentence still being said; what was said is delivered, then the connection closes. Words begun in about the last half second can be missed, because the service has not yet heard them as speech; the talk key gets the microphone back at once, and hands-free opens again only after the old connection is over. The key opens no second microphone and has no connection ready until hands-free is off. Only one of the two has the microphone at a time. Another key or a click while it is held makes it a shortcut and drops what was being said.
 - Words are open to takeover from the moment `LiveGate` takes them, before the main thread hears of them. **Continue** and typed words void everything said before, in the same step that voids old input. That includes speech already queued in `LiveBrain`: until a request has used a paused task, the paused task is what Continue goes on with.
 
+### The pointer
+
+- Before a click, a scroll or a drag the pointer glides to the place, in at most 0.2 seconds, and a soft light goes with it. The checks run before it leaves, so nothing refused moves it, and the windows under it are checked again on arrival. `Esc` stops it on the way.
+- `PointerHalo` is a click-through window at the level of the pointer. It is in no picture and in none of the window checks.
+- A scroll is sent as up to 16 small ones that add up to the same lines.
+
 ### Speech while the work goes on
 
 With Local Whisper nothing waits for the end of a sentence.
 
 - `LocalListener` transcribes the sound so far about every 0.3 seconds. Words that two looks in a row agree on count, and after a pause all of them. After 0.45 seconds of quiet the piece is settled, so a long speech is never transcribed again as a whole.
-- `LiveBridge` passes them to `LiveBrain.hear(soFar:)`. It takes no new ticket, so nothing that runs is voided. The first words open a task; later ones go with the next request, and one request runs at a time. Every request gets all the words so far, whether the user is still speaking, and what was already sent.
+- `LiveBridge` passes them to `LiveBrain.hear(soFar:)`. It takes no new ticket, so nothing that runs is voided. The first words open a task; later ones go with the next request, and up to two more requests may be asked ahead with newer words while one is still being answered (over HTTPS only, as a socket reply builds on the one before). The next takes over when the one before did nothing but open apps and websites, and leaves out what was opened since. Any other command voids them, and after something was opened they may click or type nothing without a new look. Every request gets all the words so far, whether the user is still speaking, and what was already sent.
 - `done` while the user is still speaking only means that there is nothing to do yet. The task waits for more words.
-- `if_said words | command` makes a likely next step ready. When the next words are exactly those, `LiveBrain` runs it without asking the model. Only click, drag, scroll, move, `open_app` and `open_url` can be made ready, and the executor checks the target on the screen as it is then. Any other word drops all of them.
+- `if_said words | command` makes a likely next step ready. When the next words are exactly those, `LiveBrain` runs it without asking the model; a scroll or something opened also when more words follow. Only click, drag, scroll, move, `open_app` and `open_url` can be made ready, and the executor checks the target on the screen as it is then. Any other word drops all of them.
 - The model is told to leave sending, buying, deleting, sharing and overwriting until the user has finished. This is an instruction, not a check on this Mac.
 - `Esc` and **Stop** void everything said until then, also the rest of the sentence still being said.
 

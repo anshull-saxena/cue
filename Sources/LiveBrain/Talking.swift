@@ -3,6 +3,13 @@ import Foundation
 /// A step the model made ready for words the user had not said yet.
 struct Prepared {
     let words: [String], step: Step, context: StepContext
+
+    var isHarmless: Bool {
+        switch step.command {
+        case .scroll, .openApp, .openURL: return true
+        default: return false
+        }
+    }
 }
 
 enum Talking {
@@ -19,7 +26,9 @@ enum Talking {
         let new = Array(all.dropFirst(before.count))
         // With "scroll" and "scroll up" both ready, a bare "scroll" may still become the other.
         guard !prepared.contains(where: { $0.words.count > new.count && $0.words.starts(with: new) }) else { return nil }
-        return prepared.first { $0.words == new }
+        // By the time a reply is here the user has often gone on. A scroll or something opened is right as soon as its words
+        // were said, whatever follows; the model hears the rest. A click or a drag may mean something else with more words.
+        return prepared.first { $0.words == new } ?? prepared.filter { $0.isHarmless && new.starts(with: $0.words) }.max { $0.words.count < $1.words.count }
     }
 
     /// The user has begun with the words of such a step, and not said all of them.

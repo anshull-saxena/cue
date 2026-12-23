@@ -67,6 +67,13 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     var running = ["Editor", "Notes"]
     func apps() -> [String] { running }
     var beforeOpening: (() -> Void)?
+    /// Where the pointer is. Nil: it does not glide.
+    var pointerAt: CGPoint?
+    var shown: [CGPoint] = [], arrivals: [Bool] = []
+    func pointer() -> CGPoint? { pointerAt }
+    func show(pointer: CGPoint) { shown.append(pointer) }
+    func showArrival(clicked: Bool) { arrivals.append(clicked) }
+
     func openURL(_ url: URL, commit: (() -> Void) throws -> Void) async throws {
         beforeOpening?()
         try commit { opened.append(url.absoluteString) }

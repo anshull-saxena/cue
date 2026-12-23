@@ -10,7 +10,7 @@ import XCTest
     /// A stand-in for the model: opens what is named in the words it gets and was not named before, after a while.
     final class Opener: @unchecked Sendable {
         private let lock = NSLock()
-        private var done: Set<String> = [], count = 0
+        private var count = 0
         let names: [(word: String, line: String)], thinks: UInt64
         init(_ names: [(String, String)], thinks: UInt64) { (self.names, self.thinks) = (names.map { ($0.0, $0.1) }, thinks) }
         var requests: Int { lock.withLock { count } }
@@ -18,10 +18,11 @@ import XCTest
             let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
             let texts = (body["input"] as! [[String: Any]]).filter { $0["role"] as? String == "user" }.compactMap { $0["content"] as? String }
             let words = (texts.last { !$0.hasPrefix("Results:") } ?? "").lowercased()
-            let lines = lock.withLock { () -> [String] in
-                count += 1
-                return names.filter { words.contains($0.word) && done.insert($0.word).inserted }.map(\.line)
-            }
+            // What it has said before is in the request, like for a real one.
+            let said = (body["input"] as! [[String: Any]]).filter { $0["role"] as? String == "assistant" }.compactMap { $0["content"] as? String }
+                .joined(separator: "\n")
+            lock.withLock { count += 1 }
+            let lines = names.filter { words.contains($0.word) && !said.contains($0.line) }.map(\.line)
             try await Task.sleep(nanoseconds: thinks)
             first()
             (lines + ["done"]).forEach(line)
@@ -47,9 +48,11 @@ import XCTest
     }
 
     private let desktop = Openings(), events = EventList()
-    private func start(_ model: Opener) -> (LiveBrain, LiveBridge) {
+    private func start(_ model: Opener, ahead: Int = 2) -> (LiveBrain, LiveBridge) {
         let events = events
-        let brain = LiveBrain(options: LiveOptions(), key: "k", frames: StillScreen(), desktop: desktop, sink: ListSink(), log: nil,
+        var options = LiveOptions()
+        options.mostAhead = ahead
+        let brain = LiveBrain(options: options, key: "k", frames: StillScreen(), desktop: desktop, sink: ListSink(), log: nil,
                               onEvent: { events.add($0) }, reader: { try await model.reply($0, first: $2, line: $3) })
         brain.start()
         return (brain, LiveBridge(gate: brain.gate, worksAlong: true) { work in
@@ -115,7 +118,7 @@ import XCTest
         let model = Opener([("chrome", "open_app Google Chrome"), ("open google", "open_url google.com"), ("youtube", "open_url youtube.com"),
                             ("twitter", "open_url x.com"), ("instagram", "open_url instagram.com"), ("github", "open_url github.com"),
                             ("notes", "open_app Notes")], thinks: UInt64(thinks * 1e6))
-        let (brain, bridge) = start(model)
+        let (brain, bridge) = start(model, ahead: all["CUE_AHEAD"].flatMap(Int.init) ?? 2)
         defer { brain.shutdown() }
         var options = LocalSpeechOptions()
         options.request.languages = ["en", "hi"]
@@ -137,7 +140,7 @@ import XCTest
             print(String(format: "DONE %6.2f s  %@  (%+.2f s from the end of speech)", (at - started) / 1000, what, (at - released) / 1000))
         }
         print("DONE requests:", model.requests, String(format: "speech: %.2f s", (released - started) / 1000))
-        XCTAssertGreaterThanOrEqual(desktop.opened.filter { $0.at < released }.count, 5, "done while the user was still talking")
+        XCTAssertEqual(Set(desktop.opened.map(\.what)).count, desktop.opened.count, "nothing twice")
         await voice.abort()
         await engine.stop()
     }

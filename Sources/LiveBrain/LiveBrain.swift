@@ -32,6 +32,8 @@ public struct Sent: Sendable {
         private var reply: LiveSocket.Chain?, fallback = false
         var chain: LiveSocket.Chain? { get { lock.withLock { reply } } set { lock.withLock { reply = newValue } } }
         var fellBack: Bool { get { lock.withLock { fallback } } set { lock.withLock { fallback = newValue } } }
+        private var over = false
+        var hasEnded: Bool { get { lock.withLock { over } } set { lock.withLock { over = newValue } } }
     }
 
     /// Some of the reply is here, so the request must not be sent again.
@@ -103,6 +105,26 @@ public struct Sent: Sendable {
     private var talk: Talk?
     /// Ready for what they may say next, on the picture the model has just seen.
     private var prepared: [Prepared] = []
+
+    /// What a request says the user has said.
+    private struct Told: Equatable { let text: String, isOver: Bool }
+    /// A request under way, with the screen and the words it was made from.
+    private struct Lane {
+        let turn: Int, options: LiveOptions, frame: LiveFrame, front: (pid: Int32, bundleID: String?)?, focus: ElementRef?
+        let windows: [WindowStamp], pieces: AsyncThrowingStream<Piece, Error>, reader: Task<Void, Never>, box: ReplyBox
+        let received: ReceivedReply?, started: Double, log: LiveRunLog?, hasSocket: Bool
+        var told: Told?
+        /// Opened since it was asked. It does not know, so it will want the same again.
+        var opened: [LiveCommand] = []
+    }
+    /// Asked with newer words while the request before is still being answered. The first of them takes over when that one
+    /// has done nothing but open apps and websites, which are left out when they come again. Anything else makes them void, as
+    /// they know nothing of it and saw the screen before it. So nothing is done twice.
+    private var ahead: [Lane] = []
+    static let betweenAsks = 400.0
+    private var askedAt = 0.0, currentTurn = 0, turnCommands = 0, turnOpened: [LiveCommand] = []
+    /// Commands of this turn that void what was asked ahead.
+    private var isBeyondOpening: Bool { turnCommands > turnOpened.count }
     private var ended: Set<Int> = []
     private var lastGuardMs: Double?
     /// Whether the open task has done anything, and why its last action was refused. A task whose every
@@ -257,6 +279,9 @@ public struct Sent: Sendable {
         }
     }
 
+    /// How the look at the result begins. A request with new words is about more than that look.
+    private static let lookOnly = "You wrote done before the result could be seen."
+
     // MARK: Words while the work goes on
 
     /// All the words so far of what the user is saying. Cancels nothing: the running reply goes on, and the next request
@@ -278,10 +303,12 @@ public struct Sent: Sendable {
             // Another sentence before the end of the last one was taken in: both count.
             talk = Talk(text: old.text + " " + text, isOver: isOver, used: old.used)
         } else {
+            // What was asked about the sentence before knows nothing of this one.
+            dropAhead()
             talk = Talk(text: text, isOver: isOver)
         }
         log?.write("text_submitted", ["utterance": ticket])
-        guard !taskOpen else { return }
+        guard !taskOpen else { return askAhead() }
         guard let next = gate.advance(from: gate.ticket, accept: true) else { return talk = nil }
         pending = [Words(utterance: next, text: text, at: nowMs(), isTalk: true)]
         (run, heardAt, speaking, emptyReplies) = (next, next, false, 0)
@@ -298,21 +325,29 @@ public struct Sent: Sendable {
 
     /// The model always gets all of it: the last words may have changed what the first ones mean. That the user has finished
     /// is said even when nothing was added, as some things wait for it.
-    private func takeTalk() {
-        guard var now = talk, now.used != now.text || now.isOver && !now.toldOver else { return }
-        let lead = now.used.isEmpty ? "Instruction" : "The user went on. All of it"
-        history.append(["role": "user", "content": now.used == now.text ? "The user has finished speaking and added nothing."
-            : "\(lead), \(now.isOver ? "now complete" : "still being spoken"): \(now.text)"])
+    private func takeTalk(_ told: Told? = nil) {
+        guard var now = talk else { return }
+        let words = told ?? Told(text: now.text, isOver: now.isOver)
+        guard now.used != words.text || words.isOver && !now.toldOver else { return }
+        history.append(talkMessage(words, after: now))
         taskLog?.write("words_used", ["utterance": run, "sent_ms": nowMs(), "typed": false])
-        if now.used.isEmpty { ledger.told(now.text) } else { ledger.retold(now.text) }
+        if now.used.isEmpty { ledger.told(words.text) } else { ledger.retold(words.text) }
         verifying = false
-        (now.used, now.toldOver) = (now.text, now.isOver)
+        (now.used, now.toldOver) = (words.text, words.isOver)
         talk = now
+    }
+
+    private func talkMessage(_ words: Told, after talk: Talk) -> [String: Any] {
+        let lead = talk.used.isEmpty ? "Instruction" : "The user went on. All of it"
+        return ["role": "user", "content": talk.used == words.text ? "The user has finished speaking and added nothing."
+            : "\(lead), \(words.isOver ? "now complete" : "still being spoken"): \(words.text)"]
     }
 
     /// The user has just said the words this was made ready for. It goes the way of every command, with all its checks on
     /// the screen as it is now. The model hears of it with the next words.
     private func run(_ ready: Prepared) async {
+        turnCommands += 1
+        dropAhead()
         let action = ledger.queue(ready.step.name)
         emit(LabEvent(.command, run: run, turn: ready.context.turn, frameID: ready.context.frame.id, verb: ready.step.verb, note: ready.step.doing))
         let task = Task { [executor] in await executor.perform(ready.step, ready.context) }
@@ -515,6 +550,7 @@ public struct Sent: Sendable {
         wake.continuation.finish()
         loop?.cancel()
         readerTask?.cancel()
+        dropAhead()
         socket?.close()
         recorder?.flush()
     }
@@ -715,6 +751,7 @@ public struct Sent: Sendable {
     private func replan(_ reason: String) {
         // The last reply may already be complete while the next screen is settling.
         chain = nil
+        dropAhead()
         guard streaming else { return }
         streaming = false
         requestLog?.write("stream_cancelled", ["reason": reason])
@@ -741,15 +778,16 @@ public struct Sent: Sendable {
             turns += 1
             try Task.checkCancellation()
             var frame: LiveFrame?
+            let next = takeNext()
             // While the user is speaking nothing runs; the words that follow decide what happens. Both can also
             // begin while the screen settles, so a picture is sent only when neither did.
-            repeat {
+            if let next { frame = next.frame } else { repeat {
                 while mustHold { try await Task.sleep(nanoseconds: 10_000_000) }
                 if stopRequested { break }
                 // After a switch to another app the picture counts once its window has stopped moving.
                 frame = if !first, executor.hasSwitchedApp(in: turnCount) { await frames.still() }
                     else if let lookAt { await frames.settled(at: lookAt, after: click) } else { frames.latest }
-            } while mustHold
+            } while mustHold }
             if stopRequested { break }
             guard let frame else { throw Rejection.streamStalled }
             // Real input that could not be posted is not worth a request or a screenshot. Posting checks again.
@@ -760,10 +798,12 @@ public struct Sent: Sendable {
             // A capture that has stalled hands out the old picture again. That one shows nothing of what was sent.
             let isNew = lastInputAt.map { frame.capturedAt > $0 || frames.checkedAt >= $0 + options.settle } ?? true
             if isNew { unseen = [] }
-            takeWords(first: first)
+            takeWords(first: first, told: next?.told)
             first = false
             compact()
-            let result = try await turn(frame)
+            let result = try await turn(frame, next)
+            // Listening is no work, however long somebody speaks.
+            if turnCommands == 0, hasMoreToHear { turns -= 1 }
             // Reading something long takes a turn per screen; a turn that learned nothing new still counts.
             if wroteNote, let most = options.maxTurns, let now = limit { limit = min(max(most, options.maxTurnsWithNotes), now + 1) }
             click = result.pacing.click
@@ -799,14 +839,14 @@ public struct Sent: Sendable {
                     continue
                 }
                 if case .done = ending, !unseen.isEmpty || isOutdated {
-                    if !isOutdated, await isConfirmed() {} else if !isNew {
+                    if !isOutdated, await isConfirmed() {} else if !isNew, next == nil {
                         // The capture has stalled, so there is nothing to check with.
                         return conclude(.unverified(""))
                     } else {
                         (verifying, looks) = (true, 0)
                         // Once for the whole task, not for each step: the model has to see what its last commands did.
                         taskLog?.write("checking_result")
-                        history.append(["role": "user", "content": "You wrote done before the result could be seen. The new image shows the "
+                        history.append(["role": "user", "content": Self.lookOnly + " The new image shows the "
                             + "screen after it. Only look now; commands that act do not run. If it shows what was asked, write done. "
                             + "If it does not tell, or something is missing, write finish unverified and what you see. "
                             + "wait and inspect are allowed."])
@@ -909,7 +949,16 @@ public struct Sent: Sendable {
     /// The user is speaking, or stopped from another thread and `stopTask` is still on its way here.
     private var mustHold: Bool { !stopRequested && (speaking || gate.isSpeaking || gate.wasStopped(since: heardAt)) }
 
-    private func takeWords(first: Bool) {
+    /// The oldest request asked ahead, when the reply before it has done nothing and nothing else has happened.
+    private func takeNext() -> Lane? {
+        guard !ahead.isEmpty, !isBeyondOpening, pending.isEmpty, !stopRequested, !mustHold, closeUp == nil, !wroteNote else {
+            dropAhead()
+            return nil
+        }
+        return ahead.removeFirst()
+    }
+
+    private func takeWords(first: Bool, told: Told? = nil) {
         if first, let old = interrupted {
             history.append(["role": "user", "content": "The task before this was interrupted: \(old.reason)\n\(old.ledger.summary)\n"
                 + "Commands that were not done are gone. The user may have changed things since, so only the new image counts. "
@@ -917,7 +966,7 @@ public struct Sent: Sendable {
         }
         // New words start from what is on the screen now, not from pictures taken for the old ones.
         if !pending.isEmpty { (earlierScreens, idleSwitches) = (EarlierScreens(), 0) }
-        takeTalk()
+        takeTalk(told)
         for (index, words) in pending.enumerated() where !words.isTalk {
             let continues = words.isContinue
             verifying = false
@@ -942,43 +991,43 @@ public struct Sent: Sendable {
         interrupted = nil
     }
 
-    /// `cancelled`: the words say to drop the task.
-    private func turn(_ frame: LiveFrame) async throws -> (ending: Ending?, cancelled: Bool, pacing: Pacing) {
+    /// Sends a request. `told`: it is asked ahead, with these words, while another one is still being answered.
+    private func launch(_ frame: LiveFrame, _ history: [[String: Any]], told: Told? = nil) -> Lane {
+        let isAhead = told != nil
+        askedAt = nowMs()
         var options = self.options
         options.effort = effort
         let profile = options.profile
-        var request = LiveRequest(options: options, history: history, frame: frame, chain: chain)
-        chain = nil
+        var request = LiveRequest(options: options, history: history, frame: frame, chain: isAhead ? nil : chain)
+        if !isAhead { chain = nil }
         let front = desktop.frontApp(), focus = desktop.focusedElement()
         if let app = front?.bundleID { request.focus = " In front: \(app)." + (focus.map { " Keyboard focus: \($0.role)." } ?? "") }
-        if profile.maxImages > 1, let region = closeUp {
+        if !isAhead, profile.maxImages > 1, let region = closeUp {
             do {
                 request.detail = try frame.detail(x: region.minX, y: region.minY, width: region.width, height: region.height)
                 taskLog?.write("looked_closer")
             } catch { request.focus += " The part you asked for could not be shown." }
         }
-        closeUp = nil
+        if !isAhead { closeUp = nil }
         request.notes = ledger.notesBlock
-        request.earlier = profile.maxImages > 1 ? earlierScreens.see(frame, app: front?.bundleID) : []
+        request.earlier = profile.maxImages > 1 && !isAhead ? earlierScreens.see(frame, app: front?.bundleID) : []
         // Over HTTPS every picture goes out again with every request, and big ones have waited up to eight seconds for an answer.
         if profile.maxImages > 1, socket == nil || socketFailed { request.earlier = request.earlier.suffix(1) }
+        // What the user is saying right now is about the screen in front of them, and has to be fast.
+        if talk?.isOver == false { request.earlier = [] }
         // A scroll that moved nothing is how the model learns that it reached the end.
         if let old = scrolledFrom, !old.signature.isEmpty, !frame.signature.isEmpty, !frame.differsMaterially(from: old) {
             request.focus += " The screen did not change after your last scroll: you may be at the end of it."
         }
-        (scrolledFrom, wroteNote) = (nil, false)
-        let utterance = utterance
+        if !isAhead { (scrolledFrom, wroteNote) = (nil, false) }
         let windows = desktop.windows()
         let (pieces, continuation) = AsyncThrowingStream<Piece, Error>.makeStream()
         turnCount += 1
         let log = taskLog?.scoped(["request": turnCount]), read = reader
-        requestLog = log
         let socket = socketFailed ? nil : socket, key = key, tokens = tokens, box = ReplyBox(), sending = request
         let bufferUntilStreamEnds = profile.bufferUntilStreamEnds
-        streaming = true
-        let turn = turnCount, run = self.run, started = nowMs()
+        let turn = turnCount, started = nowMs()
         let received = recorder?.isRecording(taskCount) == true ? ReceivedReply() : nil
-        emit(LabEvent(.request, run: run, turn: turn, frameID: frame.id))
         // Reading on its own task keeps arrival times right while a command is still running.
         let readerTask = Task.detached { [weak self] in
             let failure: Error?
@@ -1031,18 +1080,65 @@ public struct Sent: Sendable {
                 failure = error
                 if !Task.isCancelled { log?.write("request_failed", ["failure": Self.failure(error)?.code ?? "other"]) }
             }
+            box.hasEnded = true
             await self?.readerEnded(turn)
             continuation.finish(throwing: Task.isCancelled ? nil : failure)
         }
-        self.readerTask = readerTask
         recorder?.recordRequest(task: taskCount, request: turn, at: started, image: frame.jpeg, detail: request.detail?.jpeg,
                                 Self.recordedRequest(frame: frame, front: front?.bundleID, focus: focus?.role, detail: request.detail?.region))
+        return Lane(turn: turn, options: options, frame: frame, front: front, focus: focus, windows: windows, pieces: pieces, reader: readerTask,
+                    box: box, received: received, started: started, log: log, hasSocket: socket != nil, told: told)
+    }
+
+    private func dropAhead() {
+        for lane in ahead {
+            lane.reader.cancel()
+            lane.log?.write("stream_cancelled", ["reason": "words"])
+        }
+        ahead = []
+    }
+
+    /// The user has said more while a request is being answered that may have nothing to do yet. Waiting for its end before
+    /// asking about the new words was most of the delay.
+    private func askAhead() {
+        // A reply over a socket builds on the one before.
+        guard taskOpen, streaming, !isBeyondOpening, ahead.count < options.mostAhead, socket == nil || socketFailed, options.profile.maxImages > 1,
+              pending.isEmpty, !stopRequested, !mustHold, let talk, let frame = frames.latest else { return }
+        let words = Told(text: talk.text, isOver: talk.isOver), before = ahead.last?.told ?? Told(text: talk.used, isOver: talk.toldOver)
+        guard words != before else { return }
+        let wait = askedAt + Self.betweenAsks - nowMs()
+        if wait > 0, !words.isOver {
+            // Words come in bits. Whatever there is by then goes out together.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1e6))
+                self?.askAhead()
+            }
+            return
+        }
+        let known = history.filter { ($0["content"] as? String)?.hasPrefix(Self.lookOnly) != true }
+        var lane = launch(frame, known + [talkMessage(words, after: talk)], told: words)
+        lane.opened = turnOpened
+        ahead.append(lane)
+    }
+
+    /// `cancelled`: the words say to drop the task.
+    private func turn(_ frame: LiveFrame, _ next: Lane?) async throws -> (ending: Ending?, cancelled: Bool, pacing: Pacing) {
+        let lane = next ?? launch(frame, history)
+        let options = lane.options, profile = options.profile, front = lane.front, focus = lane.focus, windows = lane.windows, pieces = lane.pieces
+        let turn = lane.turn, readerTask = lane.reader, box = lane.box, received = lane.received, started = lane.started, log = lane.log
+        let utterance = utterance, run = self.run
+        (turnOpened, prepared) = ([], [])
+        (currentTurn, turnCommands, requestLog, self.readerTask, streaming) = (turn, 0, log, readerTask, !box.hasEnded)
+        emit(LabEvent(.request, run: run, turn: turn, frameID: frame.id))
+        // Words that came while the request was made.
+        askAhead()
         // A button the reply left held is let go here, however the reply ends.
         defer { readerTask.cancel(); streaming = false; gate.release(run: self.run) }
 
         var said: [String] = [], results: [String] = [], ending: Ending?, isCancelled = false, commands = 0, pacing = Pacing()
         var lineCount = 0, doneLines = 0, skipped = 0, refused = false, wokeUp = false, heldUp = false, noted = false, invalid: String?
         var switched = false, worked = false
+        var repeated = lane.opened
         /// The last line was a wait that ended early while an app was opening. Only a key goes on after it.
         var cutShort = false
         var lost: Error?
@@ -1107,7 +1203,8 @@ public struct Sent: Sendable {
                 break
             }
             // Keys for an app the reply has brought to the front need no new picture. A point is from the picture before it.
-            if step.hasPoint, executor.hasSwitchedApp(in: turn) {
+            // A reply asked ahead saw the screen before what was opened since, so everything else has to wait for a look.
+            if step.hasPoint && executor.hasSwitchedApp(in: turn) || !lane.opened.isEmpty && step.command.sendsInput && !step.command.opensApp {
                 let message = "not done: the point is from the image before the app opened; look at the new image"
                 recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
                                                               "result": "refused", "reason": "app_opened", "message": message])
@@ -1115,6 +1212,25 @@ public struct Sent: Sendable {
                 (refused, commands) = (true, commands + 1)
                 break
             }
+            switch step.command {
+            case .ifSaid, .done: break
+            case .openApp, .openURL:
+                if let same = repeated.firstIndex(where: { $0.opensSame(as: step.command) }) {
+                    repeated.remove(at: same)
+                    said.removeLast()
+                    doneLines += 1
+                    continue
+                }
+                turnCommands += 1
+            case .wait where !ahead.isEmpty && commands == turnOpened.count:
+                // Newer words are being answered already, and that reply brings its own look at the screen.
+                said.removeLast()
+                ending = .done(nil)
+            default:
+                turnCommands += 1
+                dropAhead()
+            }
+            if ending != nil { break }
             switch step.command {
             case .cancelCurrentTask:
                 // Newer words decide instead.
@@ -1127,6 +1243,11 @@ public struct Sent: Sendable {
                 if let talk, !talk.isOver, prepared.count < 4 {
                     prepared.append(Prepared(words: Talking.words(words), step: Step(name: Step.name(of: then), command: then),
                                              context: StepContext(run: run, turn: turn, frame: frame, windows: windows, front: front?.pid, focus: focus)))
+                }
+                // The user has gone on and is being answered already. What else might have come next no longer matters.
+                if commands == turnOpened.count, !ahead.isEmpty, let talk, !Talking.isBeginning(prepared, used: talk.used, now: talk.text) {
+                    ending = .done(nil)
+                    break
                 }
                 continue
             case .note(let text), .rewriteNotes(let text):
@@ -1237,6 +1358,10 @@ public struct Sent: Sendable {
             switch outcome {
             case .executed:
                 if step.name != "wait" { acted = true }
+                if step.command.opensApp {
+                    turnOpened.append(step.command)
+                    for index in ahead.indices { ahead[index].opened.append(step.command) }
+                }
                 emit(LabEvent(.posted, run: run, turn: turn, frameID: frame.id, verb: step.verb,
                               ms: nowMs() - started, changed: outcome.changed))
             case .refused(let code, let message, let reason, let changed):
@@ -1283,7 +1408,7 @@ public struct Sent: Sendable {
         var isVoid: Bool { readerTask.isCancelled || self.run != run || stopRequested || speaking || !pending.isEmpty || !gate.isCurrent(run) }
         // The rest of a reply that was dropped is usually a few words away. Once it is in, the next request can go on from it
         // and the model keeps every picture it has seen; a reply cut off here would cost it all of them.
-        if refused || wokeUp, !heldUp, socket != nil, lost == nil, ending == nil, !isVoid {
+        if refused || wokeUp, !heldUp, lane.hasSocket, lost == nil, ending == nil, !isVoid {
             let end = nowMs() + Self.replyTail
             while streaming, box.chain == nil, !box.fellBack, nowMs() < end, !isVoid {
                 try? await Task.sleep(nanoseconds: 5_000_000)
@@ -1338,7 +1463,7 @@ public struct Sent: Sendable {
         value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
 
-    private func readerEnded(_ turn: Int) { if turn == turnCount { streaming = false } }
+    private func readerEnded(_ turn: Int) { if turn == currentTurn { streaming = false } }
 
     // MARK: Events
 
