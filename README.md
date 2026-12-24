@@ -6,11 +6,17 @@
 
 <p align="center">
   <b>Say it. It’s done.</b><br>
-  Cue is a native macOS menu-bar app that hears what you want, looks at the screen, and clicks, types, drags and scrolls for you, while you are still talking.
+  Cue is a native macOS menu-bar app that hears what you want, looks at the screen, and clicks, types, drags and scrolls for you, while you are still talking.<br>
+  A fun side project by <a href="https://cleanseal.in">Cleanseal</a>.
 </p>
 
 <p align="center">
   <a href="INSTALL.md">Install</a> · <a href="README-CHATGPT.md">Use your ChatGPT plan</a> · <a href="docs/setup.md">Setup guide</a> · <a href="docs/privacy-and-safety.md">Privacy and safety</a> · <a href="#help-build-it">Help build it</a>
+</p>
+
+<p align="center">
+  <a href="https://x.com/cleansealhq/status/2136168282034196659"><img src="docs/demo.jpg" width="760" alt="Watch the Cue launch video on X"></a><br>
+  <sub><a href="https://x.com/cleansealhq/status/2136168282034196659">Watch it work</a> (40 seconds). Real recording, waits cut, AI voice.</sub>
 </p>
 
 <p align="center">
@@ -103,4 +109,4 @@ Swift and Apple frameworks only; Whisper runs in a helper process of its own. [A
 
 ## About
 
-Cue is made by Cleanseal. AI coding tools were used to build it. Speech runs on [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+Cue is a fun side project by [Cleanseal](https://cleanseal.in), and is not affiliated with OpenAI. Follow it on [X](https://x.com/cleansealhq) or [Instagram](https://www.instagram.com/cleansealhq/). AI coding tools were used to build it. Speech runs on [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
