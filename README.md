@@ -65,6 +65,17 @@ Then follow the page that opens: allow access, connect a model, and press **Star
 
 Each step still waits for the model, and that is most of the time left. [What was measured, and what did not work](PERFORMANCE.md) · [How a task runs](docs/architecture.md)
 
+## How it compares
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/size-dark.svg">
+  <img src="docs/size-light.svg" width="760" alt="Download size of ten open source apps. Cue is second smallest at 4.8 MB.">
+</picture>
+
+In our test, Cue finished four of seven things before an 11.7-second sentence was over. That test uses a stand-in for the model. No one has raced all these apps on the same Mac yet, so we do not claim to be the fastest.
+
+[All benchmarks, features side by side, and how they were measured](BENCHMARKS.md)
+
 ## Safety
 
 **Cue controls your Mac without asking before each step.** It can send, delete or buy something, and it can run terminal commands as you. Stay nearby, and press **Esc** to take over.
