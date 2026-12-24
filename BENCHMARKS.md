@@ -39,6 +39,11 @@ Read these with care:
 
 As a session starts, Cue asks the model once for the usual ways to say common things, such as scrolling, opening apps and websites, or clicking something by its name. After that these words need no answer from the model. The same test, 8 times each, in a window Cue has not seen before:
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/learned-dark.svg">
+  <img src="docs/learned-light.svg" width="760" alt="Time to the first action with words Cue has learned. Click by name: Cue 0.13 seconds, Freefall 1.68. Scroll: Cue under 0.01, Freefall 0.02. Type: Cue 1.25, Freefall 1.23.">
+</picture>
+
 | Request | Cue, median | Cue, 95% within | Freefall, median |
 |---|---:|---:|---:|
 | Scroll | **1 ms** | 1 ms | 24 ms |
@@ -170,6 +175,11 @@ Each measured something different on a different machine. **Do not compare these
 Freefall and Opensky do simple commands without asking a model. For a plain “scroll down” that Cue has not learned yet, expect them to be quicker.
 
 The nearest thing to a race is that Speed Grid test. The Open Voice Cursor team wrote it and ran five apps through it: their own hit 10 of 10 targets, NanoSkydive 10 of 10 at 1,884 ms, Freefall 5 of 10 at 5,798 ms, Opensky 1 of 10, and OpenAI's closed Skydive 10 of 10 at 704 ms. Those are older versions.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/speed-grid-dark.svg">
+  <img src="docs/speed-grid-light.svg" width="760" alt="Speed Grid, median time between two targets. Cue 107 milliseconds, OpenAI Skydive 704, Open Voice Cursor 912, NanoSkydive 1,884, Freefall 5,798 with 5 of 10 hit, Opensky 1 of 10 hit.">
+</picture>
 
 Their page is not public, so we rebuilt it from its published rules: an 8 by 8 grid, ten targets, one at a time. **Cue hit 10 of 10 with no misses, at a median of 107 ms between two hits**, in one real run on 24 December 2026 with GPT-6.2 Sol. It is not the same page, day or setup as theirs, and one run is not many. The model points at the first target; from there Cue follows the ones that look the same by itself (`click_each`), without asking for each. That fits this test well and says little about work where every step is different.
 

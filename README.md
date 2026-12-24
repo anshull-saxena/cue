@@ -74,11 +74,18 @@ Each step still waits for the model, and that is most of the time left. [What wa
 ## How it compares
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/latency-dark.svg">
-  <img src="docs/latency-light.svg" width="760" alt="Time to the first action, without speech recognition. First scroll: Cue 1.20 seconds, Freefall 0.02. Scroll again: Cue under 0.01, Freefall 0.02. Type: Cue 1.24, Freefall 1.23. Click: Cue 1.20, Freefall 1.68.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/speed-grid-dark.svg">
+  <img src="docs/speed-grid-light.svg" width="760" alt="Speed Grid, median time between two targets. Cue 107 milliseconds, OpenAI Skydive 704, Open Voice Cursor 912, NanoSkydive 1,884, Freefall 5,798 with 5 of 10 hit, Opensky 1 of 10 hit.">
 </picture>
 
-Words that Cue has learned from the model run at once. Until then it asks the model, where Freefall does not. Clicking is quicker with Cue, typing is a draw. Freefall's times are its own, from another Mac.
+Speed Grid lights up ten targets, one at a time. Cue hit all ten without a miss, in one run on 24 December 2026. The original page is not public, so we rebuilt it from its rules: this is not a race on the same page, day or Mac. The model finds the first target, and Cue follows the ones that look the same by itself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/learned-dark.svg">
+  <img src="docs/learned-light.svg" width="760" alt="Time to the first action with words Cue has learned. Click by name: Cue 0.13 seconds, Freefall 1.68. Scroll: Cue under 0.01, Freefall 0.02. Type: Cue 1.25, Freefall 1.23.">
+</picture>
+
+As a session starts, the model teaches Cue the usual words for common things, and those then run at once. Typing still waits for the model and is a draw. These times use a stand-in model that takes 1.2 seconds. **In real use most requests still go to the model**, and the first action then takes about 2.2 seconds.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/size-dark.svg">
