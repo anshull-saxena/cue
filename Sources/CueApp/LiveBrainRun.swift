@@ -103,6 +103,12 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         if worksAlong { tell(text, isOver: false, ticket: ticket, byKey: byKey) }
     }
 
+    func hear(guess text: String, ticket: Int?) { hear(guess: text, ticket: ticket, byKey: false) }
+    func hear(guess text: String, ticket: Int?, byKey: Bool) {
+        guard worksAlong, let ticket, lock.withLock({ (byKey || hearing) && !gate.isDiscarded(ticket) }) else { return }
+        main { $0.hear(guess: text, ticket: ticket) }
+    }
+
     /// False when a stop or typed words have replaced what was said.
     @discardableResult
     private func tell(_ text: String, isOver: Bool, ticket: Int?, byKey: Bool) -> Bool {
@@ -156,6 +162,15 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
     /// Typed words that are still waiting for the keyboard to be back with the user's app.
     private var sending = 0
 
+    /// In English, for the model: what is set for speech, or else what the Mac is set to.
+    private static func languages(_ codes: [String]) -> [String] {
+        let codes = codes.isEmpty ? Locale.preferredLanguages.prefix(2).map { String($0.prefix { $0 != "-" }) } : codes
+        return codes.compactMap { Locale(identifier: "en").localizedString(forLanguageCode: $0) }
+    }
+
+    /// The words the model has taught outlast a session.
+    private static let memory = PhraseMemory()
+
     typealias MakeVoice = @MainActor (any SpeechTarget, String, @escaping @Sendable (VoiceStatus) -> Void) -> VoiceInput
 
     static func make(config: ProviderConfig, voiceKey: String?, recording: RecordingSwitch = RecordingSwitch(),
@@ -186,7 +201,7 @@ final class LiveBridge: TakeoverTarget, SpeechTarget, @unchecked Sendable {
         }
         let brain = LiveBrain(options: LiveOptions(config: config), key: key, frames: screen, desktop: SystemDesktop(capsule: capsule),
                               sink: sink, gate: gate, log: log, onEvent: callbacks.onEvent,
-                              connect: connect, recorder: recorder, tokens: tokens)
+                              connect: connect, recorder: recorder, tokens: tokens, memory: memory, teaches: true, languages: languages(speech?.options.request.languages ?? []))
         LiveBrain.getReadyToMark()
         // Sends nothing. It only shakes hands with the provider meanwhile.
         brain.openConnection()

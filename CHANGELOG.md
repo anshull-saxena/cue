@@ -18,8 +18,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Scripts/install.sh` and `Scripts/update.sh`.
 - `Scripts/keep-permissions.sh`, run once, so that macOS keeps the permissions over updates.
 
+- Cue learns the usual words for scrolling, opening apps and websites, volume, play, pause and next song, shortcuts, and clicking something by its name from the model, with one extra request for each app you use. Then it follows them without a request, also several in a row while you speak.
+- `media`: play or pause, next and previous track, whichever app plays.
+- `click_each`: things that come up one at a time and look the same are clicked one after the other without a new look by the model for each.
+
 ### Changed
 
+- Asked to play a song on the screen, Cue is told to play it in the app instead of asking for an audio file.
+- When ChatGPT says in the browser that Cue is only for members of a workspace, **Use Another Account** is offered at once. It connects the account you are using now as a new one.
 - Sessions start faster, and the first spoken sentence is recognized as fast as the ones after it. See [PERFORMANCE.md](PERFORMANCE.md).
 - The island follows the screen: from the edge with a wide notch, a small pill around the camera on newer screens. It opens and closes at the full frame rate, and Settings unfolds from it.
 - With Local Whisper the words are usually ready when the talk key is let go of.

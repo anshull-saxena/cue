@@ -94,12 +94,45 @@ enum LiveAPI {
                                    "input": input(history: history, words: words, frame: frame, focus: focus, detail: detail,
                                                   notes: notes, earlier: earlier),
                                    "reasoning": ["effort": options.effort]]
+        if keepsRulesOutOfCache(options.model) {
+            body["instructions"] = nil
+            body["input"] = [rules(options)] + (body["input"] as? [[String: Any]] ?? [])
+        }
         // Check Model has already found out whether this host takes the tier for this model.
         if options.provider.supportsServiceTier,
            !TierMemory.isUnsupported(TierMemory.key(host: URL(string: options.baseURL)?.host, model: options.model)) {
             body["service_tier"] = options.tier
         }
         return body
+    }
+
+    /// From GPT-6.2 on, `instructions` are put after the input and read anew with every request. A developer message at the
+    /// start of the input stays in the prompt cache instead. developers.openai.com/api/docs/guides/prompt-caching
+    static func keepsRulesOutOfCache(_ model: String) -> Bool {
+        guard model.hasPrefix("gpt-6."), let minor = Int(model.dropFirst(6).prefix { $0.isNumber }) else { return false }
+        return minor >= 2
+    }
+
+    /// The fixed rules, marked as the part that is the same every time. The mark is left out where it was refused.
+    private static func rules(_ options: LiveOptions) -> [String: Any] {
+        var text: [String: Any] = ["type": "input_text", "text": LivePrompt.instructions]
+        if !CacheMemory.isRefused(TierMemory.key(host: URL(string: options.baseURL)?.host, model: options.model)) { text[cacheMark] = ["mode": "explicit"] }
+        return ["role": "developer", "content": [text]]
+    }
+    static let cacheMark = "prompt_cache_breakpoint"
+
+    /// The same request without the mark. Nil when it has none.
+    static func withoutCacheMark(_ request: URLRequest) -> URLRequest? {
+        guard let data = request.httpBody, var body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var input = body["input"] as? [[String: Any]], var content = input.first?["content"] as? [[String: Any]],
+              content.first?[cacheMark] != nil else { return nil }
+        content[0][cacheMark] = nil
+        input[0]["content"] = content
+        body["input"] = input
+        var next = request
+        next.httpBody = try? JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+        CacheMemory.markRefused(TierMemory.key(host: request.url?.host, model: body["model"] as? String ?? ""))
+        return next
     }
 
     static func request(options: LiveOptions, key: String, body: [String: Any]) throws -> URLRequest {
@@ -290,6 +323,9 @@ enum LiveAPI {
                 }
             } catch {} // the status alone says enough
             try Task.checkCancellation()
+            if status == 400, String(decoding: body, as: UTF8.self).contains("prompt_cache"), let plain = withoutCacheMark(request) {
+                return try await read(plain, log: log, session: session, onFirst: onFirst, onLine: onLine)
+            }
             throw ProviderError.from(status: status, headers: headers(response), body: body)
         }
         var reply = LiveReply()

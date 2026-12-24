@@ -216,6 +216,8 @@ public final class LiveGate: @unchecked Sendable {
     var capsule: LiveCapsule? { get }
     /// Where the pointer is. Nil where there is none to be seen moving: it jumps then.
     func pointer() -> CGPoint?
+    /// What can be clicked in the window in front, by name. Empty where Accessibility says nothing.
+    func names() async -> [NamedPlace]
     /// Lets the user see it move, and click.
     func show(pointer: CGPoint)
     func showArrival(clicked: Bool)
@@ -235,6 +237,15 @@ public final class LiveGate: @unchecked Sendable {
     var hasSketches: Bool { get }
     /// The volume from then on, 0 to 100, or nil where it cannot be set.
     func setVolume(_ change: VolumeChange) -> Int?
+    /// The apps on this Mac, ready to be compared with what was said.
+    func appNames() -> [AppName]
+    /// False when the key could not be pressed.
+    func press(_ key: MediaKey) -> Bool
+}
+
+public struct AppName: Sendable {
+    public let words: [String], name: String
+    public init(_ name: String) { (self.words, self.name) = (Talking.words(name), name) }
 }
 
 public extension LiveDesktop {
@@ -245,6 +256,7 @@ public extension LiveDesktop {
     }
     var capsule: LiveCapsule? { nil }
     func pointer() -> CGPoint? { nil }
+    func names() async -> [NamedPlace] { [] }
     func show(pointer: CGPoint) {}
     func showArrival(clicked: Bool) {}
     func showKeys(in field: ElementRef?) {}
@@ -257,6 +269,8 @@ public extension LiveDesktop {
     func clearMarks() {}
     var hasSketches: Bool { false }
     func setVolume(_ change: VolumeChange) -> Int? { nil }
+    func appNames() -> [AppName] { [] }
+    func press(_ key: MediaKey) -> Bool { false }
 }
 
 /// Cue's status capsule. Pictures leave it out, so the model plans clicks on whatever lies below it; when
@@ -321,11 +335,33 @@ extension LiveCommand {
     }
     var sendsInput: Bool {
         switch self {
-        case .click, .drag, .scroll, .type, .key, .openApp, .openURL, .move, .hold, .release, .put, .keepSelection: return true
+        case .click, .clickEach, .drag, .scroll, .type, .key, .openApp, .openURL, .move, .hold, .release, .put, .keepSelection: return true
         default: return false
         }
     }
     var isScroll: Bool { if case .scroll = self { return true } else { return false } }
+    /// The Mac itself says whether it worked, so nobody has to look at the screen.
+    var tellsItself: Bool {
+        switch self {
+        case .openApp, .openURL, .volume, .media: return true
+        default: return false
+        }
+    }
+    /// Right as soon as its words were said, whatever follows.
+    var needsNoEnd: Bool {
+        switch self {
+        case .scroll, .volume, .openApp, .openURL, .media(.next), .media(.previous): return true
+        default: return false
+        }
+    }
+    /// Writes, sends or deletes, so it must not go out on the first half of a sentence.
+    var needsWholeSentence: Bool {
+        switch self {
+        case .type, .put: return true
+        case .key(let chord): return !chord.canAlwaysBeSaid
+        default: return false
+        }
+    }
     var usesKeyboard: Bool {
         switch self {
         case .type, .key, .put, .keepSelection: return true
@@ -359,6 +395,10 @@ struct StepContext {
     private(set) var beforeClick: LiveFrame?
     /// Accessibility could not say what is at the target of the latest command, or what has the keyboard. It runs all the same.
     private(set) var unreadable = false
+    /// What the model should know about the latest command besides that it was sent.
+    private(set) var remark: String?
+    /// Between the clicks of one `click_each`. The pointer takes the short way then.
+    private var isFollowing = false
     private let quick = QuickGuard()
 
     /// What already shows that the latest command worked, without another look at the screen.
@@ -388,13 +428,82 @@ struct StepContext {
     }
 
     func perform(_ step: Step, _ context: StepContext) async -> Outcome {
-        (posted, beforeClick, evidence, unreadable) = (nil, nil, .none, false)
-        do { return try await run(step, context) } catch let refusal as Refusal {
+        (posted, beforeClick, evidence, unreadable, remark) = (nil, nil, .none, false, nil)
+        do {
+            if case .clickEach(let x, let y, let times) = step.command { return try await follow(x, y, times, context) }
+            return try await run(step, context)
+        } catch let refusal as Refusal {
             return .refused(code: refusal.code, message: refusal.message, reason: refusal.reason, changed: refusal.changed)
         } catch let rejection as Rejection {
             return .refused(code: rejection.rawValue, message: rejection.text, reason: rejection, changed: nil)
         } catch {
             return .refused(code: "cancelled", message: "cancelled", reason: .cancelled, changed: nil)
+        }
+    }
+
+    /// How long nothing like it may come up before the model has a look, in ms.
+    static let patience = 1500.0
+
+    /// Clicks one thing after the other without a request for each. Every click has the checks of any other; besides, the
+    /// app and the window have to stay the same, the thing clicked last has to be gone, and only one may look like it.
+    /// Whatever does not fit ends it, and the model decides with a new image.
+    private func follow(_ x: Double, _ y: Double, _ times: Int, _ context: StepContext) async throws -> Outcome {
+        guard let thing = Lookalike(in: context.frame, at: CGPoint(x: x, y: y)) else {
+            throw Refusal(code: "no_shape", message: "what is there has no clear shape of one color; use click", reason: .invalid)
+        }
+        let first = context.frame.geometry.point(x, y), started = nowMs(), front = desktop.frontApp()?.pid
+        let window = first.flatMap { WindowList.top(at: $0, in: context.windows.filter { !$0.isOwn }) }
+        var frame = context.frame, spot = CGPoint(x: x, y: y), old = thing.shape, count = 0
+        frames.hurry(true)
+        defer {
+            isFollowing = false
+            frames.hurry(false)
+        }
+        func ended(_ why: String?) -> Outcome {
+            evidence = .none
+            remark = "clicked \(count) of \(times)" + (why.map { "; " + $0 } ?? "")
+            return .executed(startedAt: started, finishedAt: nowMs(), changed: nil)
+        }
+        while true {
+            let now = StepContext(run: context.run, turn: context.turn, frame: frame, windows: count == 0 ? context.windows : desktop.windows(),
+                                  front: context.front, focus: context.focus)
+            do {
+                _ = try await run(Step(name: "click", command: .click(x: spot.x, y: spot.y, .left)), now)
+                count += 1
+            } catch let refusal as Refusal where count > 0 && refusal.reason == .staleTarget {
+                // It has just changed there. The next picture says what is there now.
+            } catch where count > 0 {
+                let why = (error as? Refusal)?.message ?? (error as? Rejection)?.text ?? "interrupted"
+                throw Refusal(code: (error as? Refusal)?.code ?? (error as? Rejection)?.rawValue ?? "cancelled", message: "clicked \(count) of \(times), then: \(why)",
+                              reason: (error as? Refusal)?.reason ?? error as? Rejection ?? .cancelled)
+            }
+            if count >= times { return ended(nil) }
+            isFollowing = true
+            let since = nowMs()
+            var checked = frame.id, next: Lookalike.Shape?
+            while next == nil {
+                try user()
+                guard desktop.frontApp()?.pid == front else { return ended("then another app came to the front") }
+                if let latest = frames.latest, latest.id != checked {
+                    (checked, frame) = (latest.id, latest)
+                    guard latest.geometry == context.frame.geometry else { return ended("then the display changed") }
+                    let places = thing.places(in: latest)
+                    // One that is still where the last click went has not taken it yet.
+                    if !places.contains(where: { $0.bounds.intersects(old.bounds) }) {
+                        guard places.count < 2 else { return ended("then several looked like it; look at the new image") }
+                        next = places.first
+                    }
+                }
+                if next == nil {
+                    guard nowMs() - since < Self.patience else { return ended("then nothing like it came up; look at the new image") }
+                    try await Task.sleep(nanoseconds: 2_000_000)
+                }
+            }
+            guard let next, let point = frame.geometry.point(next.center.x, next.center.y),
+                  WindowList.top(at: point, in: desktop.windows()) == window else { return ended("then it was in another window; look at the new image") }
+            // Where in the thing the model aimed, as its middle may have another color.
+            let aimed = CGPoint(x: next.bounds.minX + (x - thing.shape.bounds.minX), y: next.bounds.minY + (y - thing.shape.bounds.minY))
+            (old, spot) = (next, next.bounds.contains(aimed) ? aimed : next.center)
         }
     }
 
@@ -814,6 +923,7 @@ struct StepContext {
             }
             guard gate.isCurrent(run) else { throw Rejection.superseded }
             desktop.showOpened()
+        case .clickEach: break // one click at a time
         case .click(_, _, let kind):
             switch kind {
             case .left: try post(.click(points[0], count: 1), run: run)
@@ -854,8 +964,8 @@ struct StepContext {
             // Again at the end, so that it stays for as long as a long text takes.
             defer { desktop.showKeys(in: target.element) }
             try await type(text, target: target, run: run)
-        case .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .done, .finish, .cancelCurrentTask, .ifSaid,
-             .mark, .draw, .sketch, .readText, .over, .clearMarks, .volume, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: break // the brain's own
+        case .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .done, .finish, .cancelCurrentTask, .ifSaid, .alwaysSaid,
+             .mark, .draw, .sketch, .readText, .over, .clearMarks, .volume, .media, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: break // the brain's own
         }
     }
 
@@ -864,7 +974,7 @@ struct StepContext {
     /// The user sees where Cue goes instead of things happening out of nowhere.
     private func glide(to goal: CGPoint, run: Int) async throws {
         guard let start = desktop.pointer() else { return }
-        let glide = Glide(from: start, to: goal), began = nowMs()
+        let glide = Glide(from: start, to: goal, most: isFollowing ? 0.045 : 0.2), began = nowMs()
         var time = 0.0, last = began
         while true {
             // A slow moment may not swallow the way: it goes on from where it was, unless that would take too long.
@@ -1013,10 +1123,22 @@ struct StepContext {
 @MainActor public final class SystemDesktop: LiveDesktop {
     public private(set) weak var capsule: LiveCapsule?
 
-    public init(capsule: LiveCapsule? = nil) { self.capsule = capsule }
+    public init(capsule: LiveCapsule? = nil) {
+        self.capsule = capsule
+        Task { [weak self] in
+            let names = await Task.detached(priority: .utility) { Self.readAppNames() }.value
+            self?.installed = names
+        }
+    }
 
     private lazy var halo = PointerHalo()
     public func pointer() -> CGPoint? { CGEvent(source: nil)?.location }
+    /// Off the main thread: a big page has thousands of elements.
+    public func names() async -> [NamedPlace] {
+        guard let pid = frontApp()?.pid, !LiveHardLines.isBlocked(bundleID: bundleID(pid: pid)) else { return [] }
+        let screen = display()
+        return await Task.detached(priority: .userInitiated) { LiveAccessibility.names(pid: pid, on: screen) }.value
+    }
     public func show(pointer: CGPoint) { halo.move(to: pointer) }
     public func showArrival(clicked: Bool) { halo.arrive(clicked: clicked) }
 
@@ -1035,6 +1157,24 @@ struct StepContext {
     public func clearMarks() { ScreenMarks.clear() }
     public var hasSketches: Bool { ScreenMarks.canvas.sketches > 0 }
     public func setVolume(_ change: VolumeChange) -> Int? { SystemVolume.set(change) }
+    /// Read once, away from the main thread, as there can be hundreds.
+    private var installed: [AppName] = []
+    public func appNames() -> [AppName] { installed }
+    private nonisolated static func readAppNames() -> [AppName] {
+        let files = FileManager.default
+        var names: [String: String] = [:]
+        for folder in appFolders {
+            for file in (try? files.contentsOfDirectory(atPath: folder)) ?? [] where file.hasSuffix(".app") {
+                for name in [String(file.dropLast(4)), files.displayName(atPath: folder + "/" + file).replacingOccurrences(of: ".app", with: "")] {
+                    names[name.lowercased()] = name
+                }
+            }
+        }
+        return names.values.map(AppName.init)
+    }
+    private nonisolated static let appFolders = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+                                                 NSHomeDirectory() + "/Applications", "/System/Library/CoreServices"]
+    public func press(_ key: MediaKey) -> Bool { SystemMedia.press(key) }
 
     /// From the pointer to the window that is about to come up, while it is being opened. It costs no time.
     public func showOpening(_ url: URL?, app: String?) {
@@ -1142,8 +1282,7 @@ struct StepContext {
         if let running = NSWorkspace.shared.runningApplications.first(where: {
             $0.activationPolicy == .regular && $0.localizedName?.lowercased() == wanted }) { return running.bundleURL }
         let files = FileManager.default
-        for folder in ["/Applications", "/System/Applications", "/System/Applications/Utilities",
-                       NSHomeDirectory() + "/Applications", "/System/Library/CoreServices"] {
+        for folder in appFolders {
             for file in (try? files.contentsOfDirectory(atPath: folder)) ?? [] where file.hasSuffix(".app") {
                 let path = folder + "/" + file
                 let names = [String(file.dropLast(4)), files.displayName(atPath: path)]

@@ -32,6 +32,8 @@ public protocol SpeechTarget: AnyObject, Sendable {
     /// The words so far of a sentence still being said, in the order of the sentences. A target that takes them works while the
     /// user speaks.
     func hear(soFar text: String, ticket: Int?)
+    /// The same before it is certain.
+    func hear(guess text: String, ticket: Int?)
     /// Words that began with `ticket` were lost. Whatever runs must not go on by itself, unless something newer has
     /// already replaced them.
     func stop(_ reason: String, ticket: Int?)
@@ -44,6 +46,7 @@ public protocol SpeechTarget: AnyObject, Sendable {
 
 public extension SpeechTarget {
     func hear(soFar text: String, ticket: Int?) {}
+    func hear(guess text: String, ticket: Int?) {}
 }
 
 public struct VoiceOptions: Sendable {
@@ -75,6 +78,9 @@ public struct VoiceOptions: Sendable {
     /// Push to talk: the microphone hands over sound in pieces, and the one under way at release still has the end of
     /// the last word. So it stays open this long after the release.
     public var releaseTail: TimeInterval = 0.15
+    /// Push to talk: whoever listens says when nothing more comes after the release, so the microphone need not stay open
+    /// for all of `releaseTail`. Only speech recognition on this Mac does.
+    var tellsWhenQuiet = false
     /// Push to talk: a connection can be gone without a sign, so between two sentences it is asked this often whether it
     /// is still there, and has `pongWithin` to answer. A press trusts none that has been silent for longer than both.
     public var pingEvery: TimeInterval = 15, pongWithin: TimeInterval = 5
@@ -363,6 +369,8 @@ actor VoiceEngine {
     private var microphoneOpenedAt: TimeInterval = 0
     /// Push to talk: when the key was let go, until the last piece of sound is in.
     private var releasedAt: TimeInterval?
+    /// Counts the releases, so an answer about an earlier one ends no later sentence.
+    private var release = 0
     private(set) var status: VoiceStatus = .off
     /// Those waiting for the end of the connection.
     private var overWaiters: [CheckedContinuation<Void, Never>] = []
@@ -517,6 +525,8 @@ actor VoiceEngine {
             admit()
             guard !isOver else { return }
             releasedAt = clock()
+            release += 1
+            if options.tellsWhenQuiet { post(TranscriptionProtocol.json(["type": LocalListener.released, "item_id": String(release)])) }
             return setStatus(.transcribing)
         }
         isEnding = true
@@ -910,6 +920,11 @@ actor VoiceEngine {
             // Sentences are taken in as they were said, so one that is still being transcribed comes first.
             if i == utterances.startIndex { target.hear(soFar: text, ticket: utterances[i].ticket) }
             if i == utterances.indices.last { onEvent(.partial(text)) }
+        case LocalListener.guess:
+            guard let id = event.item_id, let i = index(for: id), let text = event.transcript else { return }
+            if i == utterances.startIndex { target.hear(guess: text, ticket: utterances[i].ticket) }
+        case LocalListener.nothingMore:
+            if releasedAt != nil, event.item_id == String(release) { endTalking() }
         case prefix + "completed":
             let transcript = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             settle(event.item_id, transcript.isEmpty ? .empty : .text(transcript))

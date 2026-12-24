@@ -44,9 +44,9 @@ import XCTest
         XCTAssertFalse(options.profile.sendsTaskLog)
 
         let expectedCommands: Set<String> = [
-            "click", "drag", "scroll", "type", "key", "open_app", "wait", "move", "hold", "release",
+            "click", "click_each", "drag", "scroll", "type", "key", "open_app", "wait", "move", "hold", "release",
             "list_apps", "inspect", "note", "notes_rewrite", "answer", "ask_user", "done", "finish",
-            "cancel_current_task", "open_url", "if_said", "save_note", "mark", "draw", "clear_marks", "volume",
+            "cancel_current_task", "open_url", "if_said", "always_said", "save_note", "mark", "draw", "clear_marks", "volume", "media",
             "pen", "stamp", "write", "read_text", "over",
             "keep_picture", "keep_selection", "keep_text", "put", "shelf_file",
         ]

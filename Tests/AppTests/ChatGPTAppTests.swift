@@ -116,6 +116,36 @@ import XCTest
         XCTAssertEqual(backend.visionCalls, 0)
     }
 
+    func testAnotherWorkspaceCanRegisterWhileTheBrowserIsStuck() async throws {
+        let backend = try makeBackend()
+        await backend.accounts.set(.signedOut(remembered: "user@example.com"))
+        await backend.accounts.stall()
+        let model = AppModel(backend: backend)
+        model.draft.provider = .chatGPT
+        await settle { model.chatGPT == .signedOut(remembered: "user@example.com") }
+        XCTAssertFalse(model.canRegisterAnew)
+        model.signIn()
+        await settle { backend.opened.count == 1 }
+        XCTAssertTrue(model.canRegisterAnew)
+        model.signIn(another: true)
+        XCTAssertFalse(model.canRegisterAnew, "it is under way")
+        await settle { !model.signingIn }
+        let signIns = await backend.accounts.signIns
+        XCTAssertEqual(signIns, [false, true])
+        XCTAssertEqual(model.chatGPT, .signedIn(account))
+        XCTAssertNil(model.signInProblem)
+    }
+
+    func testAFirstSignInOffersNoOtherAccount() async throws {
+        let backend = try makeBackend()
+        await backend.accounts.stall()
+        let model = AppModel(backend: backend)
+        model.signIn()
+        await settle { backend.opened.count == 1 }
+        XCTAssertFalse(model.canRegisterAnew)
+        model.cancelSignIn()
+    }
+
     // MARK: Accounts and sessions
 
     func testSigningOutEndsTheSession() async throws {

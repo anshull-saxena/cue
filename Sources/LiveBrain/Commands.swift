@@ -52,6 +52,31 @@ public enum LiveCommand: Equatable, Sendable {
     case cancelCurrentTask
     /// Made ready while the user speaks: runs the moment they go on with exactly these words.
     indirect case ifSaid(String, LiveCommand)
+    /// These words always mean this when they are all that is said.
+    indirect case alwaysSaid(String, Taught)
+    /// The key on the keyboard for whatever plays.
+    case media(MediaKey)
+    /// Clicks what is there, then each next thing that looks the same, until so many are clicked.
+    case clickEach(x: Double, y: Double, times: Int)
+}
+
+/// What words mean that the model has taught.
+public enum Taught: Equatable, Sendable {
+    case step(LiveCommand)
+    /// A click on, or the opening of, what is named at the star.
+    case clickName, openName
+    /// They add nothing: what stands at the star counts alone.
+    case rest
+}
+
+public enum MediaKey: String, Sendable, CaseIterable { case playpause, next, previous }
+
+extension KeyChord {
+    /// Easy to undo or to see, and types nothing. Whatever sends, deletes or quits is left to the model each time.
+    var canAlwaysBeSaid: Bool {
+        if ["return", "numpadenter", "delete", "forwarddelete", "escape", "q"].contains(key) { return false }
+        return modifiers.contains(.cmd) || modifiers.contains(.ctrl) || ["pageup", "pagedown", "home", "end"].contains(key)
+    }
 }
 
 public struct Step: Equatable, Sendable {
@@ -89,9 +114,16 @@ struct CommandSpec {
     let help: String
     let params: [Param]
 
+    static let mostTimes = 50
+
     static let all: [CommandSpec] = [
         .init(name: "click", help: "Click a point.", params: xy + [
             .init(name: "kind", kind: .word(["left", "right", "double"]), help: "Default left.", optional: true)]),
+        .init(name: "click_each", help: "Click the thing at x y, and then by itself each next one that looks the same, as soon as the last one is gone "
+              + "and it comes up somewhere else, until times of them are clicked. For things that show up one at a time, such as targets in a "
+              + "game: Cue looks for them on its own, far faster than with a new image for each. Aim at a spot of its plain color. The result says how "
+              + "many were clicked. Never for anything that cannot be undone, such as Send, Buy or Delete.", params: xy + [
+            .init(name: "times", kind: .number, help: "1 to \(Self.mostTimes).")]),
         .init(name: "drag", help: "Press at x y, release at to_x to_y.", params: xy + [
             .init(name: "to_x", kind: .number, help: "Image pixels."),
             .init(name: "to_y", kind: .number, help: "Image pixels.")]),
@@ -125,6 +157,11 @@ struct CommandSpec {
               + "open, can you\": if_said scroll down | scroll 640 400 down 8. Up to 4 of them, for different words. Never for "
               + "anything that cannot be undone, such as a Send, Buy or Delete button.", params: [
             .init(name: "words | command", kind: .rest, help: "")]),
+        .init(name: "always_said", help: "Only when you are asked to teach Cue: words that always mean the same. words are all the user would say; command is one "
+              + "scroll, open_app, open_url, volume, media or key line, or click * or open_app * for whatever they name at the star, as in "
+              + "always_said click the * | click *. A lone star as the command means that the words around it add nothing: "
+              + "always_said can you * | *, or always_said * um * | * for one that may stand anywhere. They run at once, without asking you, and only on exactly these words.", params: [
+            .init(name: "words | command", kind: .rest, help: "")]),
         .init(name: "note", help: "Remember what an image shows for later turns; earlier images are not kept. Write it before you "
               + "scroll or move on from what you will need. These are yours, and gone when the task ends: what the user wants logged goes to save_note. Does not end the reply.", params: [.init(name: "text", kind: .rest, help: "")]),
         .init(name: "notes_rewrite", help: "Replace all your notes with a shorter version of them, when they are nearly full.",
@@ -155,6 +192,8 @@ struct CommandSpec {
         .init(name: "clear_marks", help: "Take away all you have marked and drawn. It also goes by itself when you or the user click, scroll or change the app.", params: []),
         .init(name: "volume", help: "The sound of the Mac itself, not of one app: a number from 0 to 100, up, down, mute or unmute. Never use the menu bar for it.", params: [
             .init(name: "change", kind: .rest, help: "")]),
+        .init(name: "media", help: "Press the media key for whatever plays on this Mac, also in an app that is not in front: playpause, next or previous. "
+              + "To play one certain song, click it instead.", params: [.init(name: "key", kind: .word(MediaKey.allCases.map(\.rawValue)), help: "")]),
         .init(name: "keep_picture", help: "Take a picture of the screen, or with x y w h only of that part, onto your shelf. This is how to take a "
               + "screenshot to send or paste: it makes no file.", params: [.init(name: "x y w h name", kind: .rest, help: "Region optional.")]),
         .init(name: "keep_selection", help: "Copy what is selected, such as text, a picture or files in Finder, onto your shelf.", params: [
@@ -246,6 +285,8 @@ extension Step {
         self.name = name
         switch name {
         case "click": command = .click(x: try number("x"), y: try number("y"), try word("kind", default: .left))
+        case "click_each":
+            command = .clickEach(x: try number("x"), y: try number("y"), times: Int(min(Double(CommandSpec.mostTimes), max(1, try number("times")))))
         case "drag": command = .drag(x: try number("x"), y: try number("y"), toX: try number("to_x"), toY: try number("to_y"))
         case "scroll":
             let amount = arguments["amount"] == nil ? 5 : try number("amount")
@@ -279,6 +320,11 @@ extension Step {
                 throw CommandError(message: "over: the number of the piece, then the words", code: CommandError.missingValue)
             }
             command = .over(piece, parts[1])
+        case "media":
+            guard let text = arguments["key"] as? String, let key = MediaKey(rawValue: text.lowercased()) else {
+                throw CommandError(message: "media: playpause, next or previous", code: CommandError.unsupportedValue)
+            }
+            command = .media(key)
         case "volume":
             guard let change = VolumeChange(try text("change")) else {
                 throw CommandError(message: "volume: a number from 0 to 100, up, down, mute or unmute", code: CommandError.unsupportedValue)
@@ -306,13 +352,27 @@ extension Step {
             command = .keepText(parts[1], name: parts[0])
         case "put": command = .put(name: (arguments["name"] as? String) ?? "")
         case "shelf_file": command = .shelfFile(name: (arguments["name"] as? String) ?? "")
-        case "if_said":
+        case "if_said", "always_said":
             let parts = try text("words | command").split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2, !Talking.words(parts[0]).isEmpty else {
-                throw CommandError(message: "if_said: write the words, then |, then the command", code: CommandError.missingValue)
+                throw CommandError(message: "\(name): write the words, then |, then the command", code: CommandError.missingValue)
+            }
+            let named: [String: Taught] = ["click *": .clickName, "open_app *": .openName, "*": .rest]
+            if name == "always_said", let kind = named[Self.normalize(parts[1])] {
+                guard Phrases.pattern(parts[0], kind) != nil || kind == .rest && Phrases.filler(parts[0]) != nil else {
+                    throw CommandError(message: "always_said: write one * for the name, with a word beside it", code: CommandError.missingValue)
+                }
+                command = .alwaysSaid(parts[0], kind)
+                return
             }
             let then = try Step(line: parts[1])
             switch then.command {
+            case .scroll where name == "always_said", .openApp where name == "always_said", .openURL where name == "always_said",
+                 .volume where name == "always_said", .media where name == "always_said":
+                command = .alwaysSaid(parts[0], .step(then.command))
+            case .key(let chord) where name == "always_said" && chord.canAlwaysBeSaid: command = .alwaysSaid(parts[0], .step(then.command))
+            case _ where name == "always_said":
+                throw CommandError(message: "always_said: not for that command", code: CommandError.unsupportedValue)
             case .click, .drag, .scroll, .move, .openApp, .openURL: command = .ifSaid(parts[0], then.command)
             default: throw CommandError(message: "if_said: only click, drag, scroll, move, open_app or open_url", code: CommandError.unsupportedValue)
             }
@@ -386,6 +446,9 @@ extension Step {
         case .click(let x, let y, let kind):
             let (px, py) = try point(x, y)
             converted = .click(x: px, y: py, kind)
+        case .clickEach(let x, let y, let times):
+            let (px, py) = try point(x, y)
+            converted = .clickEach(x: px, y: py, times: times)
         case .drag(let x, let y, let toX, let toY):
             let (px, py) = try point(x, y)
             let (ptx, pty) = try point(toX, toY)
@@ -428,10 +491,13 @@ extension Step {
         case .answer(let text, let at?):
             let (px, py) = try point(at.x, at.y)
             converted = .answer(text, at: CGPoint(x: px, y: py))
+        case .alwaysSaid(let words, let then):
+            if case .step(let command) = then { converted = .alwaysSaid(words, .step(try Step(name: name, command: command).scaled(from: space, to: imageSize).command)) }
+            else { converted = self.command }
         case .ifSaid(let words, let then):
             converted = .ifSaid(words, try Step(name: name, command: then).scaled(from: space, to: imageSize).command)
         case .type, .key, .openApp, .openURL, .wait, .listApps, .inspect(nil), .askUser, .note, .rewriteNotes, .saveNote, .answer(_, nil), .done, .finish, .cancelCurrentTask,
-             .mark, .clearMarks, .readText(nil), .over, .volume, .keepPicture(nil, _), .keepSelection, .keepText, .put, .shelfFile:
+             .mark, .clearMarks, .readText(nil), .over, .volume, .media, .keepPicture(nil, _), .keepSelection, .keepText, .put, .shelfFile:
             converted = command
         }
         return Step(name: name, command: converted)
@@ -479,7 +545,7 @@ extension Step {
     private static let multiline: Set<String> = ["note", "notes_rewrite", "save_note", "keep_text", "write", "over"]
 
     private static let listMarker = try! NSRegularExpression(pattern: #"^(?:[-*\u2022]|\d{1,2}[.)])\s+"#)
-    private static let pointerVerb = try! NSRegularExpression(pattern: #"^(?:click|drag|scroll|wait|move|hold|release|inspect)\b"#)
+    private static let pointerVerb = try! NSRegularExpression(pattern: #"^(?:click|click_each|drag|scroll|wait|move|hold|release|inspect)\b"#)
 
     /// Strips harmless formatting models add around a command: list markers, wrapping backticks, and
     /// commas, parentheses or a final period around coordinates. Typed text is never changed.
@@ -532,6 +598,7 @@ extension Step {
     /// The verb shown in the status capsule and timing events.
     public var verb: String {
         switch command {
+        case .clickEach: return "click"
         case .click(_, _, let kind): return kind == .left ? "click" : kind == .double ? "double_click" : "right_click"
         case .drag: return "drag"
         case .scroll: return "scroll"
@@ -541,8 +608,8 @@ extension Step {
         case .openURL: return "open_url"
         case .wait: return "wait"
         case .done: return "done"
-        case .move, .hold, .release, .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .finish, .cancelCurrentTask, .ifSaid,
-             .mark, .draw, .sketch, .readText, .over, .clearMarks, .volume, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: return name
+        case .move, .hold, .release, .listApps, .inspect, .askUser, .note, .rewriteNotes, .saveNote, .answer, .finish, .cancelCurrentTask, .ifSaid, .alwaysSaid,
+             .mark, .draw, .sketch, .readText, .over, .clearMarks, .volume, .media, .keepPicture, .keepSelection, .keepText, .put, .shelfFile: return name
         }
     }
 
@@ -554,6 +621,7 @@ extension Step {
         case .keepPicture: return "Taking a picture"
         case .put: return "Pasting"
         case .volume: return "Setting the volume"
+        case .media(let key): return key == .playpause ? "Play or pause" : key == .next ? "Next track" : "Previous track"
         case .readText: return "Reading the page"
         case .openURL(let url): return url.host.map { "Opening \($0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0)" }
         default: return nil
@@ -562,7 +630,7 @@ extension Step {
 
     var coordinates: [(Double, Double)] {
         switch command {
-        case .click(let x, let y, _), .scroll(let x, let y, _, _), .move(let x, let y), .hold(let x, let y), .release(let x, let y): return [(x, y)]
+        case .click(let x, let y, _), .clickEach(let x, let y, _), .scroll(let x, let y, _, _), .move(let x, let y), .hold(let x, let y), .release(let x, let y): return [(x, y)]
         case .drag(let x, let y, let toX, let toY): return [(x, y), (toX, toY)]
         default: return []
         }
@@ -609,19 +677,22 @@ public enum LivePrompt {
     fit it to what they are doing. Do not bring up the AI model or the company behind it; only if they ask for exactly that, say that Cue works with the \
     model they have chosen in its settings, and which kinds there are: ChatGPT, OpenAI, Claude or a local one.
     You see screen images; the newest one is the current screen.
+    You act with the apps on this Mac, as the user would with their own hands. Whatever an app or website can do, you can do by using it there: \
+    asked to play a song that is on the screen in a music app, double-click it or press its play button. Never ask for a file, an upload, a connection \
+    or access instead, and never say that you cannot do what a click or a key on the screen would do. An answer is for a question, not in place of an action.
     Coordinates are pixels of that image, origin at the top left. Aim at the center of the target.
     New words from the user during a task correct or extend it: plan the remaining commands again from the current screen.
     An instruction may reach you while the user is still speaking it. Do at once, in order, every part that is already complete
     and clear, as if it were a task of its own, and leave a last part alone that may still change: the rest follows. Write done when
     nothing more can be done yet. Before that done, always think ahead: from the screen, the app and the words so far, give if_said lines for
-    the two to four things they are most likely to say next, in the short words people use, such as scroll down or first video. What was sent for earlier words is done: never repeat it. While they still speak, do nothing that cannot
+    the two to four things they are most likely to say next, in the short words people use, such as scroll down or first video. They do not count towards the lines of a reply. For things that come up one at a time and look the same, use click_each once instead of a click for each. What was sent for earlier words is done: never repeat it. While they still speak, do nothing that cannot
     be undone, such as sending, buying, deleting, sharing or overwriting: that waits until you are told that the instruction is complete.
     Words not meant for you, such as talk with someone else, change nothing: go on with the task, or write done if there is none.
     To open a website use open_url, never the address bar. A browser's own pages, such as its history, open with their shortcut.
     When the user asks about something on the screen, what matters in it, or where something is, show it as well as say it: mark the \
     words that matter, draw a circle or an arrow with a few words, then answer. Drawings lie over the screen and change nothing; mark it \
     in the document itself only when they ask for that.
-    Whatever is best seen is drawn, not typed. Asked to draw, doodle, decorate or play, or when a picture explains it better, such as a diagram, a graph, \
+    Whatever is best seen is drawn, not typed. Asked to draw, doodle, decorate or play a game with you, or when a picture explains it better, such as a diagram, a graph, \
     a shape in geometry or a path to follow, use pen, stamp and write right on the screen, large, where little is in the way. Never make pictures, \
     boards or tables out of characters in an answer. Drawing lines do not count towards the lines of a reply, so finish the whole drawing in one.
     For a game such as tic-tac-toe or hangman, draw the board with pen, number its free squares small with write, and make your move and theirs with stamp or write. \
@@ -657,6 +728,30 @@ public enum LivePrompt {
     Commands:
 
     """ + CommandSpec.all.map(\.usage).joined(separator: "\n")
+
+    /// Asks for nothing but words to remember, beside the work, so that no task waits for it. Without an app: for every app.
+    static func lesson(app: String? = nil, languages: [String]) -> String {
+        """
+        This is no task and the image is empty. Teach Cue words that the user will say again and again, so that it can act on them without asking you. \
+        Write only always_said lines, one per line, then done. The limit on lines does not count here. \
+        \(languages.isEmpty ? "Use English." : "The user speaks \(languages.joined(separator: " and ")), also mixed in one sentence; for Hindi write each both in Devanagari and in Latin letters.") \
+        Use the short ways people really say it to a voice assistant, two to four for each thing. Leave out can you, please and the like in the lines themselves, as those are taught once.
+        \(app.map { """
+        Only for the app \($0), as everything else is known already: what its own keyboard shortcuts do, with key. Whichever of these it has: \
+        new tab, next and previous tab, close tab, reopen a closed tab, go back and forward, reload, new window, next window, full screen, zoom in and out, \
+        find, copy, cut, paste, undo, redo, select all, save, settings, sidebar, top and bottom of the page, and what is particular to it. \
+        Only shortcuts you are sure of. Never one that sends, submits, deletes, quits or cannot be undone, and never words that could just as well mean something else there.
+        """ } ?? """
+        First words that add nothing at the start or end, such as can you, could you, please, okay, so, now, for me, each as always_said can you * | *. \
+        Then fillers and swear words that may stand anywhere, each as always_said * um * | *. Never a word that changes the meaning, such as not, don't, if, when, after or stop.
+        Open, open up, go to, start or switch to something by its name, with open_app *. Click, press or tap something by its name, with click *.
+        Scroll down and up, plain with 8 lines, a little with 3, a lot with 25. Volume up, down, mute, unmute, half and full. \
+        Play, pause and resume with media playpause; next and previous song with media next and media previous.
+        The twenty-five websites people open most, with open_url, one line each: always_said open youtube | open_url https://www.youtube.com. \
+        Leave out those that are usually an app on the Mac.
+        """)
+        """
+    }
 
     /// Small models copy the placeholders of a syntax line, as in "click <389, 640>", so they are shown real lines instead.
     private static let localExamples = [

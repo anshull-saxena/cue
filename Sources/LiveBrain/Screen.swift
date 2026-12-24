@@ -86,9 +86,13 @@ public protocol LiveFrameSource: AnyObject, Sendable {
     var latest: LiveFrame? { get }
     /// Time up to which `latest` is known to show the current screen, changed or not.
     var checkedAt: Double { get }
+    /// Pictures as fast as they come, while Cue follows something on the screen by itself.
+    func hurry(_ on: Bool)
 }
 
 extension LiveFrameSource {
+    public func hurry(_ on: Bool) {}
+
     /// The newest frame once the screen is known up to `time`. Returns nil only when cancelled or no frame ever came.
     /// A click whose result is already on the screen does not wait for `time`: one check later, if the picture still holds.
     func settled(at time: Double, after click: ClickResult? = nil, timeout: Double = 600) async -> LiveFrame? {
@@ -184,6 +188,15 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
     private let scaler = FrameScaler()
     private let originals = OriginalStore()
     private let onFailure: @Sendable () -> Void
+    private var configuration: SCStreamConfiguration?, fps: Int32 = 30
+    static let hurriedFPS: Int32 = 60
+
+    public func hurry(_ on: Bool) {
+        let (stream, configuration) = lock.withLock { (source as? SCStream, self.configuration) }
+        guard let stream, let configuration else { return }
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: on ? Self.hurriedFPS : fps)
+        stream.updateConfiguration(configuration) { _ in }
+    }
 
     public init(onFailure: @escaping @Sendable () -> Void) { self.onFailure = onFailure }
 
@@ -211,6 +224,7 @@ public final class LiveScreen: NSObject, LiveFrameSource, SCStreamOutput, SCStre
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "cue.live.screen", qos: .userInteractive))
+        lock.withLock { (self.configuration, self.fps) = (configuration, fps) }
         // Known before it runs, so also a failure during the start is noticed.
         guard begin(stream) else { throw Rejection.streamStalled }
         try await stream.startCapture()

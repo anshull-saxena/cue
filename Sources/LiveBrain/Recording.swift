@@ -186,6 +186,7 @@ extension LiveCommand {
     var recorded: [String: Any] {
         switch self {
         case .click(let x, let y, let kind): return ["x": x, "y": y, "kind": kind.rawValue]
+        case .clickEach(let x, let y, let times): return ["x": x, "y": y, "times": times]
         case .drag(let x, let y, let toX, let toY): return ["x": x, "y": y, "to_x": toX, "to_y": toY]
         case .scroll(let x, let y, let direction, let amount): return ["x": x, "y": y, "direction": direction.rawValue, "amount": amount]
         case .type(let text): return ["text": text]
@@ -193,6 +194,8 @@ extension LiveCommand {
         case .openApp(let name): return ["name": name]
         case .openURL(let url): return ["address": url.absoluteString]
         case .ifSaid(let words, let then): return ["words": words, "then": Step.name(of: then), "args": then.recorded]
+        case .alwaysSaid(let words, .step(let then)): return ["words": words, "then": Step.name(of: then), "args": then.recorded]
+        case .alwaysSaid(let words, let kind): return ["words": words, "then": kind == .clickName ? "click" : kind == .openName ? "open_app" : "rest"]
         case .wait(let ms): return ["ms": ms]
         case .move(let x, let y), .hold(let x, let y), .release(let x, let y): return ["x": x, "y": y]
         case .inspect(let region):
@@ -211,6 +214,7 @@ extension LiveCommand {
             }
         case .readText(let region): return region.map { ["x": $0.minX, "y": $0.minY, "w": $0.width, "h": $0.height] } ?? [:]
         case .over(let piece, let text): return ["piece": piece, "text": text]
+        case .media(let key): return ["key": key.rawValue]
         case .volume(let change): return ["change": change.description]
         case .answer(let text, let at): return at.map { ["text": text, "x": $0.x, "y": $0.y] } ?? ["text": text]
         case .finish(let status, let remark): return ["status": status.rawValue, "remark": remark]

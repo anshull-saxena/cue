@@ -175,6 +175,7 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(LivePrompt.instructions.contains("At most 6 lines"))
         XCTAssertTrue(LivePrompt.instructions.contains("Each line runs as soon as it is complete"))
         XCTAssertFalse(LivePrompt.instructions.contains("confirm"), "no command waits for approval")
+        XCTAssertTrue(LivePrompt.instructions.contains("Never ask for a file, an upload, a connection"), "the app on the screen does the work")
         XCTAssertEqual(LivePrompt.instructions.components(separatedBy: "cancel_current_task").count, 2, "declared once")
         XCTAssertFalse(LivePrompt.instructions.contains("\\\\"), "a line break in type is one backslash and n")
     }

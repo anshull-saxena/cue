@@ -28,6 +28,16 @@ package enum TierMemory {
     }
 }
 
+/// Remembers, per host and model, that the server refused the mark that says how far a prompt may be cached.
+package enum CacheMemory {
+    private static let lock = NSLock()
+    private static var refused: Set<String> = []
+
+    package static func markRefused(_ key: String) { lock.withLock { _ = refused.insert(key) } }
+    package static func isRefused(_ key: String) -> Bool { lock.withLock { refused.contains(key) } }
+    package static func reset() { lock.withLock { refused = [] } }
+}
+
 /// Keeps priming to one request per host and model within `minInterval`.
 package enum PrimeThrottle {
     private static let lock = NSLock()

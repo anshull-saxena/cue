@@ -48,10 +48,14 @@ actor FakeAccounts: ChatGPTAccounts {
     func set(_ status: ChatGPTStatus) { self.status = status; change?(status) }
     func answer(_ next: Result<ChatGPTAccount, Error>) { self.next = next }
     func failRevocation() { isTold = false }
+    /// The browser shows an error of its own and never comes back.
+    func stall() { stalls = true }
+    private var stalls = false
     func observe(_ change: @escaping @Sendable (ChatGPTStatus) -> Void) { self.change = change }
     func signIn(another: Bool, open: @escaping @Sendable (URL) async -> Bool) async throws -> ChatGPTAccount {
         signIns.append(another)
         _ = await open(URL(string: "https://auth.openai.com/")!)
+        if stalls, !another { try await Task.sleep(nanoseconds: 60_000_000_000) }
         let account = try next.get()
         set(.signedIn(account))
         return account

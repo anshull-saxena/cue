@@ -209,6 +209,538 @@ import XCTest
         XCTAssertEqual(sink.actions.count, 1, "not again")
     }
 
+    /// Says a whole sentence and lets go of the key.
+    private func say(_ text: String) throws {
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: text, isOver: false, ticket: ticket)
+        brain.gate.endListening()
+        brain.hear(soFar: text, isOver: true, ticket: ticket)
+    }
+    /// The page moves a moment after each scroll, unless it is at its end.
+    private func movePage(at count: Int) async {
+        _ = await waitUntil { self.sink.actions.count == count }
+        frames.latest = makeFrame(id: count + 1, signature: [UInt8](repeating: UInt8(count * 60), count: 2560))
+    }
+    private func learnToScroll() async throws {
+        frames.latest = makeFrame(id: 1, signature: [UInt8](repeating: 200, count: 2560))
+        model.answer = { words, _ in words.lowercased().contains("scroll down") ? ["scroll 100 60 down 8", "always_said scroll down | scroll 100 60 down 8", "done"] : ["done"] }
+        try say("Scroll down")
+        await movePage(at: 1)
+        let ended = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertTrue(ended)
+    }
+
+    /// The model has said once what these words always mean here. After that nobody has to ask it.
+    func testAScrollTheModelKnowsForThisWindowNeedsNoRequest() async throws {
+        try await learnToScroll()
+        let asked = model.requests.count
+        let said = nowMs()
+        try say("scroll down.")
+        _ = await waitUntil { self.sink.actions.count == 2 }
+        XCTAssertLessThan(nowMs() - said, 100)
+        await movePage(at: 2)
+        let ended = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(sink.actions.count, 2)
+        XCTAssertEqual(model.requests.count, asked, "no request")
+        XCTAssertEqual(events.kinds().last, .finished)
+    }
+
+    /// The key is still down: the scroll is done, and the model hears the rest.
+    func testMoreWordsAfterAKnownScrollGoToTheModel() async throws {
+        try await learnToScroll()
+        model.answer = { words, _ in words.contains("comments") ? ["click 20 20", "done"] : ["done"] }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Scroll down", isOver: false, ticket: ticket)
+        await movePage(at: 2)
+        await pause(300)
+        XCTAssertTrue(brain.isTaskOpen, "more may come")
+        brain.gate.endListening()
+        brain.hear(soFar: "Scroll down to the comments", isOver: true, ticket: ticket)
+        let clicked = await waitUntil { self.sink.actions.count == 3 }
+        XCTAssertTrue(clicked)
+        guard case .click = sink.actions[2] else { return XCTFail("\(sink.actions)") }
+    }
+
+    func testAnythingElseThanTheKnownWordsGoesToTheModel() async throws {
+        try await learnToScroll()
+        model.answer = { _, _ in ["done"] }
+        for text in ["Don't scroll down", "Scroll down to the comments", "Scroll", "Again"] {
+            let asked = model.requests.count
+            try say(text)
+            let heard = await waitUntil { self.model.requests.count > asked && !self.brain.isTaskOpen }
+            XCTAssertTrue(heard, text)
+            XCTAssertEqual(sink.actions.count, 1, text)
+        }
+    }
+
+    /// The words mean the same everywhere. Where the model aimed says nothing about another window, so the pointer decides,
+    /// or the middle.
+    func testAKnownScrollWorksInAnotherWindowToo() async throws {
+        try await learnToScroll()
+        let asked = model.requests.count
+        desktop.windowList = [WindowStamp(id: 7, pid: 42, bounds: CGRect(x: 20, y: 10, width: 100, height: 60), isOwn: false)]
+        for (index, pointer) in [nil, CGPoint(x: 30, y: 20), CGPoint(x: 190, y: 110)].enumerated() {
+            desktop.pointerAt = pointer
+            let before = sink.actions.count
+            try say("Scroll down")
+            _ = await waitUntil { self.sink.actions.count > before }
+            frames.latest = makeFrame(id: index + 2, signature: [UInt8](repeating: UInt8(index * 60), count: 2560))
+            _ = await waitUntil { !self.brain.isTaskOpen }
+            let points = sink.actions.dropFirst(before).compactMap { action -> CGPoint? in if case .scroll(let point, _) = action { return point } else { return nil } }
+            XCTAssertEqual(points.first, index == 1 ? CGPoint(x: 30, y: 20) : CGPoint(x: 70, y: 40), "\(index)")
+        }
+        XCTAssertEqual(model.requests.count, asked, "no request")
+    }
+
+    func testAKnownScrollDoesNotGoWhereSomethingElseIsInFront() async throws {
+        try await learnToScroll()
+        model.answer = { _, _ in ["done"] }
+        let old = desktop.windowList
+        let changes: [(String, [WindowStamp])] = [
+            ("another app", [WindowStamp(id: 2, pid: 43, bounds: old[0].bounds, isOwn: false)]),
+            ("a dialog over it", [WindowStamp(id: 9, pid: 42, bounds: CGRect(x: 50, y: 30, width: 100, height: 60), isOwn: false, layer: 8)] + old),
+        ]
+        for (name, windows) in changes {
+            desktop.windowList = windows
+            let asked = model.requests.count
+            try say("Scroll down")
+            let heard = await waitUntil { self.model.requests.count > asked && !self.brain.isTaskOpen }
+            XCTAssertTrue(heard, name)
+            XCTAssertEqual(sink.actions.count, 1, name)
+        }
+    }
+
+    /// At the end of a page nothing moves, and that is for the model to say.
+    func testAKnownScrollThatMovesNothingAsksTheModel() async throws {
+        try await learnToScroll()
+        let asked = model.requests.count
+        model.answer = { _, _ in ["answer You are at the end."] }
+        try say("Scroll down")
+        let told = await waitUntil { self.model.requests.count > asked && !self.brain.isTaskOpen }
+        XCTAssertTrue(told)
+        XCTAssertEqual(sink.actions.count, 2)
+    }
+
+    func testAKnownScrollKeepsToBlockedAppsAndStop() async throws {
+        try await learnToScroll()
+        model.answer = { _, _ in ["done"] }
+        desktop.front = (42, "com.1password.1password")
+        desktop.bundles = [42: "com.1password.1password"]
+        try say("Scroll down")
+        _ = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertEqual(sink.actions.count, 1, "off limits")
+        desktop.front = (42, "com.example.editor")
+        desktop.bundles = [42: "com.example.editor"]
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        let stop = brain.gate.takeOver(escape: true)
+        brain.stopTask(.takeoverEscape, advance: false, ticket: stop)
+        brain.hear(soFar: "Scroll down", isOver: true, ticket: ticket)
+        await pause()
+        XCTAssertEqual(sink.actions.count, 1, "said before the stop")
+    }
+
+    func testOnlyWhatIsEasyToUndoCanAlwaysBeReady() {
+        for line in ["scroll 1 1 down", "open_app Mail", "open_url x.com", "volume up", "media next", "key cmd+t", "key ctrl+tab", "key pagedown"] {
+            XCTAssertNoThrow(try Step(line: "always_said go | " + line), line)
+        }
+        for line in ["click 1 1", "drag 1 1 9 9", "type hello", "key return", "key cmd+return", "key cmd+delete", "key cmd+q", "key escape", "key a", "key space",
+                     "answer Hello", "cancel_current_task", "save_note Hello"] {
+            XCTAssertThrowsError(try Step(line: "always_said go | " + line), line)
+        }
+    }
+
+    // MARK: Words that need no request
+
+    private static let lessons = ["always_said can you * | *", "always_said * please | *", "always_said scroll down | scroll 100 60 down 8", "always_said volume up | volume up",
+                                  "always_said next song | media next", "always_said pause | media playpause", "always_said new tab | key cmd+t",
+                                  "always_said open * | open_app *", "always_said open youtube | open_url youtube.com", "always_said click * | click *"]
+    private func learnAll() async throws {
+        frames.latest = makeFrame(id: 1, signature: [UInt8](repeating: 200, count: 2560))
+        model.answer = { _, _ in Self.lessons + ["done"] }
+        try say("Hello")
+        let ended = await waitUntil { !self.brain.isTaskOpen && self.model.requests.count > 0 }
+        XCTAssertTrue(ended)
+        desktop.installed = ["notes", "google chrome"]
+        model.answer = { _, _ in ["done"] }
+    }
+
+    func testTaughtWordsRunWithoutARequest() async throws {
+        try await learnAll()
+        let asked = model.requests.count
+        for text in ["Next song", "Can you pause, please?", "Volume up.", "Open Notes", "Can you open Google Chrome please", "Open YouTube"] {
+            let said = nowMs()
+            try say(text)
+            let ended = await waitUntil { !self.brain.isTaskOpen }
+            XCTAssertTrue(ended, text)
+            XCTAssertLessThan(nowMs() - said, 100, text)
+        }
+        XCTAssertEqual(desktop.pressed, [.next, .playpause])
+        XCTAssertEqual(desktop.volumes, [.up])
+        XCTAssertEqual(desktop.opened, ["notes", "google chrome", "https://youtube.com"])
+        XCTAssertEqual(model.requests.count, asked, "no request")
+        XCTAssertEqual(events.kinds().last, .finished)
+    }
+
+    func testAShortcutIsKnownOnlyInItsApp() async throws {
+        try await learnAll()
+        let asked = model.requests.count
+        try say("New tab")
+        let pressed = await waitUntil { self.sink.actions.count == 1 }
+        XCTAssertTrue(pressed)
+        frames.latest = makeFrame(id: 2, signature: [UInt8](repeating: 40, count: 2560))
+        _ = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertEqual(model.requests.count, asked)
+        (desktop.front, desktop.bundles) = ((42, "com.example.other"), [42: "com.example.other"])
+        try say("New tab")
+        let heard = await waitUntil { self.model.requests.count > asked && !self.brain.isTaskOpen }
+        XCTAssertTrue(heard)
+        XCTAssertEqual(sink.actions.count, 1)
+    }
+
+    /// More, fewer or other words are for the model, as is an app that is not there.
+    func testOtherWordsStillGoToTheModel() async throws {
+        try await learnAll()
+        for text in ["Don't pause", "Pause the video in five minutes", "Can you", "Please", "Open the second one", "Next", "Can you not open Notes"] {
+            let asked = model.requests.count
+            try say(text)
+            let heard = await waitUntil { self.model.requests.count > asked && !self.brain.isTaskOpen }
+            XCTAssertTrue(heard, text)
+        }
+        XCTAssertEqual(desktop.pressed, [])
+        XCTAssertEqual(desktop.opened, [])
+        XCTAssertEqual(sink.actions, [])
+    }
+
+    /// The key is held down all the while.
+    func testKnownWordsRunOneAfterAnotherWhileSpeaking() async throws {
+        try await learnAll()
+        let asked = model.requests.count, ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Can you scroll down", isOver: false, ticket: ticket)
+        let scrolled = await waitUntil { self.sink.actions.count == 1 }
+        XCTAssertTrue(scrolled)
+        frames.latest = makeFrame(id: 2, signature: [UInt8](repeating: 40, count: 2560))
+        await pause(200)
+        brain.hear(soFar: "Can you scroll down, volume up", isOver: false, ticket: ticket)
+        let louder = await waitUntil(0.1) { self.desktop.volumes == [.up] }
+        XCTAssertTrue(louder)
+        brain.gate.endListening()
+        brain.hear(soFar: "Can you scroll down, volume up, next song", isOver: true, ticket: ticket)
+        let ended = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(desktop.pressed, [.next])
+        XCTAssertEqual(sink.actions.count, 1, "nothing twice")
+        XCTAssertEqual(model.requests.count, asked)
+    }
+
+    /// The model still looks whether the click before has worked. That look can wait.
+    func testKnownWordsDoNotWaitForAFinalLook() async throws {
+        try await learnAll()
+        model.answer = { words, _ in words.contains("second") ? ["click 20 20", "done"] : ["done"] }
+        try say("Choose the second one")
+        _ = await waitUntil { self.sink.actions.count == 1 }
+        model.delay = 600_000_000
+        let asked = model.requests.count
+        let looking = await waitUntil { self.model.requests.count > asked }
+        XCTAssertTrue(looking)
+        let said = nowMs()
+        try say("Next song")
+        let pressed = await waitUntil { self.desktop.pressed == [.next] }
+        XCTAssertTrue(pressed)
+        XCTAssertLessThan(nowMs() - said, 100)
+        let ended = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(sink.actions.count, 1, "nothing twice")
+        XCTAssertEqual(desktop.pressed, [.next])
+    }
+
+    /// What was asked first has not happened yet, so what comes after it has to wait.
+    func testKnownWordsDoNotOvertakeWorkUnderWay() async throws {
+        try await learnAll()
+        model.delay = 300_000_000
+        model.answer = { words, _ in words.contains("second") ? ["click 20 20", "done"] : ["done"] }
+        let asked = model.requests.count
+        try say("Choose the second one")
+        _ = await waitUntil { self.model.requests.count > asked }
+        try say("Next song")
+        await pause(100)
+        XCTAssertEqual(desktop.pressed, [])
+    }
+
+    func testEscStopsKnownWords() async throws {
+        try await learnAll()
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Next", isOver: false, ticket: ticket)
+        let stop = brain.gate.takeOver(escape: true)
+        brain.stopTask(.takeoverEscape, advance: false, ticket: stop)
+        brain.hear(soFar: "Next song", isOver: true, ticket: ticket)
+        await pause(200)
+        XCTAssertEqual(desktop.pressed, [])
+    }
+
+    /// One request for each app, beside the task, and another session knows the words as well.
+    func testTheModelTeachesBesideTheWork() async throws {
+        let model = model, memory = PhraseMemory()
+        func session() -> LiveBrain {
+            let brain = LiveBrain(options: LiveOptions(), key: "k", frames: frames, desktop: desktop, sink: sink, log: nil, onEvent: { _ in },
+                                  reader: { try await model.reply($0, first: $2, line: $3) }, memory: memory, teaches: true)
+            brain.start()
+            return brain
+        }
+        model.answer = { words, _ in words.contains("Teach Cue") ? Self.lessons + ["click 20 20", "key return", "done"] : ["done"] }
+        brain.shutdown()
+        brain = session()
+        try say("Hello")
+        let taught = await waitUntil { !self.brain.isTaskOpen && !memory.phrases.known.isEmpty && memory.phrases.patterns.count == 4 }
+        XCTAssertTrue(taught)
+        await pause()
+        XCTAssertEqual(sink.actions, [], "a lesson does nothing")
+        XCTAssertEqual(model.requests.filter { $0.contains("Teach Cue") }.count, 2, "once for all apps and once for this one")
+        brain.shutdown()
+        brain = session()
+        let asked = model.requests.count
+        try say("Next song")
+        _ = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertEqual(desktop.pressed, [.next])
+        XCTAssertEqual(model.requests.count, asked)
+    }
+
+    // MARK: Before the sentence is over
+
+    /// The key is down all the while, and nobody waits for the model or for the end.
+    func testOpeningRunsWithTheNameItself() async throws {
+        try await learnAll()
+        desktop.installed = ["google", "google chrome", "notes"]
+        let asked = model.requests.count
+        for (text, opened) in [("Can you open YouTube", "https://youtube.com"), ("open notes", "notes")] {
+            let ticket = try XCTUnwrap(brain.gate.listen()), before = desktop.opened.count
+            brain.hear(guess: "Can you", ticket: ticket)
+            brain.hear(guess: "Can you open", ticket: ticket)
+            await pause(20)
+            XCTAssertEqual(desktop.opened.count, before)
+            let said = nowMs()
+            brain.hear(guess: text, ticket: ticket)
+            let isOpen = await waitUntil { self.desktop.opened.count == before + 1 }
+            XCTAssertTrue(isOpen, text)
+            XCTAssertLessThan(nowMs() - said, 50, text)
+            XCTAssertEqual(desktop.opened.last, opened)
+            brain.gate.endListening()
+            brain.hear(soFar: text, isOver: true, ticket: ticket)
+            let ended = await waitUntil { !self.brain.isTaskOpen }
+            XCTAssertTrue(ended)
+            XCTAssertEqual(desktop.opened.count, before + 1, "once")
+        }
+        XCTAssertEqual(model.requests.count, asked)
+    }
+
+    /// The model still thinks about the first half. Opening something does not wait for that, and the first half is not lost.
+    func testOpeningDoesNotWaitForTheTalkBeforeIt() async throws {
+        try await learnAll()
+        model.delay = 500_000_000
+        let asked = model.requests.count, ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Okay, so you can see my screen,", isOver: false, ticket: ticket)
+        _ = await waitUntil { self.model.requests.count > asked }
+        await pause(50)
+        let said = nowMs()
+        brain.hear(guess: "Okay, so you can see my screen, can you open YouTube", ticket: ticket)
+        let opened = await waitUntil { !self.desktop.opened.isEmpty }
+        XCTAssertTrue(opened)
+        XCTAssertLessThan(nowMs() - said, 60)
+        brain.gate.endListening()
+        brain.hear(soFar: "Okay, so you can see my screen, can you open YouTube", isOver: true, ticket: ticket)
+        let ended = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(desktop.opened, ["https://youtube.com"], "once")
+        XCTAssertTrue(model.requests.dropFirst(asked + 1).contains { $0.contains("see my screen") }, "the model still hears all of it: \(model.requests)")
+    }
+
+    /// Only opening goes ahead, and only for a request of its own.
+    func testNothingElseGoesBeforeEarlierWords() async throws {
+        try await learnAll()
+        model.delay = 400_000_000
+        for rest in ["can you pause", "can you click send", "can you new tab", "but don't open YouTube", "and never open YouTube"] {
+            let asked = model.requests.count, ticket = try XCTUnwrap(brain.gate.listen())
+            brain.hear(soFar: "Choose the second one", isOver: false, ticket: ticket)
+            _ = await waitUntil { self.model.requests.count > asked }
+            brain.hear(guess: "Choose the second one " + rest, ticket: ticket)
+            brain.hear(soFar: "Choose the second one " + rest, isOver: false, ticket: ticket)
+            await pause(100)
+            XCTAssertEqual(desktop.pressed, [], rest)
+            XCTAssertEqual(desktop.opened, [], rest)
+            XCTAssertEqual(sink.actions, [], rest)
+            brain.gate.endListening()
+            brain.stopTask(.takeoverEscape, advance: false, ticket: brain.gate.takeOver(escape: true))
+            _ = await waitUntil { !self.brain.isTaskOpen }
+        }
+    }
+
+    /// "Google" may still become "Google Chrome".
+    func testANameThatMayGoOnWaitsAMoment() async throws {
+        try await learnAll()
+        desktop.installed = ["google", "google chrome"]
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(guess: "Open Google", ticket: ticket)
+        brain.hear(soFar: "Open Google", isOver: false, ticket: ticket)
+        await pause(150)
+        XCTAssertEqual(desktop.opened, [])
+        brain.hear(soFar: "Open Google Chrome", isOver: false, ticket: ticket)
+        let opened = await waitUntil { !self.desktop.opened.isEmpty }
+        XCTAssertTrue(opened)
+        XCTAssertEqual(desktop.opened, ["google chrome"])
+    }
+
+    /// Everything that is not known and easy to undo waits for certain words.
+    func testAGuessDoesNothingElse() async throws {
+        try await learnAll()
+        desktop.places = [place("Send", 90)]
+        let asked = model.requests.count
+        for text in ["Click send", "New tab", "Pause", "Don't open YouTube", "Open the second one", "Hello there, how are you"] {
+            let ticket = try XCTUnwrap(brain.gate.listen())
+            brain.hear(guess: text, ticket: ticket)
+            await pause(30)
+            XCTAssertFalse(brain.isTaskOpen, text)
+            brain.gate.endListening()
+        }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.stopTask(.takeoverEscape, advance: false, ticket: brain.gate.takeOver(escape: true))
+        brain.hear(guess: "Open YouTube", ticket: ticket)
+        await pause(30)
+        XCTAssertEqual(desktop.opened, [], "stopped")
+        XCTAssertEqual(sink.actions, [])
+        XCTAssertEqual(model.requests.count, asked)
+    }
+
+    func testFillersAndOtherWaysToAskChangeNothing() async throws {
+        try await learnAll()
+        model.answer = { _, _ in ["always_said * um * | *", "always_said open up * | open_app *", "done"] }
+        try say("Hello again")
+        _ = await waitUntil { self.model.requests.count > 1 && !self.brain.isTaskOpen }
+        let asked = model.requests.count
+        for text in ["Open um YouTube", "Can you um open up YouTube please"] {
+            try say(text)
+            _ = await waitUntil { !self.brain.isTaskOpen }
+        }
+        XCTAssertEqual(desktop.opened, ["https://youtube.com", "https://youtube.com"])
+        XCTAssertEqual(model.requests.count, asked)
+    }
+
+    // MARK: Going on after a pause
+
+    /// "Open Claude and", a breath, "then type" and "then type hello": the first words stay when the later ones grow.
+    func testAPauseDoesNotLoseTheWordsBeforeIt() async throws {
+        model.delay = 150_000_000
+        model.answer = { _, _ in ["done"] }
+        try say("Open Claude and")
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "then type", isOver: false, ticket: ticket)
+        brain.hear(soFar: "then type hello", isOver: false, ticket: ticket)
+        brain.gate.endListening()
+        brain.hear(soFar: "then type hello", isOver: true, ticket: ticket)
+        let told = await waitUntil { self.model.requests.contains { $0.contains("Open Claude and then type hello") } }
+        XCTAssertTrue(told, "\(model.requests)")
+        _ = await waitUntil { !self.brain.isTaskOpen }
+        try say("and send it")
+        let linked = await waitUntil { self.model.requests.last?.contains("after a short pause") == true }
+        XCTAssertTrue(linked, "\(model.requests)")
+    }
+
+    /// Text for half a sentence is never typed.
+    func testNothingIsTypedForHalfASentence() async throws {
+        model.answer = { words, _ in words.contains("in capitals") ? ["type HELLO", "done"] : words.contains("type hello") ? ["type hello", "key return", "done"] : ["done"] }
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "type hello", isOver: false, ticket: ticket)
+        await pause(300)
+        XCTAssertEqual(sink.actions, [], "more may come")
+        brain.hear(soFar: "type hello in capitals", isOver: false, ticket: ticket)
+        await pause(300)
+        XCTAssertEqual(sink.actions, [])
+        brain.gate.endListening()
+        brain.hear(soFar: "type hello in capitals", isOver: true, ticket: ticket)
+        let typed = await waitUntil { !self.sink.actions.isEmpty }
+        XCTAssertTrue(typed)
+        _ = await waitUntil { !self.brain.isTaskOpen }
+        XCTAssertFalse(sink.actions.contains { "\($0)".contains("hello") }, "\(sink.actions)")
+    }
+
+    // MARK: Clicks by name
+
+    private func learnToClick(_ places: [NamedPlace]) async throws {
+        model.answer = { _, _ in ["always_said click * | click *", "always_said click the * | click *", "always_said * par click karo | click *", "done"] }
+        try say("Hello")
+        let ended = await waitUntil { !self.brain.isTaskOpen && self.model.requests.count > 0 }
+        XCTAssertTrue(ended)
+        desktop.places = places
+        model.answer = { _, _ in ["done"] }
+    }
+    private func place(_ name: String, _ x: Double, kind: String = "button") -> NamedPlace {
+        NamedPlace(name: name, kind: kind, frame: CGRect(x: x, y: 40, width: 30, height: 20))
+    }
+
+    func testAClickOnANameNeedsNoRequest() async throws {
+        try await learnToClick([place("Search", 20), place("Send", 90)])
+        desktop.targets = Array(repeating: known("Search"), count: 6)
+        let asked = model.requests.count
+        for (index, text) in ["Click the search button.", "Click search", "Search par click karo"].enumerated() {
+            let said = nowMs()
+            desktop.targets = Array(repeating: known("Search"), count: 6)
+            try say(text)
+            let clicked = await waitUntil { self.sink.actions.count == index + 1 }
+            XCTAssertTrue(clicked, text)
+            XCTAssertLessThan(nowMs() - said, 100)
+            guard case .click(let point, _) = try XCTUnwrap(sink.actions.last) else { return XCTFail(text) }
+            XCTAssertEqual(point, CGPoint(x: 35, y: 50))
+            frames.latest = makeFrame(id: index + 2, signature: [UInt8](repeating: UInt8(40 + index * 60), count: 2560))
+            _ = await waitUntil { !self.brain.isTaskOpen }
+        }
+        XCTAssertEqual(sink.actions.count, 3)
+        XCTAssertEqual(asked, 1)
+    }
+
+    /// Each of these is for the model: other words, a name that is not there or there twice, or something lying over it.
+    func testAnythingButOneClearNameGoesToTheModel() async throws {
+        try await learnToClick([place("Search", 20), place("Send", 90), place("Reply", 20), place("Reply", 90)])
+        for text in ["Don't click send", "Never mind, don't click the send button", "She clicked send", "Click send in five minutes", "Click send and close it",
+                     "Should I click send", "Send", "Click", "Click the", "Click reply", "Click delete", "How do I click send"] {
+            desktop.targets = Array(repeating: known("Send"), count: 6)
+            let asked = model.requests.count
+            try say(text)
+            let heard = await waitUntil { self.model.requests.count > asked && !self.brain.isTaskOpen }
+            XCTAssertTrue(heard, text)
+            XCTAssertEqual(sink.actions.count, 0, text)
+        }
+        desktop.targets = Array(repeating: known("Buy now"), count: 6)
+        let asked = model.requests.count
+        try say("Click send")
+        _ = await waitUntil { self.model.requests.count > asked && !self.brain.isTaskOpen }
+        XCTAssertEqual(sink.actions.count, 0, "something else is there")
+    }
+
+    /// Unlike a scroll, a click waits until the user has finished: more words may change it.
+    func testAClickOnANameWaitsForTheEndOfTheSentence() async throws {
+        try await learnToClick([place("Send", 90)])
+        desktop.targets = Array(repeating: known("Send"), count: 6)
+        model.delay = 400_000_000
+        let ticket = try XCTUnwrap(brain.gate.listen())
+        brain.hear(soFar: "Click send", isOver: false, ticket: ticket)
+        await pause(150)
+        XCTAssertEqual(sink.actions.count, 0)
+        brain.gate.endListening()
+        brain.hear(soFar: "Click send", isOver: true, ticket: ticket)
+        let clicked = await waitUntil { self.sink.actions.count == 1 }
+        XCTAssertTrue(clicked)
+        frames.latest = makeFrame(id: 9, signature: [UInt8](repeating: 220, count: 2560))
+        _ = await waitUntil { !self.brain.isTaskOpen }
+        await pause(500)
+        XCTAssertEqual(sink.actions.count, 1, "the request asked meanwhile does nothing")
+    }
+
+    func testAPatternNeedsAWordBesideTheName() {
+        XCTAssertNoThrow(try Step(line: "always_said click * | click *"))
+        for line in ["always_said * | click *", "always_said click | click *", "always_said * and * | click *"] {
+            XCTAssertThrowsError(try Step(line: line), line)
+        }
+    }
+
     func testReadyWordsMayComeOneAfterAnother() async throws {
         model.answer = { _, number in number == 1 ? ["if_said drag the first clip | drag 20 20 100 60", "done"] : ["done"] }
         let ticket = try XCTUnwrap(brain.gate.listen())

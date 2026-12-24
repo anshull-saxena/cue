@@ -19,7 +19,7 @@ struct ChatGPTFields<Check: View>: View {
         }
     }
 
-    private var waiting: some View {
+    @ViewBuilder private var waiting: some View {
         HStack(spacing: Theme.medium) {
             ProgressView().controlSize(.small)
             Text("Finish signing in in your browser.").font(Theme.body).foregroundStyle(Theme.textSecondary)
@@ -27,6 +27,15 @@ struct ChatGPTFields<Check: View>: View {
             Button("Cancel", action: model.cancelSignIn).buttonStyle(CueButtonStyle())
         }
         .frame(minHeight: 32)
+        // OpenAI shows some refusals only in the browser, so Cue never hears of them.
+        if model.canRegisterAnew {
+            HStack(spacing: Theme.medium) {
+                Text("Does the page say that Cue is only for members of a workspace? Connect this account as a new one.")
+                    .font(Theme.caption).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Use Another Account") { model.signIn(another: true) }.buttonStyle(CueButtonStyle())
+            }
+        }
     }
 
     @ViewBuilder private func signedOut(_ remembered: String?, text: String) -> some View {

@@ -33,9 +33,9 @@ actor FakeEngine: SpeechEngine {
 final class LocalSpeechTests: XCTestCase {
     private let engine = FakeEngine(), audio = FakeAudio(), target = RecordingTarget(), statuses = Recorder<VoiceStatus>()
 
-    private func voice(_ speech: LocalSpeechOptions = .init(), keywords: [String] = []) -> VoiceInput {
+    private func voice(_ speech: LocalSpeechOptions = .init(), keywords: [String] = [], tail: TimeInterval = 0.02) -> VoiceInput {
         var options = VoiceOptions()
-        (options.holdAfter, options.releaseTail, options.tick) = (0, 0.02, 0.01)
+        (options.holdAfter, options.releaseTail, options.tick) = (0, tail, 0.01)
         options.keywords = { keywords }
         let statuses = statuses
         return VoiceInput(target: target, engine: engine, speech: speech, options: options, audio: audio, onStatus: { statuses.add($0) })
@@ -105,6 +105,17 @@ final class LocalSpeechTests: XCTestCase {
         await voice.abort()
     }
 
+    /// Whisper sometimes writes down the hint it was given instead of what was said.
+    func testTheHintIsNeverTakenForWords() async throws {
+        var request = SpeechRequest()
+        request.prompt = "I am using TextEdit and Safari."
+        await engine.say(["I am using TextEdit.", "Scroll down.", "Scroll up."])
+        let first = try await LocalListener.transcribe([1, 2, 3], request, engine), second = try await LocalListener.transcribe([1, 2, 3], request, engine)
+        XCTAssertEqual([first, second], ["Scroll down.", "Scroll up."])
+        let prompts = await engine.heard.map(\.request.prompt)
+        XCTAssertEqual(prompts, [request.prompt, "", request.prompt])
+    }
+
     /// The words are ready before the key is let go of, yet nobody hears of them until then.
     func testAPauseBeforeTheKeyIsLetGoOfIsUsedToTranscribe() async throws {
         await engine.say(["Open Notes", "second"])
@@ -139,6 +150,64 @@ final class LocalSpeechTests: XCTestCase {
         let heard = await engine.heard
         XCTAssertEqual(heard.count, 2)
         XCTAssertGreaterThan(heard[1].samples, heard[0].samples)
+        await voice.abort()
+    }
+
+    /// It has been quiet since the key was let go of, so the microphone need not wait for a last word.
+    func testQuietAfterTheKeyEndsTheSentenceAtOnce() async throws {
+        await engine.say(["Open Notes", "again"])
+        let voice = voice(tail: 1.5)
+        try await voice.start(continuous: false)
+        audio.feed(loud: true, seconds: 1)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        await voice.finishSpeaking()
+        // Transcribed while the microphone is still open.
+        await wait { await self.engine.heard.count == 1 }
+        XCTAssertEqual(audio.stops, 0)
+        XCTAssertEqual(submitted, [])
+        let quietSince = Date()
+        audio.feed(loud: false, seconds: 0.15)
+        await wait { self.submitted.count == 1 }
+        XCTAssertLessThan(Date().timeIntervalSince(quietSince), 0.7, "not the whole tail")
+        XCTAssertEqual(submitted, ["Open Notes"])
+        let heard = await engine.heard.count
+        XCTAssertEqual(heard, 1, "not transcribed again")
+        await voice.abort()
+    }
+
+    /// A pause before the release is not enough: the piece of sound under way may hold a last word.
+    func testAWordThatEndsAfterTheKeyIsWhole() async throws {
+        await engine.say(["Scroll", "Scroll up", "Scroll up"])
+        let voice = voice(tail: 1.5)
+        try await voice.start(continuous: false)
+        audio.feed(loud: true, seconds: 0.6)
+        audio.feed(loud: false, seconds: 0.2)
+        await wait { await self.engine.heard.count == 1 }
+        await voice.finishSpeaking()
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(submitted, [], "nothing has been heard since the release")
+        audio.feed(loud: true, seconds: 0.2)
+        audio.feed(loud: false, seconds: 0.2)
+        await wait { self.submitted.count == 1 }
+        let last = await engine.heard.last!.samples
+        XCTAssertGreaterThan(last, 15_900, "with the last word")
+        XCTAssertEqual(submitted, ["Scroll up"])
+        await voice.abort()
+    }
+
+    func testAnAnswerAboutAnEarlierReleaseEndsNothing() async throws {
+        await engine.say(["one", "two", "two", "two"])
+        let voice = voice(tail: 0.3)
+        try await voice.start(continuous: false)
+        for text in ["one", "two"] {
+            if text == "two" { try await voice.start(continuous: false) }
+            audio.feed(loud: true, seconds: 0.5)
+            try await Task.sleep(nanoseconds: 40_000_000)
+            await voice.finishSpeaking()
+            audio.feed(loud: false, seconds: 0.15)
+        }
+        await wait { self.submitted.count == 2 }
+        XCTAssertEqual(submitted, ["one", "two"])
         await voice.abort()
     }
 
@@ -230,6 +299,36 @@ final class LocalSpeechTests: XCTestCase {
         await voice.abort()
     }
 
+    /// A comma that comes and goes is no other word, so it holds nothing back.
+    func testCommasDoNotHoldTheWordsBack() async throws {
+        await engine.say(["Open up my Chrome", "open up my Chrome, and", "Open up my Chrome and then", "x"])
+        var speech = LocalSpeechOptions()
+        speech.tellsAlong = true
+        let voice = voice(speech)
+        try await voice.start(continuous: false)
+        for _ in 0..<3 {
+            audio.feed(loud: true, seconds: 0.35)
+            try await Task.sleep(nanoseconds: 60_000_000)
+        }
+        XCTAssertEqual(target.soFar, ["open up my Chrome,", "Open up my Chrome and"])
+        await voice.abort()
+    }
+
+    func testOneWordThatKeepsChangingHoldsNothingBack() {
+        func agreed(_ now: String, _ before: String) -> String {
+            let words = now.split(separator: " ").map(String.init)
+            return words.prefix(LocalListener.agreed(words, before.split(separator: " ").map(String.init))).joined(separator: " ")
+        }
+        XCTAssertEqual(agreed("open five tabs and on those", "open 5 tabs and on"), "open five tabs and on")
+        XCTAssertEqual(agreed("open you tube and then the", "open youtube and then the"), "open you tube and then the")
+        XCTAssertEqual(agreed("open youtube and then the", "open you tube and then the"), "open youtube and then the")
+        // The end may still change, and so may a word with too little after it.
+        XCTAssertEqual(agreed("open five tabs and", "open 5 tabs and"), "open")
+        XCTAssertEqual(agreed("open the notes", "open the note"), "open the")
+        XCTAssertEqual(agreed("send it to sam", "delete all of it"), "")
+        XCTAssertEqual(agreed("", "open"), "")
+    }
+
     func testAClickOrQuietNeverStartsASentence() async throws {
         let voice = voice()
         try await voice.start(continuous: true)
@@ -294,7 +393,8 @@ final class LocalSpeechTests: XCTestCase {
         await wait { self.statuses.all.contains(.failed) }
 
         let engine = FakeEngine(), target = RecordingTarget(), audio = FakeAudio()
-        await engine.say(["crash", "open Safari"])
+        // The early look can crash as well as the last one.
+        await engine.say(["crash", "crash", "open Safari"])
         let voice = VoiceInput(target: target, engine: engine, speech: .init(), audio: audio, onStatus: { _ in })
         for expected in [RecordingTarget.Call.stop, .submit("open Safari", stillSpeaking: false, ticket: nil)] {
             try await voice.start(continuous: false)

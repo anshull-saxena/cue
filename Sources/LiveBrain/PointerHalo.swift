@@ -4,11 +4,11 @@ import AppKit
 struct Glide {
     let from: CGPoint, to: CGPoint, seconds: Double
 
-    init(from: CGPoint, to: CGPoint) {
+    init(from: CGPoint, to: CGPoint, most: Double = 0.2) {
         (self.from, self.to) = (from, to)
         let distance = hypot(to.x - from.x, to.y - from.y)
         // Long enough to follow with the eyes, short enough to cost nothing beside a request of two seconds.
-        seconds = distance < 4 ? 0 : min(0.2, 0.08 + distance / 7000)
+        seconds = distance < 4 ? 0 : min(most, 0.08 + distance / 7000)
     }
 
     /// Starts fast and settles gently, on a slight arc like a hand. `time` in seconds from the start.

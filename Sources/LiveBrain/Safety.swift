@@ -308,6 +308,40 @@ public enum LiveAccessibility {
         return LiveTarget(label: label, isPassword: isPassword, pid: first.pid, element: first, lineage: lineage)
     }
 
+    /// What can be clicked in the focused window of an app, by name, at most so many ms. Not passwords, and nothing outside
+    /// the window or the screen, such as the rest of a long page.
+    static func names(pid: Int32, on screen: CGRect, within limit: Double = 250) -> [NamedPlace] {
+        guard AXIsProcessTrusted() else { return [] }
+        let app = AXUIElementCreateApplication(pid), deadline = nowMs() + limit
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        guard let window = element(app, kAXFocusedWindowAttribute) else { return [] }
+        let wanted = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXRoleDescriptionAttribute, kAXPositionAttribute,
+                      kAXSizeAttribute, kAXChildrenAttribute, kAXEnabledAttribute] as CFArray
+        var queue = [window], next = 0, found: [NamedPlace] = [], area = screen
+        while next < queue.count {
+            // Half a list could hide that a name is there twice.
+            guard nowMs() < deadline, queue.count < 6000 else { return [] }
+            defer { next += 1 }
+            var raw: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(queue[next], wanted, [], &raw) == .success, let values = raw as? [AnyObject], values.count == 8 else { continue }
+            var origin = CGPoint.zero, size = CGSize.zero
+            let hasFrame = CFGetTypeID(values[4]) == AXValueGetTypeID() && AXValueGetValue(values[4] as! AXValue, .cgPoint, &origin)
+                && CFGetTypeID(values[5]) == AXValueGetTypeID() && AXValueGetValue(values[5] as! AXValue, .cgSize, &size)
+            let frame = CGRect(origin: origin, size: size)
+            if next == 0, hasFrame { area = area.intersection(frame) }
+            // What lies outside is not looked into. A group without a size may still hold something that has one.
+            if hasFrame, size.width > 0, size.height > 0, !area.intersects(frame) { continue }
+            if let role = values[0] as? String, clickable.contains(role), hasFrame, size.width > 1, size.height > 1,
+               area.contains(CGPoint(x: frame.midX, y: frame.midY)), (values[7] as? Bool) != false,
+               let name = [values[1], values[2]].compactMap({ $0 as? String }).first(where: { !$0.isEmpty }) {
+                found.append(NamedPlace(name: name, kind: values[3] as? String ?? "", frame: frame))
+            }
+            queue += (values[6] as? [AXUIElement]) ?? []
+        }
+        return found
+    }
+    private static let clickable: Set<String> = ["AXButton", "AXLink", "AXMenuButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXTab", "AXDisclosureTriangle"]
+
     public static func target(at point: CGPoint) -> LiveTarget {
         var found: AXUIElement?
         guard AXIsProcessTrusted(), AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success,

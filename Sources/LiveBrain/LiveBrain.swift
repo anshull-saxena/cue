@@ -32,7 +32,9 @@ public struct Sent: Sendable {
         private var reply: LiveSocket.Chain?, fallback = false
         var chain: LiveSocket.Chain? { get { lock.withLock { reply } } set { lock.withLock { reply = newValue } } }
         var fellBack: Bool { get { lock.withLock { fallback } } set { lock.withLock { fallback = newValue } } }
-        private var over = false
+        private var over = false, answered = false
+        /// The model has begun to reply.
+        var hasAnswer: Bool { get { lock.withLock { answered } } set { lock.withLock { answered = newValue } } }
         var hasEnded: Bool { get { lock.withLock { over } } set { lock.withLock { over = newValue } } }
     }
 
@@ -101,10 +103,56 @@ public struct Sent: Sendable {
     private var readerTask: Task<Void, Never>?, running: Task<Outcome, Never>?, loop: Task<Void, Never>?
     private var utterance = 0
     /// What the user is saying while the work goes on. `isOver` once the last word is in.
-    private struct Talk { var text: String, isOver: Bool, used = "", toldOver = false }
+    /// `before`: earlier sentences it goes on from. The words that come in are only those of the newest one.
+    private struct Talk { var text: String, isOver: Bool, used = "", toldOver = false, before = "" }
+    /// When the last sentence ended. Somebody who goes on this soon after it, in ms, has often only paused.
+    private var overAt = -Double.infinity, followsClosely = false
+    static let shortPause = 3000.0
+    /// When a word last changed. Known words that stay the same this long are taken as said, before the sentence is over.
+    private var wordsAt = 0.0
+    static let steadyAfter = 350.0
+    /// Known words after these can run now, even when they are not certain yet. Nil while other work goes on.
+    private var listeningFrom: [String]?
+    /// What had been said each time the model was asked, for as long as nothing has been done since. A name can go on after it:
+    /// "open Google", and then "Chrome".
+    private var starts: [[String]] = []
+
+    private struct Tail { let before: [String], words: [String], isClause: Bool }
+
+    /// The words after `used`, and after each earlier start. Then the last requests inside them, of which only the opening of
+    /// something may run: the words before those still wait for the model.
+    private func tails(of text: String, after used: [String]) -> [Tail] {
+        let all = Talking.words(text)
+        let whole = ([used] + starts.reversed().filter { $0 != used }).filter { all.count > $0.count && all.starts(with: $0) }
+        guard !whole.isEmpty else { return [] }
+        return whole.map { Tail(before: $0, words: Array(all.dropFirst($0.count)), isClause: false) }
+            + memory.phrases.clauses(in: text).filter { $0 > opened }.map { Tail(before: Array(all[..<$0]), words: Array(all[$0...]), isClause: true) }
+    }
+    /// So many words of the sentence were said when something was last opened out of the middle of it.
+    private var opened = 0
+    /// The answer to earlier words was given up for something to open, so they still need one.
+    private var owesAnswer = false
+
+    private func known(_ tail: Tail, on frame: LiveFrame, isGuess: Bool = false) -> Prepared? {
+        guard let step = knownStep(tail.words, on: frame, isGuess: isGuess), !tail.isClause || step.step.command.opensApp else { return nil }
+        return step
+    }
+    /// What the user speaks, for the first lesson, which comes before their first word.
+    private let languages: [String]
     private var talk: Talk?
     /// Ready for what they may say next, on the picture the model has just seen.
     private var prepared: [Prepared] = []
+    /// What the model has said certain words always mean, so they need not ask it again.
+    private let memory: PhraseMemory
+    /// Asks the model to teach such words. Off, only what it happens to write is learned.
+    private let teaches: Bool
+    private var lessons: [Task<Void, Never>] = []
+    /// All the words so far that were carried out here, without the model.
+    private var handled: [String] = []
+    /// The request under way is only for a look at what is done already, and whether it was given up for known words.
+    private var isOnlyLooking = false, isCutShort = false
+    /// What the window in front has to click, read while the user is still saying the name.
+    private var naming: Task<[NamedPlace], Never>?
 
     /// What a request says the user has said.
     private struct Told: Equatable { let text: String, isOver: Bool }
@@ -171,8 +219,11 @@ public struct Sent: Sendable {
     public init(options: LiveOptions, key: String, frames: LiveFrameSource, desktop: LiveDesktop, sink: any InputSink,
                 gate: LiveGate = LiveGate(), log: LiveRunLog?, onEvent: @escaping (LabEvent) -> Void, reader: LiveReader? = nil,
                 connect: (@Sendable () throws -> any ResponsesChannel)? = nil, transport: (any HTTPTransport)? = nil,
-                recorder: SessionRecorder? = nil, tokens: (any AccessTokenSource)? = nil, notebook: Notebook = Notebook(), shelf: Shelf? = nil) {
+                recorder: SessionRecorder? = nil, tokens: (any AccessTokenSource)? = nil, notebook: Notebook = Notebook(), shelf: Shelf? = nil,
+                memory: PhraseMemory? = nil, teaches: Bool = false, languages: [String] = []) {
+        self.languages = languages
         (self.notebook, self.shelf) = (notebook, shelf ?? Shelf())
+        (self.memory, self.teaches) = (memory ?? PhraseMemory(), teaches)
         self.tokens = options.provider.usesPlan ? tokens : nil
         (self.options, self.key, self.frames, self.desktop, self.gate, self.log, self.onEvent)
             = (options, key, frames, desktop, gate, log, onEvent)
@@ -217,6 +268,7 @@ public struct Sent: Sendable {
         log?.write("session_started", ["build": BuildInfo.revision])
         openConnection()
         loop = Task { [weak self] in await self?.runLoop() }
+        teachBasics()
     }
 
     // MARK: Input
@@ -306,18 +358,25 @@ public struct Sent: Sendable {
             talk?.isOver = isOver
             return
         }
+        let last = talk.map { Talking.words($0.text) }
+        defer { if isOver { overAt = nowMs() } }
         if var now = talk, !now.isOver {
-            (now.text, now.isOver) = (text, isOver)
+            (now.text, now.isOver) = (now.before.isEmpty ? text : now.before + " " + text, isOver)
             talk = now
-        } else if taskOpen, let old = talk, old.used != old.text {
-            // Another sentence before the end of the last one was taken in: both count.
-            talk = Talk(text: old.text + " " + text, isOver: isOver, used: old.used)
+        } else if taskOpen, let old = talk, old.used != old.text || nowMs() - overAt < Self.shortPause {
+            // Before the end of the last one was taken in, or right after it: both count.
+            talk = Talk(text: old.text + " " + text, isOver: isOver, used: old.used, before: old.text)
         } else {
             // What was asked about the sentence before knows nothing of this one.
             dropAhead()
             talk = Talk(text: text, isOver: isOver)
+            followsClosely = nowMs() - overAt < Self.shortPause
+            (starts, opened) = ([], 0)
         }
+        if last != talk.map({ Talking.words($0.text) }) { wordsAt = nowMs() }
         log?.write("text_submitted", ["utterance": ticket])
+        if !taskOpen, naming == nil, !memory.phrases.names(.clickName, in: Talking.words(text)).isEmpty { naming = Task { [desktop] in await desktop.names() } }
+        if cutShortForKnownWords() { return }
         guard !taskOpen else { return askAhead() }
         guard let next = gate.advance(from: gate.ticket, accept: true) else { return talk = nil }
         pending = [Words(utterance: next, text: text, at: nowMs(), isTalk: true)]
@@ -325,6 +384,25 @@ public struct Sent: Sendable {
         emit(LabEvent(.instruction, run: run))
         openTask()
         wake.continuation.yield()
+    }
+
+    /// What Whisper makes of the sound so far, before it is certain. Only for known words that open, scroll or do something
+    /// as easy to undo; everything else waits for certain words.
+    public func hear(guess raw: String, ticket: Int) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !gate.isDiscarded(ticket), let frame = frames.latest else { return }
+        let from: [String], all: String
+        if let talk, !talk.isOver {
+            guard taskOpen, let base = listeningFrom ?? (streaming && turnCommands == 0 ? Talking.words(talk.used) : nil) else { return }
+            (from, all) = (base, talk.before.isEmpty ? text : talk.before + " " + text)
+        } else {
+            guard !taskOpen else { return }
+            (from, all) = ([], text)
+        }
+        let mayDoAll = !taskOpen || listeningFrom != nil || isOnlyLooking
+        guard !mustHold, pending.isEmpty,
+              tails(of: all, after: from).contains(where: { (mayDoAll || $0.isClause) && known($0, on: frame, isGuess: true) != nil }) else { return }
+        hear(soFar: text, isOver: false, ticket: ticket)
     }
 
     /// Nothing more will come of what the user is saying.
@@ -344,23 +422,250 @@ public struct Sent: Sendable {
         taskLog?.write("words_used", ["utterance": run, "sent_ms": nowMs(), "typed": false])
         if now.used.isEmpty { ledger.told(words.text) } else { ledger.retold(words.text) }
         verifying = false
+        if now.used != words.text { starts.append(Talking.words(now.used)) }
         (now.used, now.toldOver) = (words.text, words.isOver)
         talk = now
     }
 
     private func talkMessage(_ words: Told, after talk: Talk) -> [String: Any] {
-        let lead = talk.used.isEmpty ? "Instruction" : "The user went on. All of it"
+        let lead = !talk.used.isEmpty ? "The user went on. All of it" : followsClosely
+            ? "The user went on after a short pause. This may continue what they said before, or be something new" : "Instruction"
         return ["role": "user", "content": talk.used == words.text ? "The user has finished speaking and added nothing."
             : "\(lead), \(words.isOver ? "now complete" : "still being spoken"): \(words.text)"]
     }
 
+    /// The window a point of the picture is in, if it is of the app in front and no menu or dialog lies over it.
+    private func window(of step: Step, _ geometry: LiveGeometry, in windows: [WindowStamp]) -> WindowStamp? {
+        guard let at = step.coordinates.first, let point = geometry.point(at.0, at.1), let top = WindowList.front(at: point, in: windows),
+              top.layer == 0, !top.isOwn, top.pid == desktop.frontApp()?.pid else { return nil }
+        return top
+    }
+
+    private func learn(_ words: String, _ then: Taught, _ frame: LiveFrame, _ windows: [WindowStamp], app: String?) {
+        guard case .step(let command) = then else {
+            if then == .rest, let filler = Phrases.filler(words) { memory.phrases.learn(filler: filler) }
+            else if let pattern = Phrases.pattern(words, then) { memory.phrases.learn(pattern) }
+            return
+        }
+        let step = Step(name: Step.name(of: command), command: command)
+        // A shortcut without an app to belong to could mean anything.
+        if case .key = command, app == nil { return }
+        var isKey = false
+        if case .key = command { isKey = true }
+        memory.phrases.learn(.init(words: Talking.words(words), step: step, geometry: frame.geometry,
+                                   window: command.isScroll ? window(of: step, frame.geometry, in: windows) : nil, app: isKey ? app : nil))
+    }
+
+    /// Asks once for words that mean the same in every app, as the session starts, so that they are known before the first is
+    /// said. Neither this nor `teach` sends a picture of the screen.
+    private func teachBasics() { ask(for: "", LivePrompt.lesson(languages: languages)) }
+
+    /// Asks, beside the work and once for each app, for its shortcuts. Nothing waits for it.
+    private func teach() {
+        guard let app = desktop.frontApp()?.bundleID, !LiveHardLines.isBlocked(bundleID: app) else { return }
+        ask(for: app, LivePrompt.lesson(app: app, languages: languages))
+    }
+
+    /// `app` is empty for what counts everywhere.
+    private func ask(for app: String, _ lesson: String) {
+        guard teaches, options.profile.maxImages > 1, !memory.asked.contains(app), memory.asked.count < PhraseMemory.mostLessons,
+              memory.failures < PhraseMemory.mostFailures else { return }
+        memory.asked.insert(app)
+        var options = options
+        if options.provider.efforts(for: options.model).contains(.low) { options.effort = ReasoningEffort.low.rawValue }
+        let blank = SyntheticScreen.frame()
+        let sending = LiveRequest(options: options, history: [["role": "user", "content": lesson]], frame: blank, chain: nil)
+        let read = reader, key = key, tokens = tokens, size = blank.geometry.pixels, space = options.profile.coordinates
+        // Its tokens count for the task it is asked beside, if there is one.
+        let log = app.isEmpty ? nil : taskLog?.scoped(["request": 1000 + memory.asked.count])
+        let line: @Sendable (String) -> Void = { [weak self] text in
+            guard let step = try? Step(line: text, coordinates: space, imageSize: size), case .alwaysSaid(let words, let then) = step.command else { return }
+            Task { @MainActor in self?.learn(words, then, blank, [], app: app.isEmpty ? nil : app) }
+        }
+        lessons.append(Task.detached { [weak self] in
+            do {
+                if let tokens {
+                    try await PlanRequest.send(tokens, mayRepeat: { true }) { try await read(sending.http(key: $0), log, {}, line) }
+                } else { try await read(sending.http(key: key), log, {}, line) }
+            } catch { if !Task.isCancelled { await self?.lessonFailed(app) } }
+        })
+    }
+
+    private func lessonFailed(_ app: String) {
+        memory.asked.remove(app)
+        memory.failures += 1
+    }
+
+    /// The scroll these words mean in the window in front. Where the model meant it, if it is still that window. In another
+    /// one it goes where the pointer is, as from the user's own hand, or else to the middle.
+    private func scroll(_ hit: Phrases.Known, _ direction: LiveCommand.Direction, _ amount: Int, on frame: LiveFrame, in windows: [WindowStamp]) -> Step? {
+        if let aimed = hit.window, hit.geometry == frame.geometry, window(of: hit.step, frame.geometry, in: windows) == aimed { return hit.step }
+        let front = desktop.frontApp()?.pid, screen = frame.geometry.display, pixels = frame.geometry.pixels
+        guard let window = windows.first(where: { $0.pid == front && $0.layer == 0 && !$0.isOwn }) else { return nil }
+        let shown = window.bounds.intersection(screen)
+        guard shown.width > 40, shown.height > 40 else { return nil }
+        for point in [desktop.pointer(), CGPoint(x: shown.midX, y: shown.midY)].compactMap({ $0 }) where shown.contains(point) {
+            let step = Step(name: "scroll", command: .scroll(x: (point.x - screen.minX) * pixels.width / screen.width,
+                                                             y: (point.y - screen.minY) * pixels.height / screen.height, direction, amount: amount))
+            if self.window(of: step, frame.geometry, in: windows) == window { return step }
+        }
+        return nil
+    }
+
+    private func prepared(_ words: [String], _ step: Step, _ frame: LiveFrame, _ windows: [WindowStamp]) -> Prepared {
+        Prepared(words: words, step: step, context: StepContext(run: run, turn: turnCount, frame: frame, windows: windows,
+                                                                front: desktop.frontApp()?.pid, focus: desktop.focusedElement()))
+    }
+
+    private var mayActAlone: Bool { pending.isEmpty && !stopRequested && !mustHold }
+
+    /// What has been said since these words. Nil when they have changed.
+    private func said(after done: [String]) -> [String]? {
+        guard let talk else { return nil }
+        let all = Talking.words(talk.text)
+        return all.starts(with: done) ? Array(all.dropFirst(done.count)) : nil
+    }
+
+    /// The step these words are known to mean. What is easy to undo runs at once, unless one more word could make it something
+    /// else that is known. The rest waits until the words have stayed the same for a moment, or the sentence is over.
+    private func knownStep(_ words: [String], on frame: LiveFrame, isGuess: Bool = false) -> Prepared? {
+        guard mayActAlone, !words.isEmpty else { return nil }
+        let isSaid = !isGuess && (talk?.isOver == true || nowMs() - wordsAt > Self.steadyAfter), phrases = memory.phrases
+        let app = desktop.frontApp()?.bundleID
+        if let hit = phrases.step(for: words, in: app) {
+            guard isSaid || hit.step.command.needsNoEnd && !(hit.step.command.opensApp && phrases.mayGrow(words, in: app)) else { return nil }
+            let windows = desktop.windows()
+            if case .scroll(_, _, let direction, let amount) = hit.step.command {
+                return scroll(hit, direction, amount, on: frame, in: windows).map { prepared(words, $0, frame, windows) }
+            }
+            return prepared(words, hit.step, frame, windows)
+        }
+        let names = phrases.names(.openName, in: words)
+        guard !names.isEmpty else { return nil }
+        let apps = desktop.appNames()
+        for name in names {
+            let command: LiveCommand
+            if let app = apps.first(where: { $0.words == name }) { command = .openApp(app.name) }
+            else if let page = phrases.page(named: name) { command = .openURL(page) } else { continue }
+            // "Google" may still become "Google Chrome".
+            guard isSaid || !apps.contains(where: { $0.words.count > name.count && $0.words.starts(with: name) }) && !phrases.mayGrow(words, in: app) else { return nil }
+            return prepared(words, Step(name: Step.name(of: command), command: command), frame, desktop.windows())
+        }
+        return nil
+    }
+
+    private func mayBeKnown(_ words: [String]) -> Bool { memory.phrases.mayMean(words, in: desktop.frontApp()?.bundleID) }
+
+    /// The same, and once the sentence is over also a click on something by its name.
+    private func ownStep(_ words: [String], on frame: LiveFrame) async -> Prepared? {
+        if let step = knownStep(words, on: frame) { return step }
+        guard let talk, talk.isOver, mayActAlone else { return nil }
+        return await namedStep(words, talk.text, frame)
+    }
+
+    /// The click the finished sentence asks for, when exactly one thing in the window in front has the name. Accessibility
+    /// has to find it at that very place too, so nothing lies over it.
+    private func namedStep(_ words: [String], _ text: String, _ frame: LiveFrame) async -> Prepared? {
+        let names = memory.phrases.names(.clickName, in: words)
+        guard !names.isEmpty else { return nil }
+        let places = await (naming ?? Task { [desktop] in await desktop.names() }).value
+        naming = nil
+        guard let place = Phrases.place(named: names, in: places), talk?.text == text, mayActAlone else { return nil }
+        let screen = frame.geometry.display, pixels = frame.geometry.pixels, middle = CGPoint(x: place.frame.midX, y: place.frame.midY)
+        let step = Step(name: "click", command: .click(x: (middle.x - screen.minX) * pixels.width / screen.width,
+                                                       y: (middle.y - screen.minY) * pixels.height / screen.height, .left))
+        let windows = desktop.windows(), found = desktop.target(at: middle)
+        guard screen.contains(middle), window(of: step, frame.geometry, in: windows) != nil, Talking.words(found.label) == Talking.words(place.name) else { return nil }
+        return prepared(words, step, frame, windows)
+    }
+
+    /// Runs what was known, and whatever known words follow it, for as long as each can be seen to have worked. True when the
+    /// task has ended and there is nothing left to ask. `before`: the words that came before these.
+    /// `isPart`: words before these still need the model, so it is asked in any case.
+    private func settle(_ first: Prepared, _ start: LiveFrame, before: [String], isPart: Bool = false, _ lookAt: inout Double?) async throws -> Bool {
+        var ready = first, frame = start, done = before
+        verifying = false
+        // What was sent before and not yet seen is still for the model to look at.
+        let isClean = unseen.isEmpty && !isPart
+        if isPart { opened = before.count + first.words.count - 1 }
+        while true {
+            let ran = await run(ready)
+            done += ready.words
+            var works = ran && ready.step.command.tellsItself
+            if ran, !works, let after = await frames.settled(at: nowMs() + options.settle, after: nil) { works = after.differsMaterially(from: frame) }
+            // At the end of a page, or refused, the model decides.
+            guard works, mayActAlone else {
+                (lookAt, scrolledFrom) = (lastInputAt.map { $0 + options.settle }, ran && ready.step.command.isScroll ? frame : nil)
+                return false
+            }
+            if !isPart { handled = done }
+            listeningFrom = done
+            defer { listeningFrom = nil }
+            var next: Prepared?
+            let since = nowMs()
+            while mayActAlone, let talk, let more = said(after: done) {
+                if more.isEmpty {
+                    if talk.isOver {
+                        takeTalk()
+                        guard isClean else { break }
+                        unseen = []
+                        conclude(.done(nil))
+                        return true
+                    }
+                    if nowMs() - since > options.longestSilence { break }
+                } else {
+                    guard let now = frames.latest else { break }
+                    next = await ownStep(more, on: now)
+                    if next != nil { frame = now }
+                    if next != nil || talk.isOver || !mayBeKnown(more) || nowMs() - since > Self.longestGuess { break }
+                }
+                try await Task.sleep(nanoseconds: 3_000_000)
+            }
+            guard let next else {
+                lookAt = lastInputAt.map { $0 + options.settle }
+                return false
+            }
+            ready = next
+        }
+    }
+    /// How long words that may become known ones are waited for before the model is asked, in ms.
+    private static let longestGuess = 1500.0
+
+    /// Known words came while the model only looks at what is done already. They need no answer, so that look is given up.
+    private func cutShortForKnownWords() -> Bool {
+        guard taskOpen, streaming, turnCommands == 0, mayActAlone, let talk, let frame = frames.latest else { return false }
+        let tails = tails(of: talk.text, after: Talking.words(talk.used))
+        if isOnlyLooking, tails.contains(where: {
+            !$0.isClause && (known($0, on: frame) != nil || talk.isOver && !memory.phrases.names(.clickName, in: $0.words).isEmpty)
+        }) {} else if tails.contains(where: { $0.isClause && known($0, on: frame) != nil }) { owesAnswer = true } else { return false }
+        dropAhead()
+        isCutShort = true
+        streaming = false
+        requestLog?.write("stream_cancelled", ["reason": "words"])
+        readerTask?.cancel()
+        return true
+    }
+
     /// The user has just said the words this was made ready for. It goes the way of every command, with all its checks on
     /// the screen as it is now. The model hears of it with the next words.
-    private func run(_ ready: Prepared) async {
+    @discardableResult
+    private func run(_ ready: Prepared) async -> Bool {
         turnCommands += 1
+        starts = []
         dropAhead()
         let action = ledger.queue(ready.step.name)
         emit(LabEvent(.command, run: run, turn: ready.context.turn, frameID: ready.context.frame.id, verb: ready.step.verb, note: ready.step.doing))
+        switch ready.step.command {
+        case .volume, .media:
+            // These go to the Mac itself and to no app.
+            let (isOk, message) = await show(ready.step.command, on: ready.context.frame)
+            ledger.settle(action, isOk ? .sent : .refused)
+            if isOk { acted = true }
+            taskLog?.write("prepared_run", ["name": ready.step.name, "confirmed": isOk])
+            history.append(["role": "user", "content": "Results:\nThey said words you had taught. #\(action) \(ready.step.name): \(message)"])
+            return isOk
+        default: break
+        }
         let task = Task { [executor] in await executor.perform(ready.step, ready.context) }
         running = task
         let outcome = await task.value
@@ -377,7 +682,8 @@ public struct Sent: Sendable {
             emit(LabEvent(.posted, run: run, turn: ready.context.turn, frameID: ready.context.frame.id, verb: ready.step.verb, changed: outcome.changed))
         }
         taskLog?.write("prepared_run", ["name": ready.step.name, "confirmed": outcome.ran])
-        history.append(["role": "user", "content": "Results:\nThey said the words of your if_said, so it ran. #\(action) \(ready.step.name): \(outcome.forModel)"])
+        history.append(["role": "user", "content": "Results:\nThey said the words you had made this ready for. #\(action) \(ready.step.name): \(outcome.forModel)"])
+        return outcome.ran
     }
 
     /// Finding words on the screen is slow the first time only.
@@ -440,6 +746,9 @@ public struct Sent: Sendable {
         case .volume(let change):
             guard let now = desktop.setVolume(change) else { return (false, "this sound output has no volume that can be set") }
             return (true, "the volume is \(now) of 100")
+        case .media(let key):
+            guard desktop.press(key) else { return (false, "the key could not be pressed") }
+            return (true, "pressed")
         case .keepText(let text, let name): return shelf.keep(text: text, as: name) ? (true, "on your shelf") : (false, "too long")
         case .shelfFile(let name):
             guard let item = shelf.item(name), let file = shelf.file(of: item) else { return (false, "nothing on your shelf is called that") }
@@ -464,6 +773,8 @@ public struct Sent: Sendable {
     private func hearOn() async throws {
         // Should the end of a sentence get lost, the task does not wait for it forever.
         let started = nowMs()
+        listeningFrom = talk.map { Talking.words($0.used) }
+        defer { listeningFrom = nil }
         while let talk, !talk.isOver, talk.used == talk.text, pending.isEmpty, !stopRequested {
             if nowMs() - started > options.longestSilence { return endTalk() }
             try await Task.sleep(nanoseconds: 5_000_000)
@@ -645,6 +956,7 @@ public struct Sent: Sendable {
         wake.continuation.finish()
         loop?.cancel()
         readerTask?.cancel()
+        lessons.forEach { $0.cancel() }
         dropAhead()
         socket?.close()
         recorder?.flush()
@@ -861,7 +1173,10 @@ public struct Sent: Sendable {
         // Its pictures go with the task.
         defer { earlierScreens = EarlierScreens() }
         posted = ledger.hasSent
-        (pushbacks, effort) = (0, options.effort)
+        (pushbacks, effort, handled) = (0, options.effort, [])
+        (listeningFrom, owesAnswer) = (nil, false)
+        defer { listeningFrom = nil }
+        teach()
         // Going on: what was sent before still has to be seen.
         if posted { unseen = [(0, .none)] }
         // A task starts from the text of earlier ones, never from their pictures.
@@ -894,9 +1209,42 @@ public struct Sent: Sendable {
             let isNew = lastInputAt.map { frame.capturedAt > $0 || frames.checkedAt >= $0 + options.settle } ?? true
             if isNew { unseen = [] }
             takeWords(first: first, told: next?.told)
+            var asked: Lane?
+            if first, next == nil, !posted {
+                let words = said(after: []) ?? []
+                var ready = await ownStep(words, on: frame)
+                if ready == nil, talk?.isOver == false, mayBeKnown(words) {
+                    // The model is asked meanwhile, so nothing is lost when no such thing is there or more words follow.
+                    let lane = launch(frame, history)
+                    listeningFrom = []
+                    defer { listeningFrom = nil }
+                    while let talk, !talk.isOver, mayActAlone, !lane.box.hasAnswer, !lane.box.hasEnded, let now = said(after: []), mayBeKnown(now) {
+                        ready = knownStep(now, on: frames.latest ?? frame)
+                        if ready != nil { break }
+                        try await Task.sleep(nanoseconds: 2_000_000)
+                    }
+                    if ready == nil, !lane.box.hasAnswer, let now = said(after: []) { ready = await ownStep(now, on: frames.latest ?? frame) }
+                    if ready != nil {
+                        lane.reader.cancel()
+                        lane.log?.write("stream_cancelled", ["reason": "words"])
+                    } else { asked = lane }
+                }
+                naming = nil
+                var part: Tail?
+                if ready == nil, asked == nil, let text = talk?.text {
+                    part = tails(of: text, after: []).first { $0.isClause && known($0, on: frame) != nil }
+                    ready = part.flatMap { known($0, on: frame) }
+                }
+                if let ready {
+                    if try await settle(ready, ready.context.frame, before: part?.before ?? [], isPart: part != nil, &lookAt) { return }
+                    first = false
+                    if stopRequested { break }
+                    continue
+                }
+            }
             first = false
             compact()
-            let result = try await turn(frame, next)
+            let result = try await turn(frame, next ?? asked)
             // Listening is no work, however long somebody speaks.
             if turnCommands == 0, hasMoreToHear { turns -= 1 }
             // Reading something long takes a turn per screen; a turn that learned nothing new still counts.
@@ -925,6 +1273,31 @@ public struct Sent: Sendable {
             if let hit = talk.flatMap({ Talking.confirmed(prepared, used: $0.used, now: $0.text) }), !stopRequested, pending.isEmpty {
                 await run(hit)
                 (lookAt, click) = (lastInputAt.map { $0 + options.settle }, nil)
+            } else if result.ending != nil || isCutShort, mayActAlone, let talk, let now = frames.latest {
+                // Nothing is left of what was said before, so known words need not wait for an answer.
+                if turnCommands > 0 { starts = [] }
+                let used = Talking.words(talk.used), since = nowMs()
+                var ready: Prepared?, before = used, isPart = owesAnswer
+                listeningFrom = used
+                defer { listeningFrom = nil }
+                while mayActAlone, let text = self.talk?.text, let all = said(after: []), all.count > used.count {
+                    let tails = tails(of: text, after: used), frame = frames.latest ?? now
+                    for tail in tails where ready == nil {
+                        // With an answer still owed, nothing but an opening goes before it.
+                        ready = tail.isClause || owesAnswer ? known(tail, on: frame) : await ownStep(tail.words, on: frame)
+                        if owesAnswer, ready?.step.command.opensApp == false { ready = nil }
+                        if ready != nil { (before, isPart) = (tail.before, owesAnswer || tail.isClause) }
+                    }
+                    if ready != nil || owesAnswer || self.talk?.isOver != false || !tails.contains(where: { !$0.isClause && mayBeKnown($0.words) }) || nowMs() - since > Self.longestGuess { break }
+                    try await Task.sleep(nanoseconds: 3_000_000)
+                }
+                owesAnswer = false
+                if let ready {
+                    prepared = []
+                    if try await settle(ready, ready.context.frame, before: before, isPart: isPart, &lookAt) { return }
+                    if stopRequested { break }
+                    continue
+                }
             }
             prepared = []
             if stopRequested { break }
@@ -1146,6 +1519,7 @@ public struct Sent: Sendable {
                 let answered = Answered()
                 let first: @Sendable () -> Void = {
                     answered.set()
+                    box.hasAnswer = true
                     continuation.yield(.first(nowMs()))
                 }
                 let line: (String) -> Void = {
@@ -1236,6 +1610,7 @@ public struct Sent: Sendable {
         let utterance = utterance, run = self.run
         (turnOpened, prepared) = ([], [])
         (currentTurn, turnCommands, requestLog, self.readerTask, streaming) = (turn, 0, log, readerTask, !box.hasEnded)
+        (isOnlyLooking, isCutShort) = (verifying || !handled.isEmpty && handled == talk.map { Talking.words($0.used) }, false)
         emit(LabEvent(.request, run: run, turn: turn, frameID: frame.id))
         // Words that came while the request was made.
         askAhead()
@@ -1246,6 +1621,8 @@ public struct Sent: Sendable {
         var lineCount = 0, doneLines = 0, skipped = 0, refused = false, wokeUp = false, heldUp = false, noted = false, invalid: String?
         var switched = false, worked = false
         var repeated = lane.opened, marks = 0
+        /// The words this reply knows, and whether they were all of the sentence.
+        let known = Talking.words(talk?.used ?? ""), knewAll = talk?.toldOver ?? true
         /// The last line was a wait that ended early while an app was opening. Only a key goes on after it.
         var cutShort = false
         var lost: Error?
@@ -1319,9 +1696,21 @@ public struct Sent: Sendable {
                 (refused, commands) = (true, commands + 1)
                 break
             }
+            // Text made of half a sentence is wrong as soon as the other half is there. It waits, and more words void it.
+            if !knewAll, step.command.needsWholeSentence {
+                while let talk, !talk.isOver, Talking.words(talk.text) == known, pending.isEmpty, !stopRequested, !speaking, self.run == run {
+                    try await Task.sleep(nanoseconds: 3_000_000)
+                }
+                if !pending.isEmpty || stopRequested || speaking || self.run != run { break }
+                if let talk, Talking.words(talk.text) != known {
+                    said.removeLast()
+                    ending = .done(nil)
+                    break
+                }
+            }
             switch step.command {
             // A note changes nothing on the screen, and the next request carries it.
-            case .ifSaid, .done, .note: break
+            case .ifSaid, .alwaysSaid, .done, .note: break
             case .openApp, .openURL:
                 if let same = repeated.firstIndex(where: { $0.opensSame(as: step.command) }) {
                     repeated.remove(at: same)
@@ -1345,6 +1734,10 @@ public struct Sent: Sendable {
                 isCancelled = pending.isEmpty && !stopRequested && !speaking && gate.isCurrent(run)
                 recorder?.record("command", task: taskCount, ["request": turn, "name": step.name, "args": step.command.recorded,
                                                               "result": isCancelled ? "cancelled" : "ignored"])
+            case .alwaysSaid(let words, let then):
+                doneLines += 1
+                learn(words, then, frame, windows, app: front?.bundleID)
+                continue
             case .ifSaid(let words, let then):
                 doneLines += 1
                 // Nothing is made ready for somebody who has finished.
@@ -1358,9 +1751,9 @@ public struct Sent: Sendable {
                     break
                 }
                 continue
-            case .mark, .draw, .sketch, .readText, .over, .clearMarks, .keepPicture, .keepText, .shelfFile, .volume:
+            case .mark, .draw, .sketch, .readText, .over, .clearMarks, .keepPicture, .keepText, .shelfFile, .volume, .media:
                 commands += 1
-                if step.verb == "keep_picture" || step.verb == "volume" { emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing)) } else { marks += 1 }
+                if step.verb == "keep_picture" || ["volume", "media"].contains(step.verb) { emit(LabEvent(.command, run: run, turn: turn, frameID: frame.id, verb: step.verb, note: step.doing)) } else { marks += 1 }
                 // Marks that were made for other words only stand in the way of the new ones.
                 switch step.command {
                 case .mark, .draw, .over:
@@ -1546,7 +1939,7 @@ public struct Sent: Sendable {
             recorder?.record("command", task: taskCount,
                              Self.recordedCommand(request: turn, step: step, outcome: outcome, action: action, state: state, wokeEarly: wokeEarly))
             results.append((action.map { "#\($0) " } ?? "") + "\(step.name): " + (wokeEarly ? "the screen changed, so the lines after it did not run; look at the new image"
-                                              : outcome.forModel))
+                                              : outcome.forModel + (outcome.ran ? executor.remark.map { ", " + $0 } ?? "" : "")))
             // A model that counts in pixels would otherwise jump past what it meant to read.
             if outcome.ran, let asked = Step.cappedScroll(in: line) {
                 results.append("scroll: amount is in lines, not pixels; \(Int(asked)) was cut to 30 lines, more than a screen")
@@ -1559,7 +1952,7 @@ public struct Sent: Sendable {
             if outcome.ran, step.name == "wait" { (pacing.wait, pacing.click) = (nowMs(), nil) }
             // Text that was only partly typed changed the screen too.
             else if outcome.ran || executor.posted != nil {
-                let now = nowMs(), isOnly = commands == 1 && outcome.ran, pixel = step.coordinates.first
+                let now = nowMs(), isOnly = commands == 1 && outcome.ran && step.name == "click", pixel = step.coordinates.first
                 pacing.click = isOnly ? executor.beforeClick.flatMap { before in
                     pixel.map { ClickResult(before: before, pixel: CGPoint(x: $0.0, y: $0.1), at: now) }
                 } : nil

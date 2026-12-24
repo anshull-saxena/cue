@@ -50,6 +50,7 @@ import CueCore
 
     /// The ChatGPT sign-in, for the ChatGPT Subscription provider.
     @Published private(set) var chatGPT: ChatGPTStatus = .signedOut(remembered: nil)
+    private var registersAnew = false
     @Published private(set) var signingIn = false
     @Published private(set) var signInProblem: String?
     @Published private(set) var chatGPTModels: [ChatGPTModel] = []
@@ -161,9 +162,18 @@ import CueCore
         if account != nil { loadChatGPTModels() }
     }
 
-    /// `another`: an account that has not been used here before.
+    /// OpenAI ties a registration to one account and workspace. Any other one has to register anew.
+    var canRegisterAnew: Bool {
+        guard signingIn, !registersAnew else { return false }
+        if case .signedOut(remembered: nil) = chatGPT { return false }
+        return true
+    }
+
+    /// `another`: an account or workspace that has not been used here before. It also takes over from a sign-in under way.
     func signIn(another: Bool = false) {
+        if another { cancelSignIn() }
         guard !signingIn else { return }
+        registersAnew = another
         (signingIn, signInProblem) = (true, nil)
         let accounts = backend.chatGPT, isFirst = backend.savedChatGPT == nil
         signInTask = Task { [weak self] in

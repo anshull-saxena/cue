@@ -87,8 +87,13 @@ final class RecordingSink: InputSink, @unchecked Sendable {
     func clearHints() { cleared += 1; (marks, patches) = ([], []) }
     func clearMarks() { clearHints(); drawings = [] }
     var hasSketches: Bool { !drawings.isEmpty }
+    var places: [NamedPlace] = [], reads = 0
+    func names() async -> [NamedPlace] { reads += 1; return places }
     var volumes: [VolumeChange] = []
     func setVolume(_ change: VolumeChange) -> Int? { volumes.append(change); return 50 }
+    var pressed: [MediaKey] = [], installed: Set<String> = []
+    func press(_ key: MediaKey) -> Bool { pressed.append(key); return true }
+    func appNames() -> [AppName] { installed.map(AppName.init) }
 
     func openURL(_ url: URL, commit: (() -> Void) throws -> Void) async throws {
         beforeOpening?()

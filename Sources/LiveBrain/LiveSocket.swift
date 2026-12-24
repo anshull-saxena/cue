@@ -58,6 +58,10 @@ struct LiveRequest: @unchecked Sendable {
         body["type"] = "response.create"
         body["stream_id"] = lane
         body["previous_response_id"] = chain?.responseID
+        // The rules are at the start of what the server already has.
+        if chain != nil, let input = body["input"] as? [[String: Any]], input.first?["role"] as? String == "developer" {
+            body["input"] = Array(input.dropFirst())
+        }
         return try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
     }
 }
@@ -437,6 +441,10 @@ final class LiveSocket: @unchecked Sendable {
         if status == 400, !TierMemory.isUnsupported(tier), String(decoding: body, as: UTF8.self).contains("service_tier") {
             TierMemory.markUnsupported(tier)
             return Retry(reason: "tier_refused", dropsLink: false)
+        }
+        if status == 400, !CacheMemory.isRefused(tier), String(decoding: body, as: UTF8.self).contains("prompt_cache") {
+            CacheMemory.markRefused(tier)
+            return Retry(reason: "cache_refused", dropsLink: false)
         }
         // A request the socket will not take may still be fine over HTTPS, and if not, that names the reason.
         if [400, 404, 405, 426].contains(status) { return Unavailable(reason: "not_supported") }

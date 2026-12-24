@@ -7,8 +7,8 @@ import CueCore
 @MainActor final class RequestTests: XCTestCase {
     private static let secret = "sk-live-SECRET and the user's task"
 
-    override func setUp() async throws { TierMemory.reset() }
-    override func tearDown() async throws { TierMemory.reset() }
+    override func setUp() async throws { TierMemory.reset(); CacheMemory.reset() }
+    override func tearDown() async throws { TierMemory.reset(); CacheMemory.reset() }
 
     private func tier(_ options: LiveOptions) -> String? {
         LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1))["service_tier"] as? String
@@ -23,6 +23,50 @@ import CueCore
         var elsewhere = options
         elsewhere.baseURL = "https://example.com/v1"
         XCTAssertEqual(tier(elsewhere), "fast")
+    }
+
+    /// From GPT-6.2 on the rules are only cached at the start of the input.
+    func testTheRulesAreWhereTheModelCachesThem() throws {
+        for (model, isInput) in [("gpt-6.1-terra", false), ("gpt-6.2-sol", true), ("gpt-6.3-astra", true), ("gpt-6.10", true), ("gpt-5.6", false), ("other", false)] {
+            let body = LiveAPI.body(options: LiveOptions(model: model), history: [], words: nil, frame: makeFrame(id: 1))
+            let first = try XCTUnwrap((body["input"] as? [[String: Any]])?.first)
+            XCTAssertEqual(body["instructions"] == nil, isInput, model)
+            XCTAssertEqual(first["role"] as? String, isInput ? "developer" : "user", model)
+            guard isInput else { continue }
+            let text = try XCTUnwrap((first["content"] as? [[String: Any]])?.first)
+            XCTAssertEqual(text["text"] as? String, LivePrompt.instructions)
+            XCTAssertEqual(text["prompt_cache_breakpoint"] as? [String: String], ["mode": "explicit"])
+        }
+    }
+
+    func testAChainedRequestDoesNotSendTheRulesAgain() throws {
+        let request = LiveRequest(options: LiveOptions(model: "gpt-6.2-sol"), history: [["role": "user", "content": "Instruction: a"], ["role": "user", "content": "Results:"]],
+                                  frame: makeFrame(id: 1), chain: nil)
+        func roles(_ chain: LiveSocket.Chain?) throws -> [String] {
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.message(chain: chain, lane: "1")) as? [String: Any])
+            return try XCTUnwrap(body["input"] as? [[String: Any]]).compactMap { $0["role"] as? String }
+        }
+        XCTAssertEqual(try roles(nil), ["developer", "user", "user", "user"])
+        XCTAssertEqual(try roles(LiveSocket.Chain(responseID: "r", lane: "1", link: 1, pictures: 1, from: 1, lines: 1)), ["user", "user"])
+    }
+
+    func testARefusedCacheMarkIsLeftOutFromThenOn() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let options = LiveOptions(model: "gpt-6.2-sol")
+        func request() throws -> URLRequest {
+            try LiveAPI.request(options: options, key: "k", body: LiveAPI.body(options: options, history: [], words: nil, frame: makeFrame(id: 1)))
+        }
+        StubProtocol.answer = .http(400, #"{"error":{"message":"Unknown parameter: prompt_cache_breakpoint"}}"#)
+        // Asked once more without it. The stub refuses that too, and then it is an error like any other.
+        do {
+            try await LiveAPI.read(try request(), log: nil, session: URLSession(configuration: configuration), onFirst: {}, onLine: { _ in })
+            XCTFail("refused")
+        } catch { XCTAssertTrue(error is ProviderError) }
+        let next = try XCTUnwrap(String(data: request().httpBody!, encoding: .utf8))
+        XCTAssertFalse(next.contains("prompt_cache_breakpoint"))
+        XCTAssertTrue(next.contains("developer"), "the rules stay where they can be cached")
+        XCTAssertNil(LiveAPI.withoutCacheMark(try request()), "never a third time")
     }
 
     private func fail(_ answer: StubAnswer) async -> LabEvent? {

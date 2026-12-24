@@ -1,3 +1,4 @@
+import AppKit
 import AudioToolbox
 import CoreAudio
 
@@ -59,5 +60,21 @@ enum SystemVolume {
 
     private static func address(_ what: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioDevicePropertyScopeOutput) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: what, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+}
+
+/// The media keys of the keyboard. macOS gives them to whatever plays, whichever app is in front.
+enum SystemMedia {
+    static func press(_ key: MediaKey) -> Bool {
+        // From IOKit's ev_keymap.h: NX_KEYTYPE_PLAY, NX_KEYTYPE_NEXT and NX_KEYTYPE_PREVIOUS.
+        let code = key == .playpause ? 16 : key == .next ? 17 : 18
+        let events = [0xA, 0xB].map { state in
+            NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: UInt(state << 8)), timestamp: 0, windowNumber: 0,
+                               context: nil, subtype: 8, data1: code << 16 | state << 8, data2: -1)?.cgEvent
+        }
+        guard let down = events[0], let up = events[1] else { return false }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        return true
     }
 }
