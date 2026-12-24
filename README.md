@@ -87,4 +87,4 @@ Swift and Apple frameworks only; Whisper runs in a helper process of its own. [A
 
 ## About
 
-Cue is a side project from the makers of [Cleanseal](https://cleanseal.in), a verification loop for production code. AI coding tools were used to build it. Speech runs on [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+Cue is made by Cleanseal. AI coding tools were used to build it. Speech runs on [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
