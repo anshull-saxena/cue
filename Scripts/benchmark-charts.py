@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the two charts of BENCHMARKS.md. The numbers are the ones in its tables: python3 Scripts/benchmark-charts.py"""
+"""Draws the three charts of BENCHMARKS.md. The numbers are the ones in its tables: python3 Scripts/benchmark-charts.py"""
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "docs"
@@ -11,10 +11,12 @@ THEMES = {
 # Megabytes (1,000,000 bytes) of the smallest Apple Silicon download, 24 December 2026
 SIZES = [("Open Voice Cursor", 2.2), ("Cue", 4.8), ("DeskDive", 5.7), ("OpenDive", 9.2), ("Dive Makeup", 35.9),
          ("Tandem", 52.6), ("Freefall", 146.7), ("Open Skydive", 151.7), ("Opensky", 187.3), ("MiniSkydive", 281.0)]
-# Seconds after the first word, the middle of three runs
+# Milliseconds from letting go of the talk key to the first action, median of 20 runs, the model starting to answer after 1,200
+KEY = [("First scroll", 1203, 24), ("Scroll again", 1, 24), ("Type", 1242, 1232), ("Click", 1203, 1678)]
+# Seconds after the first word, the middle of five runs
 SPEECH = 11.7
-DONE = [("Opens Chrome", 4.17), ("Opens Google", 9.76), ("Opens YouTube", 10.32), ("Opens Twitter", 10.32),
-        ("Opens Instagram", 11.84), ("Opens GitHub", 12.25), ("Opens Notes", 12.76)]
+DONE = [("Opens Chrome", 4.21), ("Opens Google", 9.81), ("Opens YouTube", 11.85), ("Opens Twitter", 12.69),
+        ("Opens Instagram", 12.69), ("Opens GitHub", 12.82), ("Opens Notes", 15.22)]
 
 
 def text(x, y, words, fill, size=14, weight=400, anchor="start"):
@@ -42,7 +44,7 @@ def sizes(theme, c):
 
 def timeline(theme, c):
     left, wide, row, top = 160, 560, 30, 74
-    def x(s): return left + s / 14 * wide
+    def x(s): return left + s / 17 * wide
     bottom = top + len(DONE) * row
     body = [text(0, 20, "What is done while one sentence is still being said", c["ink"], 16, 600),
             f'<rect x="{x(0)}" y="{top - 10}" width="{x(SPEECH) - x(0):.1f}" height="{bottom - top + 12}" rx="4" fill="{c["band"]}"/>',
@@ -54,10 +56,31 @@ def timeline(theme, c):
         near = at > 9
         body += [text(left - 12, y + 5, name, c["ink"], 14, 400, "end"), f'<circle cx="{x(at):.1f}" cy="{y}" r="{6 if early else 5}" {mark}/>',
                  text(x(at) + (-14 if early and near else 14), y + 5, f"{at:.1f} s", c["ink"], 13, 400, "end" if early and near else "start")]
-    body += [text(x(s), bottom + 20, f"{s} s", c["soft"], 12, 400, "middle") for s in (0, 4, 8, 12)]
-    page("while-you-talk", theme, bottom + 28, "Four of seven things are done before an 11.7 second sentence ends, and the last one 1.1 seconds after it.", body)
+    body += [text(x(s), bottom + 20, f"{s} s", c["soft"], 12, 400, "middle") for s in (0, 4, 8, 12, 16)]
+    page("while-you-talk", theme, bottom + 28, "Two of seven things are done before an 11.7 second sentence ends, and the last one 3.5 seconds after it.", body)
+
+
+ALT = ("Time to the first action, without speech recognition. First scroll: Cue 1.20 seconds, Freefall 0.02. Scroll again: Cue under 0.01, "
+       "Freefall 0.02. Type: Cue 1.24, Freefall 1.23. Click: Cue 1.20, Freefall 1.68.")
+
+
+def latency(theme, c):
+    left, wide, top = 160, 480, 78
+    body = [text(0, 20, "From letting go of the key to the first action, in seconds", c["ink"], 16, 600),
+            text(0, 42, "Same 1.2 second wait for a stand-in model. Neither includes speech recognition.", c["soft"], 13)]
+    for i, (name, cue, freefall) in enumerate(KEY):
+        y = top + i * 66
+        body.append(text(0, y + 25, name, c["ink"], 14, 600))
+        for j, (app, ms) in enumerate((("Cue", cue), ("Freefall", freefall))):
+            at, width = y + j * 22, max(3, ms / 1700 * wide)
+            r = min(4, width / 2)
+            body += [text(left - 12, at + 14, app, c["ink"], 14, 600 if app == "Cue" else 400, "end"),
+                     f'<path d="M{left} {at}h{width - r:.1f}a{r} {r} 0 0 1 {r} {r}v{18 - 2 * r}a{r} {r} 0 0 1 -{r} {r}h-{width - r:.1f}z" fill="{c["cue"] if app == "Cue" else c["rest"]}"/>',
+                     text(left + width + 8, at + 14, f"{ms / 1000:.2f}" if ms >= 10 else "under 0.01", c["ink"], 14, 600 if app == "Cue" else 400)]
+    page("latency", theme, top + len(KEY) * 66 - 8, ALT, body)
 
 
 for name, colors in THEMES.items():
+    latency(name, colors)
     sizes(name, colors)
     timeline(name, colors)

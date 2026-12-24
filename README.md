@@ -68,13 +68,18 @@ Each step still waits for the model, and that is most of the time left. [What wa
 ## How it compares
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/latency-dark.svg">
+  <img src="docs/latency-light.svg" width="760" alt="Time to the first action, without speech recognition. First scroll: Cue 1.20 seconds, Freefall 0.02. Scroll again: Cue under 0.01, Freefall 0.02. Type: Cue 1.24, Freefall 1.23. Click: Cue 1.20, Freefall 1.68.">
+</picture>
+
+Words that Cue has learned from the model run at once. Until then it asks the model, where Freefall does not. Clicking is quicker with Cue, typing is a draw. Freefall's times are its own, from another Mac.
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/size-dark.svg">
   <img src="docs/size-light.svg" width="760" alt="Download size of ten open source apps. Cue is second smallest at 4.8 MB.">
 </picture>
 
-In our test, Cue finished four of seven things before an 11.7-second sentence was over. That test uses a stand-in for the model. No one has raced all these apps on the same Mac yet, so we do not claim to be the fastest.
-
-[All benchmarks, features side by side, and how they were measured](BENCHMARKS.md)
+Nobody has raced all these apps on the same Mac yet, so we do not claim to be the fastest. [All benchmarks, features side by side, and how they were measured](BENCHMARKS.md)
 
 ## Safety
 

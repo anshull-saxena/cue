@@ -28,6 +28,15 @@ The time is from the end of the sound to the text. "Languages" is **English and 
 
 ## What was done for speed
 
+On 24 December 2026, measured in [BENCHMARKS.md](BENCHMARKS.md):
+
+- Letting go of the talk key starts the transcription at once, and the microphone closes as soon as it is quiet. Before, both waited for a fixed 0.15 seconds.
+- A comma that came and went, or a word that was "5" one time and "five" the next, held back everything said after it, once for six seconds. Now the words around it decide.
+- The model teaches Cue the usual words for common things as a session starts. They need no request after that, and run while you are still speaking.
+- From GPT-6.2 on, the `instructions` of a request are never cached: of 268 requests in real sessions, none was. The rules now go in a developer message at the start, which [can be](https://developers.openai.com/api/docs/guides/prompt-caching). The gain with a real model is not measured yet.
+
+Earlier:
+
 - The model stays loaded for a whole session, and its first, slow run is done while it loads.
 - Speech is found on the CPU by a very small model, so nothing uses the GPU between sentences.
 - Within a task one WebSocket stays open and sends only what is new; commands run while the reply is still coming. 
